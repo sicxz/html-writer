@@ -1,0 +1,87 @@
+@page {
+  size: auto;
+  margin: 0.7in 0.72in 0.78in;
+}
+
+:root,
+html,
+body {
+  background: #ffffff !important;
+  color: #000000;
+}
+
+body {
+  padding: 0;
+  font-size: 10.75pt;
+  line-height: 1.5;
+}
+
+.foundry-page {
+  width: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  background: #ffffff;
+  border: 0;
+}
+
+.foundry-masthead {
+  break-after: avoid-page;
+  padding-bottom: 0.35in;
+}
+
+.foundry-kicker {
+  padding-top: 0.12in;
+}
+
+.foundry-masthead h1 {
+  margin-top: 0.45in;
+  font-size: 34pt;
+}
+
+.foundry-description {
+  font-size: 13pt;
+}
+
+.foundry-document {
+  padding-top: 0.45in;
+}
+
+.foundry-document h1,
+.foundry-document h2,
+.foundry-document h3,
+.foundry-document h4,
+.foundry-document h5,
+.foundry-document h6,
+.foundry-document figure,
+.foundry-document pre,
+.foundry-document blockquote,
+.foundry-document table {
+  break-inside: avoid;
+}
+
+.foundry-document p,
+.foundry-document li {
+  orphans: 3;
+  widows: 3;
+}
+
+.foundry-document a {
+  color: #000000;
+  text-decoration-color: #000000;
+}
+
+.foundry-document pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.foundry-document img,
+.foundry-document video {
+  max-height: 8in;
+  object-fit: contain;
+}
+
+.foundry-document details:not([open]) > :not(summary) {
+  display: block;
+}

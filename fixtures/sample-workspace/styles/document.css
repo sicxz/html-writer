@@ -1,0 +1,100 @@
+:root {
+  color: #11110f;
+  background: #e9e9e5;
+  font-family: Georgia, "Times New Roman", serif;
+}
+
+body {
+  width: min(760px, calc(100% - 72px));
+  min-height: calc(100vh - 72px);
+  margin: 36px auto;
+  padding: 72px 82px;
+  background: #fbfbf8;
+  box-shadow: 0 8px 30px rgb(17 17 15 / 10%);
+}
+
+main {
+  max-width: 620px;
+  margin: 0 auto;
+}
+
+.kicker {
+  margin: 0 0 50px;
+  font: 600 10px/1.2 ui-monospace, monospace;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+h1 {
+  max-width: 520px;
+  margin: 0 0 30px;
+  font-size: 64px;
+  font-weight: 400;
+  letter-spacing: -0.045em;
+  line-height: 0.94;
+}
+
+h2 {
+  margin-top: 48px;
+  padding-top: 13px;
+  border-top: 1px solid;
+  font: 600 12px/1.2 ui-monospace, monospace;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+p,
+li,
+td,
+th,
+proof-note {
+  font-size: 18px;
+  line-height: 1.6;
+}
+
+.lead {
+  font-size: 25px;
+  line-height: 1.35;
+}
+
+table {
+  width: 100%;
+  margin-top: 30px;
+  border-collapse: collapse;
+}
+
+td,
+th {
+  padding: 9px 0;
+  border-bottom: 1px solid #c9c9c3;
+  text-align: left;
+}
+
+proof-note {
+  display: block;
+  margin-top: 34px;
+  padding-left: 18px;
+  border-left: 3px solid #3157d5;
+}
+
+form {
+  margin-top: 40px;
+  padding: 18px;
+  border: 1px dashed #999;
+  opacity: 0.6;
+}
+
+@media print {
+  :root,
+  body {
+    background: white;
+  }
+
+  body {
+    width: auto;
+    min-height: auto;
+    margin: 0;
+    padding: 0;
+    box-shadow: none;
+  }
+}

@@ -1,0 +1,17 @@
+node_modules/
+.webpack/
+out/
+dist/
+coverage/
+
+.DS_Store
+*.log
+npm-debug.log*
+
+.env
+.env.*
+!.env.example
+
+.lazyweb/
+.html-writer-backups/
+assets/icon.iconset/

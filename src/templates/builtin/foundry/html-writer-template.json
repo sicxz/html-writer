@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "builtin.foundry",
+  "name": "Foundry Document",
+  "version": "1.0.0",
+  "entry": "document.html",
+  "preview": "preview.png",
+  "styles": [
+    "styles/document.css",
+    "styles/print.css"
+  ]
+}

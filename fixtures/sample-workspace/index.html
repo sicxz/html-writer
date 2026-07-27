@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="description" content="A source-preservation test document." />
+    <meta name="author" content="HTML Writer" />
+    <title>Field Notes</title>
+    <link rel="stylesheet" href="styles/document.css" />
+    <script>
+      window.thisMustNeverRun = true;
+    </script>
+  </head>
+  <body>
+    <!-- Bytes outside an edited island must remain unchanged. -->
+    <main>
+      <p class="kicker">HTML Writer / Sample Proof</p>
+      <h1>Field Notes</h1>
+      <p class="lead">
+        This paragraph can be edited while its class and the rest of the page
+        stay locked.
+      </p>
+      <h2>Supported editing</h2>
+      <p>
+        Try <strong>bold</strong>, <em>italic</em>, <u>underline</u>, and a
+        <a href="https://example.com">safe link</a>.
+      </p>
+      <ul>
+        <li>Edit list item text</li>
+        <li>Keep the list structure intact</li>
+      </ul>
+      <table>
+        <thead>
+          <tr><th>Area</th><th>Status</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Source ranges</td><td>Mapped</td></tr>
+          <tr><td>Page scripts</td><td>Disabled</td></tr>
+        </tbody>
+      </table>
+      <proof-note>Custom-element prose is editable too.</proof-note>
+      <form action="https://example.com">
+        <label>Locked form control <input value="Cannot edit" /></label>
+        <button>Cannot submit</button>
+      </form>
+    </main>
+  </body>
+</html>

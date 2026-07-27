@@ -1,0 +1,368 @@
+import { opendir, readFile, realpath } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import path from "node:path";
+
+import type {
+  DocumentId,
+  DocumentState,
+  DocumentSummary,
+  RecentWorkspace,
+  WorkspaceHandle,
+  WorkspaceSnapshot,
+  WorkspaceWarning,
+} from "../shared/contracts";
+import { isRealPathContained } from "../shared/security";
+import { atomicWriteFile } from "./file-system";
+
+const HTML_EXTENSION = /\.html?$/i;
+const BACKUP_DIRECTORY = ".html-writer-backups";
+const RECENT_WORKSPACE_LIMIT = 5;
+
+export interface DiscoveredHtmlDocument {
+  absolutePath: string;
+  relativePath: string;
+}
+
+export interface DiscoveryResult {
+  documents: DiscoveredHtmlDocument[];
+  warnings: WorkspaceWarning[];
+}
+
+type WorkspaceDiscovery = (rootPath: string) => Promise<DiscoveryResult>;
+
+export async function discoverHtmlDocuments(rootPath: string): Promise<DiscoveryResult> {
+  const canonicalRoot = await realpath(rootPath);
+  const documents: DiscoveredHtmlDocument[] = [];
+  const warnings: WorkspaceWarning[] = [];
+
+  async function visit(directoryPath: string): Promise<void> {
+    let directory;
+    try {
+      directory = await opendir(directoryPath);
+    } catch (error) {
+      warnings.push({
+        path: path.relative(canonicalRoot, directoryPath) || ".",
+        message: `Could not read directory: ${(error as Error).message}`,
+      });
+      return;
+    }
+
+    for await (const entry of directory) {
+      if (entry.name === BACKUP_DIRECTORY) {
+        continue;
+      }
+
+      const entryPath = path.join(directoryPath, entry.name);
+      const relativePath = path.relative(canonicalRoot, entryPath);
+      if (entry.isSymbolicLink()) {
+        warnings.push({
+          path: relativePath,
+          message: "Skipped symbolic link.",
+        });
+        continue;
+      }
+
+      if (entry.isDirectory()) {
+        await visit(entryPath);
+        continue;
+      }
+
+      if (!entry.isFile() || !HTML_EXTENSION.test(entry.name)) {
+        continue;
+      }
+
+      try {
+        const canonicalFile = await realpath(entryPath);
+        if (!isRealPathContained(canonicalRoot, canonicalFile)) {
+          warnings.push({
+            path: relativePath,
+            message: "Skipped a file that resolves outside the workspace.",
+          });
+          continue;
+        }
+        documents.push({
+          absolutePath: canonicalFile,
+          relativePath,
+        });
+      } catch (error) {
+        warnings.push({
+          path: relativePath,
+          message: `Could not inspect file: ${(error as Error).message}`,
+        });
+      }
+    }
+  }
+
+  await visit(canonicalRoot);
+  documents.sort((left, right) =>
+    left.relativePath.localeCompare(right.relativePath, undefined, {
+      numeric: true,
+      sensitivity: "base",
+    }),
+  );
+  return { documents, warnings };
+}
+
+interface StoredRecentWorkspace extends RecentWorkspace {
+  path: string;
+  lastDocumentRelativePath?: string;
+}
+
+interface PreferencesFile {
+  schemaVersion: 1;
+  recentWorkspaces: StoredRecentWorkspace[];
+}
+
+interface ActiveWorkspace {
+  handle: WorkspaceHandle;
+  rootPath: string;
+  warnings: WorkspaceWarning[];
+  documentIdsByRelativePath: Map<string, DocumentId>;
+  documentsById: Map<DocumentId, DiscoveredHtmlDocument>;
+  selectedDocumentId?: DocumentId;
+  states: Map<DocumentId, DocumentState>;
+}
+
+function isStoredRecentWorkspace(value: unknown): value is StoredRecentWorkspace {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+  const item = value as Record<string, unknown>;
+  return (
+    typeof item.handle === "string" &&
+    typeof item.name === "string" &&
+    typeof item.displayPath === "string" &&
+    typeof item.lastOpenedAt === "string" &&
+    typeof item.path === "string"
+  );
+}
+
+export class WorkspaceService {
+  private recentWorkspaces: StoredRecentWorkspace[] = [];
+  private active?: ActiveWorkspace;
+  private openGeneration = 0;
+  private refreshGeneration = 0;
+  private preferenceWrite: Promise<void> = Promise.resolve();
+
+  constructor(
+    private readonly preferencesPath: string,
+    private readonly discoverDocuments: WorkspaceDiscovery = discoverHtmlDocuments,
+  ) {}
+
+  async initialize(): Promise<void> {
+    try {
+      const stored = JSON.parse(await readFile(this.preferencesPath, "utf8")) as {
+        schemaVersion?: unknown;
+        recentWorkspaces?: unknown;
+      };
+      if (stored.schemaVersion !== 1 || !Array.isArray(stored.recentWorkspaces)) {
+        return;
+      }
+      this.recentWorkspaces = stored.recentWorkspaces
+        .filter(isStoredRecentWorkspace)
+        .slice(0, RECENT_WORKSPACE_LIMIT);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        this.recentWorkspaces = [];
+      }
+    }
+  }
+
+  getRecentWorkspaces(): RecentWorkspace[] {
+    return this.recentWorkspaces.map(({ path: _path, lastDocumentRelativePath: _last, ...item }) => ({
+      ...item,
+    }));
+  }
+
+  async rootPath(): Promise<string> {
+    if (!this.active) {
+      throw new Error("No workspace is open.");
+    }
+    return this.active.rootPath;
+  }
+
+  async openWorkspace(requestedRootPath: string): Promise<WorkspaceSnapshot> {
+    const generation = ++this.openGeneration;
+    const canonicalRoot = await realpath(requestedRootPath);
+    this.throwIfOpenWasSuperseded(generation);
+    const matchingRecent = this.recentWorkspaces.find((item) => item.path === canonicalRoot);
+    const handle = matchingRecent?.handle ?? randomUUID();
+    const candidate: ActiveWorkspace = {
+      handle,
+      rootPath: canonicalRoot,
+      warnings: [],
+      documentIdsByRelativePath: new Map(),
+      documentsById: new Map(),
+      states: new Map(),
+    };
+
+    const discovery = await this.discoverDocuments(canonicalRoot);
+    this.throwIfOpenWasSuperseded(generation);
+    this.active = this.withDiscovery(candidate, discovery);
+    const snapshot = this.snapshot();
+    const stored: StoredRecentWorkspace = {
+      handle,
+      name: path.basename(canonicalRoot),
+      displayPath: canonicalRoot,
+      path: canonicalRoot,
+      lastOpenedAt: new Date().toISOString(),
+      lastDocumentRelativePath: matchingRecent?.lastDocumentRelativePath,
+    };
+    this.recentWorkspaces = [
+      stored,
+      ...this.recentWorkspaces.filter((item) => item.path !== canonicalRoot),
+    ].slice(0, RECENT_WORKSPACE_LIMIT);
+    await this.persistPreferences();
+    this.throwIfOpenWasSuperseded(generation);
+    return snapshot;
+  }
+
+  async openRecentWorkspace(handle: WorkspaceHandle): Promise<WorkspaceSnapshot> {
+    const recent = this.recentWorkspaces.find((item) => item.handle === handle);
+    if (!recent) {
+      throw new Error("Unknown recent workspace.");
+    }
+    return this.openWorkspace(recent.path);
+  }
+
+  async refresh(): Promise<WorkspaceSnapshot> {
+    if (!this.active) {
+      throw new Error("No workspace is open.");
+    }
+    const active = this.active;
+    const openGeneration = this.openGeneration;
+    const refreshGeneration = ++this.refreshGeneration;
+    const discovery = await this.discoverDocuments(active.rootPath);
+    if (
+      this.active !== active ||
+      this.openGeneration !== openGeneration ||
+      this.refreshGeneration !== refreshGeneration
+    ) {
+      return this.snapshot();
+    }
+    this.active = this.withDiscovery(active, discovery);
+    return this.snapshot();
+  }
+
+  selectDocument(documentId: DocumentId): WorkspaceSnapshot {
+    this.resolveDocumentPath(documentId);
+    if (!this.active) {
+      throw new Error("No workspace is open.");
+    }
+    this.active.selectedDocumentId = documentId;
+    return this.snapshot();
+  }
+
+  setDocumentState(documentId: DocumentId, state: DocumentState): WorkspaceSnapshot {
+    this.resolveDocumentPath(documentId);
+    this.active?.states.set(documentId, state);
+    return this.snapshot();
+  }
+
+  resolveDocumentPath(documentId: DocumentId): string {
+    const document = this.active?.documentsById.get(documentId);
+    if (!document) {
+      throw new Error("Unknown document.");
+    }
+    return document.absolutePath;
+  }
+
+  relativePathFor(documentId: DocumentId): string {
+    const document = this.active?.documentsById.get(documentId);
+    if (!document) {
+      throw new Error("Unknown document.");
+    }
+    return document.relativePath;
+  }
+
+  snapshot(): WorkspaceSnapshot {
+    if (!this.active) {
+      throw new Error("No workspace is open.");
+    }
+    const documents = [...this.active.documentsById.entries()].map(([id, document]) =>
+      this.toSummary(id, document),
+    );
+    documents.sort((left, right) =>
+      left.relativePath.localeCompare(right.relativePath, undefined, {
+        numeric: true,
+        sensitivity: "base",
+      }),
+    );
+    return {
+      handle: this.active.handle,
+      name: path.basename(this.active.rootPath),
+      displayPath: this.active.rootPath,
+      documents,
+      warnings: [...this.active.warnings],
+      selectedDocumentId: this.active.selectedDocumentId,
+    };
+  }
+
+  private withDiscovery(
+    workspace: ActiveWorkspace,
+    discovery: DiscoveryResult,
+  ): ActiveWorkspace {
+    const nextWorkspace: ActiveWorkspace = {
+      ...workspace,
+      warnings: discovery.warnings,
+      documentIdsByRelativePath: new Map(workspace.documentIdsByRelativePath),
+      documentsById: new Map(),
+      states: new Map(workspace.states),
+    };
+    const nextDocumentsById = new Map<DocumentId, DiscoveredHtmlDocument>();
+
+    for (const document of discovery.documents) {
+      const existingId = nextWorkspace.documentIdsByRelativePath.get(document.relativePath);
+      const id = existingId ?? randomUUID();
+      nextWorkspace.documentIdsByRelativePath.set(document.relativePath, id);
+      nextDocumentsById.set(id, document);
+      if (!nextWorkspace.states.has(id)) {
+        nextWorkspace.states.set(id, "saved");
+      }
+    }
+
+    nextWorkspace.documentsById = nextDocumentsById;
+    if (
+      nextWorkspace.selectedDocumentId &&
+      !nextWorkspace.documentsById.has(nextWorkspace.selectedDocumentId)
+    ) {
+      nextWorkspace.selectedDocumentId = undefined;
+    }
+    return nextWorkspace;
+  }
+
+  private toSummary(id: DocumentId, document: DiscoveredHtmlDocument): DocumentSummary {
+    if (!this.active) {
+      throw new Error("No workspace is open.");
+    }
+    const directory = path.dirname(document.relativePath);
+    return {
+      id,
+      name: path.basename(document.relativePath),
+      relativePath: document.relativePath,
+      directory: directory === "." ? "ROOT" : directory,
+      depth: document.relativePath.split(path.sep).length - 1,
+      selected: this.active.selectedDocumentId === id,
+      state: this.active.states.get(id) ?? "saved",
+    };
+  }
+
+  private async persistPreferences(): Promise<void> {
+    const preferences: PreferencesFile = {
+      schemaVersion: 1,
+      recentWorkspaces: this.recentWorkspaces,
+    };
+    const serializedPreferences = `${JSON.stringify(preferences, null, 2)}\n`;
+    const write = this.preferenceWrite
+      .catch(() => undefined)
+      .then(() => atomicWriteFile(this.preferencesPath, serializedPreferences));
+    this.preferenceWrite = write;
+    await write;
+  }
+
+  private throwIfOpenWasSuperseded(generation: number): void {
+    if (generation !== this.openGeneration) {
+      throw new Error("Workspace open was superseded by a newer request.");
+    }
+  }
+}

@@ -1,0 +1,390 @@
+:root {
+  color-scheme: light;
+  --foundry-ink: #111111;
+  --foundry-muted: #5f5f5b;
+  --foundry-rule: #c7c7c0;
+  --foundry-soft-rule: #e3e3dc;
+  --foundry-paper: #fdfdf9;
+  --foundry-canvas: #ededE8;
+  --foundry-accent: #3157d5;
+  --foundry-sans: "Helvetica Neue", "Avenir Next", Avenir, Helvetica, Arial, sans-serif;
+  --foundry-serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --foundry-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  background: var(--foundry-canvas);
+  color: var(--foundry-ink);
+  font-family: var(--foundry-serif);
+  font-size: 18px;
+  line-height: 1.68;
+  text-rendering: optimizeLegibility;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  min-width: 20rem;
+  background: var(--foundry-canvas);
+}
+
+body {
+  margin: 0;
+  padding: clamp(1rem, 4vw, 4.5rem);
+  background: var(--foundry-canvas);
+}
+
+.foundry-page {
+  width: min(100%, 52rem);
+  min-height: calc(100vh - clamp(2rem, 8vw, 9rem));
+  margin: 0 auto;
+  padding: clamp(2rem, 6vw, 5.75rem) clamp(1.4rem, 7vw, 6.25rem);
+  background: var(--foundry-paper);
+  border: 1px solid var(--foundry-rule);
+}
+
+.foundry-masthead {
+  padding-bottom: clamp(1.75rem, 4vw, 3.5rem);
+  border-top: 0.35rem solid var(--foundry-ink);
+  border-bottom: 1px solid var(--foundry-ink);
+}
+
+.foundry-kicker {
+  margin: 0;
+  padding: 0.7rem 0 1.7rem;
+  border-bottom: 1px solid var(--foundry-rule);
+  color: var(--foundry-muted);
+  font-family: var(--foundry-sans);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+.foundry-masthead h1 {
+  max-width: 15ch;
+  margin: clamp(2rem, 5vw, 4rem) 0 1rem;
+  font-family: var(--foundry-sans);
+  font-size: clamp(2.45rem, 8vw, 5.6rem);
+  font-weight: 700;
+  letter-spacing: -0.055em;
+  line-height: 0.94;
+}
+
+.foundry-description {
+  max-width: 38rem;
+  margin: 0;
+  color: #343432;
+  font-size: clamp(1.05rem, 2.5vw, 1.35rem);
+  line-height: 1.48;
+}
+
+.foundry-byline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 3rem;
+  margin: 2.5rem 0 0;
+  font-family: var(--foundry-sans);
+}
+
+.foundry-byline div {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.55rem;
+  align-items: baseline;
+}
+
+.foundry-byline > div:not(:has(dd)) {
+  display: none;
+}
+
+.foundry-byline dt {
+  color: var(--foundry-muted);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+
+.foundry-byline dd {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.foundry-document {
+  padding-top: clamp(2.5rem, 6vw, 5rem);
+}
+
+.foundry-document > :first-child {
+  margin-top: 0;
+}
+
+.foundry-document > :last-child {
+  margin-bottom: 0;
+}
+
+.foundry-document h1,
+.foundry-document h2,
+.foundry-document h3,
+.foundry-document h4,
+.foundry-document h5,
+.foundry-document h6 {
+  break-after: avoid;
+  color: var(--foundry-ink);
+  font-family: var(--foundry-sans);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.08;
+}
+
+.foundry-document h1 {
+  margin: 2.5em 0 0.7em;
+  padding-bottom: 0.35em;
+  border-bottom: 2px solid var(--foundry-ink);
+  font-size: clamp(2rem, 6vw, 3.6rem);
+}
+
+.foundry-document h2 {
+  margin: 2.6em 0 0.7em;
+  padding-top: 0.45em;
+  border-top: 1px solid var(--foundry-ink);
+  font-size: clamp(1.55rem, 4vw, 2.25rem);
+}
+
+.foundry-document h3 {
+  margin: 2.25em 0 0.6em;
+  font-size: 1.45rem;
+}
+
+.foundry-document h4 {
+  margin: 2em 0 0.5em;
+  font-size: 1.08rem;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.foundry-document h5,
+.foundry-document h6 {
+  margin: 1.8em 0 0.5em;
+  font-size: 0.88rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.foundry-document p {
+  margin: 0 0 1.25em;
+  hanging-punctuation: first last;
+}
+
+.foundry-document a {
+  color: inherit;
+  text-decoration-color: var(--foundry-accent);
+  text-decoration-thickness: 0.11em;
+  text-underline-offset: 0.18em;
+}
+
+.foundry-document a:hover {
+  color: var(--foundry-accent);
+}
+
+.foundry-document strong {
+  font-weight: 700;
+}
+
+.foundry-document blockquote {
+  margin: 2.2rem 0;
+  padding: 0.1rem 0 0.1rem 1.5rem;
+  border-left: 0.32rem solid var(--foundry-ink);
+  color: #333330;
+  font-size: 1.13rem;
+  font-style: italic;
+}
+
+.foundry-document blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+.foundry-document ul,
+.foundry-document ol {
+  margin: 0 0 1.5rem;
+  padding-left: 1.45rem;
+}
+
+.foundry-document li {
+  margin: 0.4rem 0;
+  padding-left: 0.25rem;
+}
+
+.foundry-document li::marker {
+  font-family: var(--foundry-sans);
+  font-weight: 700;
+}
+
+.foundry-document li > ul,
+.foundry-document li > ol {
+  margin: 0.45rem 0 0.65rem;
+}
+
+.foundry-document hr {
+  height: 0;
+  margin: 3.2rem 0;
+  border: 0;
+  border-top: 1px solid var(--foundry-ink);
+}
+
+.foundry-document code,
+.foundry-document kbd,
+.foundry-document samp {
+  font-family: var(--foundry-mono);
+  font-size: 0.83em;
+}
+
+.foundry-document :not(pre) > code {
+  padding: 0.11rem 0.28rem;
+  background: #eeeeE8;
+  border: 1px solid #d8d8d0;
+}
+
+.foundry-document pre {
+  max-width: 100%;
+  margin: 1.8rem 0;
+  padding: 1.15rem 1.25rem;
+  overflow-x: auto;
+  background: var(--foundry-ink);
+  color: #f7f7f2;
+  font-family: var(--foundry-mono);
+  font-size: 0.78rem;
+  line-height: 1.55;
+  tab-size: 2;
+}
+
+.foundry-document pre code {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: inherit;
+}
+
+.foundry-document figure {
+  margin: 2.3rem 0;
+}
+
+.foundry-document img,
+.foundry-document video {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--foundry-rule);
+}
+
+.foundry-document audio {
+  width: 100%;
+}
+
+.foundry-document figcaption {
+  margin-top: 0.65rem;
+  color: var(--foundry-muted);
+  font-family: var(--foundry-sans);
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+.foundry-document table {
+  width: 100%;
+  margin: 2rem 0;
+  border-collapse: collapse;
+  font-family: var(--foundry-sans);
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.foundry-document caption {
+  margin-bottom: 0.65rem;
+  text-align: left;
+  font-family: var(--foundry-serif);
+  font-size: 0.95rem;
+  font-style: italic;
+}
+
+.foundry-document th,
+.foundry-document td {
+  padding: 0.68rem 0.75rem;
+  border-bottom: 1px solid var(--foundry-rule);
+  text-align: left;
+  vertical-align: top;
+}
+
+.foundry-document th {
+  border-top: 2px solid var(--foundry-ink);
+  border-bottom-color: var(--foundry-ink);
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.foundry-document tbody tr:last-child td {
+  border-bottom-color: var(--foundry-ink);
+}
+
+.foundry-document details {
+  margin: 1.5rem 0;
+  padding: 1rem 0;
+  border-top: 1px solid var(--foundry-rule);
+  border-bottom: 1px solid var(--foundry-rule);
+}
+
+.foundry-document summary {
+  cursor: pointer;
+  font-family: var(--foundry-sans);
+  font-weight: 700;
+}
+
+.foundry-document abbr[title] {
+  text-decoration-style: dotted;
+  text-underline-offset: 0.14em;
+}
+
+.foundry-document mark {
+  padding: 0 0.12em;
+  background: #fff0a6;
+  color: inherit;
+}
+
+.foundry-document input[type="checkbox"] {
+  width: 0.95rem;
+  height: 0.95rem;
+  margin: 0 0.4rem 0 0;
+  accent-color: var(--foundry-ink);
+  pointer-events: none;
+}
+
+@media (max-width: 44rem) {
+  body {
+    padding: 0;
+  }
+
+  .foundry-page {
+    min-height: 100vh;
+    border: 0;
+  }
+
+  .foundry-byline {
+    display: grid;
+    gap: 0.5rem;
+  }
+
+  .foundry-document table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .foundry-document a {
+    transition: color 120ms ease;
+  }
+}

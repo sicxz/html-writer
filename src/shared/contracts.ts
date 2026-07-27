@@ -1,0 +1,271 @@
+export type WorkspaceHandle = string;
+export type DocumentId = string;
+export type SourceHandle = string;
+export type DestinationHandle = string;
+export type AnalysisId = string;
+export type ConversionId = string;
+export type TemplateId = string;
+
+export type DocumentMode = "preview" | "edit";
+export type DocumentState =
+  | "saved"
+  | "dirty"
+  | "saving"
+  | "conflict"
+  | "read-only"
+  | "missing";
+
+export interface FileRevision {
+  hash: string;
+  mtimeMs: number;
+  size: number;
+}
+
+export interface WorkspaceWarning {
+  path?: string;
+  message: string;
+}
+
+export interface RecentWorkspace {
+  handle: WorkspaceHandle;
+  name: string;
+  displayPath: string;
+  lastOpenedAt: string;
+}
+
+export interface DocumentSummary {
+  id: DocumentId;
+  name: string;
+  relativePath: string;
+  directory: string;
+  depth: number;
+  selected: boolean;
+  state: DocumentState;
+}
+
+export interface WorkspaceSnapshot {
+  handle: WorkspaceHandle;
+  name: string;
+  displayPath: string;
+  documents: DocumentSummary[];
+  warnings: WorkspaceWarning[];
+  selectedDocumentId?: DocumentId;
+}
+
+export interface DocumentOpenResult {
+  document: DocumentSummary;
+  revision: FileRevision;
+  mode: DocumentMode;
+  readOnlyReason?: string;
+  scriptCount: number;
+  blockedAssetCount: number;
+  viewAttached: boolean;
+}
+
+export interface SaveOutcome {
+  status: "saved" | "cancelled" | "conflict" | "read-only" | "failed";
+  revision?: FileRevision;
+  message?: string;
+  document?: DocumentSummary;
+}
+
+export interface PdfOutcome {
+  status: "exported" | "cancelled" | "failed";
+  displayPath?: string;
+  message?: string;
+}
+
+export interface ReportOutcome {
+  status: "saved" | "cancelled" | "failed";
+  displayPath?: string;
+  message?: string;
+}
+
+export type EditorCommand =
+  | { name: "bold" }
+  | { name: "italic" }
+  | { name: "underline" }
+  | { name: "unordered-list" }
+  | { name: "ordered-list" }
+  | { name: "undo" }
+  | { name: "redo" }
+  | { name: "format-block"; value: "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" }
+  | { name: "link"; href: string }
+  | { name: "unlink" };
+
+export interface EditorSelectionState {
+  active: boolean;
+  islandId?: string;
+  block: "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "other";
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  linked: boolean;
+  orderedList: boolean;
+  unorderedList: boolean;
+}
+
+export interface EditorViewBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface EditorPatch {
+  islandId: string;
+  html: string;
+}
+
+export interface EditorPatchEnvelope {
+  sessionId: string;
+  patches: EditorPatch[];
+}
+
+export interface EditorFlushRequest {
+  sessionId: string;
+  token: string;
+}
+
+export interface TemplateManifest {
+  schemaVersion: 1;
+  id: TemplateId;
+  name: string;
+  version: string;
+  description?: string;
+  entry: string;
+  preview: string;
+  styles: string[];
+}
+
+export type ConversionSeverity = "info" | "warning" | "blocker";
+
+export interface ConversionFinding {
+  id: string;
+  severity: ConversionSeverity;
+  code: string;
+  message: string;
+  source?: string;
+  line?: number;
+  column?: number;
+}
+
+export interface ConversionAsset {
+  kind: "content" | "template" | "remote";
+  source: string;
+  destination?: string;
+  bytes?: number;
+  hash?: string;
+  status: "copy" | "reference" | "missing" | "blocked";
+}
+
+export interface MarkdownExportOptions {
+  includeFrontMatter: boolean;
+}
+
+export interface ConversionContentRoot {
+  id: string;
+  tagName: string;
+  label: string;
+  textPreview: string;
+}
+
+export interface ConversionPreview {
+  id: ConversionId;
+  direction: "html-to-markdown" | "markdown-to-html";
+  sourceLabel: string;
+  destinationLabel: string;
+  sourceRevision: string;
+  destinationRevision?: string;
+  template?: TemplateManifest;
+  contentRootId?: string;
+  contentRoots?: ConversionContentRoot[];
+  previewKind: "markdown" | "html";
+  preview: string;
+  displayPreview?: string;
+  files: string[];
+  assets: ConversionAsset[];
+  findings: ConversionFinding[];
+  canCommit: boolean;
+}
+
+export interface ConversionOutcome {
+  status: "committed" | "cancelled" | "invalidated" | "failed";
+  conversionId: ConversionId;
+  files?: string[];
+  openedDocumentId?: DocumentId;
+  message?: string;
+  preview?: ConversionPreview;
+}
+
+export interface MarkdownImportChoice {
+  sourceHandle: SourceHandle;
+  displayPath: string;
+  suggestedDestinationName: string;
+}
+
+export interface DestinationChoice {
+  destinationHandle: DestinationHandle;
+  displayPath: string;
+}
+
+export interface CreateTemplateFromCssRequest {
+  name: string;
+  wrapperClass?: string;
+}
+
+export interface HtmlWriterApi {
+  getRecentWorkspaces(): Promise<RecentWorkspace[]>;
+  chooseWorkspace(): Promise<WorkspaceSnapshot | null>;
+  openRecentWorkspace(handle: WorkspaceHandle): Promise<WorkspaceSnapshot | null>;
+  refreshWorkspace(): Promise<WorkspaceSnapshot | null>;
+  openDocument(documentId: DocumentId): Promise<DocumentOpenResult | null>;
+  saveDocument(): Promise<SaveOutcome>;
+  saveDocumentAs(): Promise<SaveOutcome>;
+  exportPdf(): Promise<PdfOutcome>;
+  setDocumentMode(mode: DocumentMode): Promise<void>;
+  setEditorBounds(bounds: EditorViewBounds): void;
+  runEditorCommand(command: EditorCommand): Promise<boolean>;
+  chooseMarkdownImport(): Promise<MarkdownImportChoice | null>;
+  chooseMarkdownExportDestination(documentId: DocumentId): Promise<DestinationChoice | null>;
+  analyzeMarkdownImport(
+    sourceHandle: SourceHandle,
+    templateId: TemplateId,
+    destinationHandle?: DestinationHandle,
+  ): Promise<ConversionPreview>;
+  analyzeMarkdownExport(
+    documentId: DocumentId,
+    contentRootId: string | undefined,
+    destinationHandle: DestinationHandle | undefined,
+    options: MarkdownExportOptions,
+  ): Promise<ConversionPreview>;
+  commitConversion(conversionId: ConversionId): Promise<ConversionOutcome>;
+  cancelConversion(conversionId: ConversionId | AnalysisId): Promise<void>;
+  saveConversionReport(conversionId: ConversionId): Promise<ReportOutcome>;
+  listTemplates(): Promise<TemplateManifest[]>;
+  installTemplatePack(): Promise<TemplateManifest | null>;
+  createTemplateFromCss(
+    request?: CreateTemplateFromCssRequest,
+  ): Promise<TemplateManifest | null>;
+  onWorkspaceChanged(listener: (workspace: WorkspaceSnapshot) => void): () => void;
+  onDocumentStateChanged(
+    listener: (payload: {
+      documentId: DocumentId;
+      state: DocumentState;
+      message?: string;
+    }) => void,
+  ): () => void;
+  onEditorSelectionChanged(listener: (state: EditorSelectionState) => void): () => void;
+  onEditorShortcut(
+    listener: (shortcut: "save" | "toggle-mode" | "link") => void,
+  ): () => void;
+  onConversionProgress(
+    listener: (payload: { analysisId: AnalysisId; progress: number; message: string }) => void,
+  ): () => void;
+}
+
+declare global {
+  interface Window {
+    htmlWriter: HtmlWriterApi;
+  }
+}
