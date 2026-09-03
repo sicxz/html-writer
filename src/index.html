@@ -9,29 +9,98 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>HTML Writer</title>
   </head>
-  <body>
+  <body data-document="none">
     <div id="app" class="app-shell">
       <header class="app-header">
         <div class="traffic-light-space" aria-hidden="true"></div>
-        <a class="wordmark" href="#workspace" aria-label="HTML Writer home">
-          <span class="wordmark-mark">HW</span>
-          <span>HTML Writer</span>
-        </a>
+        <div class="wordmark" aria-label="HTML Writer">
+          <svg
+            id="brand-mark"
+            class="pixel-logo"
+            viewBox="0 0 28 28"
+            aria-hidden="true"
+            shape-rendering="crispEdges"
+          >
+            <rect width="28" height="28" rx="6" fill="currentColor"></rect>
+            <path
+              fill="#fff"
+              d="M3 3h2v4h6V3h2v10h-2V9H5v4H3z M15 3h10v2h-4v8h-2V5h-4z M3 15h2v10H3z M5 17h2v2H5z M7 19h2v2H7z M9 17h2v2H9z M11 15h2v10h-2z M15 15h2v8h8v2H15z"
+            ></path>
+          </svg>
+          <span class="wordmark-name">HTML Writer</span>
+        </div>
         <div class="header-context" aria-live="polite">
-          <span id="workspace-kicker">No workspace</span>
+          <span id="workspace-kicker" class="header-workspace">No workspace</span>
           <span class="header-rule" aria-hidden="true"></span>
-          <span id="header-document">Choose a document</span>
+          <span class="header-document-context">
+            <strong id="header-document">Choose a document</strong>
+            <span id="document-path">No document selected</span>
+          </span>
         </div>
         <div class="header-actions">
-          <button id="open-folder-button" class="button button-quiet" type="button">
-            Open Folder
+          <span id="document-kind" class="sr-only">HTML</span>
+          <span id="document-revision" class="sr-only">Revision unavailable</span>
+          <span id="document-state" class="state-label" data-state="idle">No document</span>
+          <div class="segmented-control" aria-label="Document mode">
+            <button id="edit-mode-button" type="button" aria-pressed="false" disabled>
+              Edit
+            </button>
+            <button id="preview-mode-button" type="button" aria-pressed="false" disabled>
+              Preview
+            </button>
+          </div>
+          <span id="mode-helper" class="mode-helper">Open a document to begin</span>
+          <button
+            id="open-file-button"
+            class="button button-quiet header-operation"
+            type="button"
+            title="Open one HTML file (⌘O)"
+          >
+            Open File…
           </button>
-          <button id="save-button" class="button" type="button" disabled>
-            Save
-            <kbd>⌘S</kbd>
+          <button
+            id="find-button"
+            class="icon-button header-find-button"
+            type="button"
+            aria-label="Find in document"
+            aria-expanded="false"
+            aria-controls="find-panel"
+            title="Find in document (⌘F)"
+            disabled
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <circle cx="8.5" cy="8.5" r="4.75"></circle>
+              <path d="m12 12 4 4"></path>
+            </svg>
           </button>
-          <button id="pdf-button" class="button button-primary" type="button" disabled>
+          <button
+            id="conversion-toggle-button"
+            class="button button-quiet header-operation"
+            type="button"
+            aria-expanded="false"
+            aria-controls="conversion-desk"
+            title="Open Markdown conversion tools"
+            disabled
+          >
+            Convert
+          </button>
+          <button
+            id="pdf-button"
+            class="button button-quiet header-operation"
+            type="button"
+            title="Export the current document as PDF"
+            disabled
+          >
             Export PDF
+          </button>
+          <button
+            id="save-button"
+            class="button button-save"
+            type="button"
+            title="Save changes (⌘S)"
+            disabled
+          >
+            Save
           </button>
         </div>
       </header>
@@ -40,7 +109,7 @@
         <aside class="document-rail" aria-label="Document browser">
           <div class="rail-heading">
             <div>
-              <p class="eyebrow">Workspace</p>
+              <p id="workspace-kind-label" class="eyebrow">Workspace</p>
               <h1 id="workspace-name">HTML Writer</h1>
             </div>
             <button
@@ -51,11 +120,13 @@
               aria-label="Refresh workspace"
               disabled
             >
-              ↻
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M15.5 7.5V3.8m0 0h-3.7m3.7 0-2 2A6 6 0 1 0 16 11"></path>
+              </svg>
             </button>
           </div>
           <p id="workspace-path" class="workspace-path">
-            Open a folder containing HTML documents.
+            Open one HTML file or a folder of documents.
           </p>
           <div class="rail-rule" aria-hidden="true"></div>
           <nav id="document-list" class="document-list" aria-label="HTML documents"></nav>
@@ -66,46 +137,28 @@
           <div class="rail-footer">
             <button id="import-markdown-button" class="rail-action" type="button">
               <span>Import Markdown</span>
-              <span aria-hidden="true">→</span>
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M4 10h11m-4-4 4 4-4 4"></path>
+              </svg>
             </button>
             <button id="install-template-button" class="rail-action" type="button">
               <span>Install Template</span>
-              <span aria-hidden="true">＋</span>
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M10 4v12M4 10h12"></path>
+              </svg>
             </button>
           </div>
         </aside>
 
         <section class="editor-stage" aria-label="Document editor">
-          <div class="proof-register">
-            <div class="proof-identity">
-              <span id="document-kind" class="proof-chip">HTML</span>
-              <span id="document-path">No document selected</span>
-            </div>
-            <div class="proof-meta">
-              <span id="document-revision">REV —</span>
-              <span id="document-state" class="state-label" data-state="saved">READY</span>
-              <div class="segmented-control" aria-label="Document mode">
-                <button id="edit-mode-button" type="button" aria-pressed="false" disabled>
-                  Edit
-                </button>
-                <button id="preview-mode-button" type="button" aria-pressed="true" disabled>
-                  Preview
-                </button>
-              </div>
-              <button
-                id="conversion-toggle-button"
-                class="proof-action"
-                type="button"
-                aria-expanded="false"
-                aria-controls="conversion-desk"
-                disabled
-              >
-                Convert
-              </button>
-            </div>
-          </div>
-
-          <div id="formatting-toolbar" class="formatting-toolbar" aria-label="Formatting" hidden>
+          <div
+            id="formatting-toolbar"
+            class="formatting-toolbar"
+            role="toolbar"
+            aria-label="Text formatting"
+            aria-orientation="horizontal"
+            hidden
+          >
             <label class="format-select-label">
               <span class="sr-only">Text style</span>
               <select id="format-block-select" aria-label="Text style">
@@ -119,46 +172,229 @@
               </select>
             </label>
             <span class="toolbar-divider" aria-hidden="true"></span>
-            <button type="button" data-command="bold" aria-label="Bold" title="Bold (⌘B)">
-              <strong>B</strong>
+            <button
+              type="button"
+              data-command="bold"
+              aria-label="Bold"
+              aria-pressed="false"
+              title="Bold (⌘B)"
+            >
+              <span class="toolbar-glyph toolbar-glyph-bold" aria-hidden="true">B</span>
             </button>
-            <button type="button" data-command="italic" aria-label="Italic" title="Italic (⌘I)">
-              <em>I</em>
+            <button
+              type="button"
+              data-command="italic"
+              aria-label="Italic"
+              aria-pressed="false"
+              title="Italic (⌘I)"
+            >
+              <span class="toolbar-glyph toolbar-glyph-italic" aria-hidden="true">I</span>
             </button>
-            <button type="button" data-command="underline" aria-label="Underline" title="Underline (⌘U)">
-              <u>U</u>
+            <button
+              type="button"
+              data-command="underline"
+              aria-label="Underline"
+              aria-pressed="false"
+              title="Underline (⌘U)"
+            >
+              <span class="toolbar-glyph toolbar-glyph-underline" aria-hidden="true">U</span>
             </button>
-            <button type="button" data-command="link" aria-label="Link" title="Link (⌘K)">
-              Link
+            <button
+              type="button"
+              data-command="link"
+              aria-label="Link"
+              aria-pressed="false"
+              title="Link (⌘K)"
+            >
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <path d="m8 12 4-4"></path>
+                <path d="m6.7 14.7-1.4 1.4a3 3 0 0 1-4.2-4.2l2.8-2.8a3 3 0 0 1 4.2 0"></path>
+                <path d="m13.3 5.3 1.4-1.4a3 3 0 0 1 4.2 4.2l-2.8 2.8a3 3 0 0 1-4.2 0"></path>
+              </svg>
             </button>
             <span class="toolbar-divider" aria-hidden="true"></span>
-            <button type="button" data-command="unordered-list" aria-label="Bulleted list">
-              • List
+            <button
+              type="button"
+              data-command="unordered-list"
+              aria-label="Bulleted list"
+              aria-pressed="false"
+              title="Bulleted list"
+            >
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <circle cx="4" cy="6" r="1"></circle>
+                <circle cx="4" cy="10" r="1"></circle>
+                <circle cx="4" cy="14" r="1"></circle>
+                <path d="M8 6h8M8 10h8M8 14h8"></path>
+              </svg>
             </button>
-            <button type="button" data-command="ordered-list" aria-label="Numbered list">
-              1. List
+            <button
+              type="button"
+              data-command="ordered-list"
+              aria-label="Numbered list"
+              aria-pressed="false"
+              title="Numbered list"
+            >
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M3 5.5h1v3M3 8.5h2M3 11.5h2l-2 3h2"></path>
+                <path d="M8 6h8M8 10h8M8 14h8"></path>
+              </svg>
             </button>
             <span class="toolbar-spacer"></span>
             <button type="button" data-command="undo" aria-label="Undo" title="Undo (⌘Z)">
-              Undo
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M7 6 3 10l4 4"></path>
+                <path d="M4 10h7a5 5 0 0 1 5 5"></path>
+              </svg>
             </button>
             <button type="button" data-command="redo" aria-label="Redo" title="Redo (⇧⌘Z)">
-              Redo
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <path d="m13 6 4 4-4 4"></path>
+                <path d="M16 10H9a5 5 0 0 0-5 5"></path>
+              </svg>
             </button>
           </div>
+
+          <section
+            id="find-panel"
+            class="find-panel"
+            aria-label="Find and replace"
+            hidden
+          >
+            <div class="find-row">
+              <label class="find-field" for="find-input">
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <circle cx="8.5" cy="8.5" r="4.75"></circle>
+                  <path d="m12 12 4 4"></path>
+                </svg>
+                <span class="sr-only">Find text</span>
+                <input
+                  id="find-input"
+                  type="text"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="Find"
+                />
+              </label>
+              <output
+                id="find-result"
+                class="find-result"
+                for="find-input"
+                role="status"
+                aria-live="polite"
+              >Type to find</output>
+              <button
+                id="match-case-button"
+                class="find-icon-button"
+                type="button"
+                aria-label="Match case"
+                aria-pressed="false"
+                title="Match case"
+              >
+                Aa
+              </button>
+              <span class="find-divider" aria-hidden="true"></span>
+              <button
+                id="find-previous-button"
+                class="find-icon-button"
+                type="button"
+                aria-label="Previous match"
+                title="Previous match (⇧⌘G)"
+                disabled
+              >
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="m5 12 5-5 5 5"></path>
+                </svg>
+              </button>
+              <button
+                id="find-next-button"
+                class="find-icon-button"
+                type="button"
+                aria-label="Next match"
+                title="Next match (⌘G)"
+                disabled
+              >
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="m5 8 5 5 5-5"></path>
+                </svg>
+              </button>
+              <button
+                id="close-find-button"
+                class="find-icon-button"
+                type="button"
+                aria-label="Close find and replace"
+                title="Close"
+              >
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="m5 5 10 10M15 5 5 15"></path>
+                </svg>
+              </button>
+            </div>
+            <div id="replace-row" class="replace-row">
+              <label class="find-field replace-field" for="replace-input">
+                <span class="replace-field-label" aria-hidden="true">Replace</span>
+                <span class="sr-only">Replacement text</span>
+                <input
+                  id="replace-input"
+                  type="text"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="Replace with"
+                />
+              </label>
+              <span id="find-mode-note" class="find-mode-note" hidden>
+                Preview · find only
+              </span>
+              <button
+                id="replace-button"
+                class="button button-compact"
+                type="button"
+                disabled
+              >
+                Replace
+              </button>
+              <button
+                id="replace-all-button"
+                class="button button-compact"
+                type="button"
+                disabled
+              >
+                Replace All
+              </button>
+            </div>
+          </section>
 
           <div class="editor-and-desk">
             <div id="editor-surface" class="editor-surface" data-empty="true">
               <div id="empty-state" class="empty-state">
-                <p class="empty-index">01 / OPEN</p>
-                <h2>Edit the words.<br />Keep the document.</h2>
-                <p>
-                  HTML Writer opens the page in its own style, then unlocks only
-                  the text that can be changed safely.
+                <svg
+                  class="pixel-logo empty-icon"
+                  viewBox="0 0 28 28"
+                  aria-hidden="true"
+                  shape-rendering="crispEdges"
+                >
+                  <rect width="28" height="28" rx="6" fill="currentColor"></rect>
+                  <path
+                    fill="#fff"
+                    d="M3 3h2v4h6V3h2v10h-2V9H5v4H3z M15 3h10v2h-4v8h-2V5h-4z M3 15h2v10H3z M5 17h2v2H5z M7 19h2v2H7z M9 17h2v2H9z M11 15h2v10h-2z M15 15h2v8h8v2H15z"
+                  ></path>
+                </svg>
+                <h2 id="empty-title">Edit the words. Keep the document.</h2>
+                <p id="empty-description">
+                  Open an HTML file and edit its copy without disturbing the
+                  design around it.
                 </p>
-                <button id="empty-open-button" class="button button-primary" type="button">
-                  Choose an HTML folder
-                </button>
+                <div class="empty-open-actions">
+                  <button id="empty-open-button" class="button button-primary" type="button">
+                    Open HTML File
+                  </button>
+                  <button
+                    id="empty-open-folder-button"
+                    class="button button-secondary"
+                    type="button"
+                  >
+                    Open Folder…
+                  </button>
+                </div>
                 <div class="empty-capabilities" aria-label="Core capabilities">
                   <span>Source-preserving saves</span>
                   <span>10 automatic backups</span>
@@ -171,7 +407,7 @@
               <header class="desk-header">
                 <div>
                   <p class="eyebrow">Preflight</p>
-                  <h2>Conversion Desk</h2>
+                  <h2 tabindex="-1">Conversion Desk</h2>
                 </div>
                 <button
                   id="close-conversion-button"
@@ -179,7 +415,9 @@
                   type="button"
                   aria-label="Close conversion desk"
                 >
-                  ×
+                  <svg viewBox="0 0 20 20" aria-hidden="true">
+                    <path d="m5 5 10 10M15 5 5 15"></path>
+                  </svg>
                 </button>
               </header>
               <div id="conversion-start" class="conversion-start">
@@ -230,11 +468,17 @@
                     role="tab"
                     aria-selected="false"
                     aria-controls="conversion-findings"
+                    tabindex="-1"
                   >
                     Findings <span id="finding-count">0</span>
                   </button>
                 </div>
-                <section id="conversion-preview" class="desk-panel" role="tabpanel">
+                <section
+                  id="conversion-preview"
+                  class="desk-panel"
+                  role="tabpanel"
+                  aria-labelledby="preview-tab"
+                >
                   <div class="conversion-route">
                     <span id="conversion-source">Source</span>
                     <span aria-hidden="true">→</span>
@@ -261,6 +505,7 @@
                   id="conversion-findings"
                   class="desk-panel"
                   role="tabpanel"
+                  aria-labelledby="findings-tab"
                   hidden
                 >
                   <div id="finding-list" class="finding-list"></div>
@@ -284,9 +529,19 @@
               </div>
               <div id="conversion-progress" class="conversion-progress" hidden>
                 <span id="conversion-progress-label">Analyzing…</span>
-                <div class="progress-track" aria-hidden="true">
+                <div
+                  id="conversion-progress-track"
+                  class="progress-track"
+                  role="progressbar"
+                  aria-labelledby="conversion-progress-label"
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                >
                   <span id="conversion-progress-bar"></span>
                 </div>
+                <button id="cancel-analysis-button" class="text-button" type="button">
+                  Cancel
+                </button>
               </div>
             </aside>
           </div>
@@ -299,10 +554,18 @@
       </main>
     </div>
 
-    <dialog id="link-dialog" class="link-dialog">
-      <form method="dialog">
+    <dialog
+      id="link-dialog"
+      class="app-dialog"
+      aria-labelledby="link-dialog-title"
+      aria-describedby="link-dialog-description"
+    >
+      <form id="link-form" method="dialog">
         <p class="eyebrow">Edit link</p>
-        <h2>Where should this text go?</h2>
+        <h2 id="link-dialog-title">Where should this text go?</h2>
+        <p id="link-dialog-description" class="dialog-note">
+          Links stay inert inside HTML Writer and keep working in the saved file.
+        </p>
         <label for="link-input">URL, email, phone, or page fragment</label>
         <input
           id="link-input"
@@ -310,24 +573,36 @@
           autocomplete="off"
           spellcheck="false"
           placeholder="https://example.com or #section"
+          aria-describedby="link-error"
         />
         <p id="link-error" class="field-error" role="alert"></p>
         <div class="dialog-actions">
-          <button value="cancel" class="button button-quiet">Cancel</button>
-          <button id="remove-link-button" value="remove" class="button button-quiet">
+          <button type="button" data-dialog-cancel class="button button-quiet">
+            Cancel
+          </button>
+          <button
+            id="remove-link-button"
+            type="button"
+            class="button button-danger-quiet"
+          >
             Remove link
           </button>
-          <button id="apply-link-button" value="apply" class="button button-primary">
+          <button id="apply-link-button" type="submit" class="button button-primary">
             Apply link
           </button>
         </div>
       </form>
     </dialog>
 
-    <dialog id="template-dialog" class="link-dialog">
-      <form method="dialog">
+    <dialog
+      id="template-dialog"
+      class="app-dialog"
+      aria-labelledby="template-dialog-title"
+      aria-describedby="template-dialog-description"
+    >
+      <form id="template-form" method="dialog">
         <p class="eyebrow">Create template</p>
-        <h2>Wrap your CSS in a document.</h2>
+        <h2 id="template-dialog-title">Wrap your CSS in a document.</h2>
         <label for="template-name-input">Template name</label>
         <input
           id="template-name-input"
@@ -335,6 +610,7 @@
           maxlength="120"
           autocomplete="off"
           value="Custom Document"
+          aria-describedby="template-error"
         />
         <label for="template-wrapper-input">
           Content-wrapper class <span class="optional-field">(optional)</span>
@@ -346,14 +622,17 @@
           autocomplete="off"
           spellcheck="false"
           placeholder="document"
+          aria-describedby="template-error"
         />
         <p id="template-error" class="field-error" role="alert"></p>
-        <p class="dialog-note">
+        <p id="template-dialog-description" class="dialog-note">
           Next, choose the CSS files and any local fonts or images they reference.
         </p>
         <div class="dialog-actions">
-          <button value="cancel" class="button button-quiet">Cancel</button>
-          <button id="apply-template-button" value="create" class="button button-primary">
+          <button type="button" data-dialog-cancel class="button button-quiet">
+            Cancel
+          </button>
+          <button id="apply-template-button" type="submit" class="button button-primary">
             Choose files
           </button>
         </div>

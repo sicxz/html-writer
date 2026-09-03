@@ -7,7 +7,9 @@ those ranges back into the original source.
 
 ## What it does
 
-- Opens a folder and recursively finds `.html` and `.htm` files.
+- Opens one `.html`/`.htm` file directly, without adding sibling HTML files to
+  the document list.
+- Can also open a folder and recursively find all of its HTML documents.
 - Renders local passive assets inside that folder and credential-free HTTPS
   images, styles, fonts, and media.
 - Keeps page scripts, forms, frames, popups, navigation, and permissions
@@ -16,6 +18,8 @@ those ranges back into the original source.
   visible text in safe custom elements.
 - Supports paragraph/H1–H6, bold, italic, underline, links, bulleted and
   numbered lists, undo, redo, and sanitized paste.
+- Finds safely mapped visible text in Edit or Preview, with literal
+  case-sensitive search and plain-text Replace/Replace All in Edit.
 - Checks file revisions, saves atomically, and stores ten pre-save backups in
   `.html-writer-backups`.
 - Exports PDF with the document’s print CSS and backgrounds.
@@ -36,20 +40,27 @@ Verification:
 
 ```sh
 npm run check
-npm run package
-npm run smoke:packaged
 npm run make
+hdiutil attach -readonly -nobrowse \
+  "out/make/HTML Writer-$(node -p "require('./package.json').version")-arm64.dmg"
+npm run smoke:packaged -- --app "/Volumes/HTML Writer/HTML Writer.app"
+hdiutil detach "/Volumes/HTML Writer"
 ```
 
-The packaged application is created at
-`out/HTML Writer-darwin-arm64/HTML Writer.app`. The DMG maker writes its
-installer under `out/make/`. The package uses a local ad-hoc signature so an
-arm64 development build can launch; V1 deliberately does not add Developer ID
-distribution signing, notarization, auto-update, telemetry, or cloud storage.
+The packaged application is stored at
+`out/package/HTML Writer-<version>-arm64.zip`, and the DMG installer is written
+under `out/make/`. Keeping the `.app` archived prevents macOS File Provider
+metadata in a Documents-backed workspace from invalidating its signature. The
+package uses a local ad-hoc signature so an arm64 development build can launch;
+V1 deliberately does not add Developer ID distribution signing, notarization,
+auto-update, telemetry, or cloud storage.
 
-`npm run smoke:packaged` launches the packaged app with isolated user data,
-opens the sample workspace through the preload API, and confirms source-mapped
-editable islands load while the fixture’s page-authored script remains inert.
+`npm run smoke:packaged` launches the selected app with isolated user data,
+opens one sample HTML file, verifies that sibling documents stay hidden,
+exercises source-safe Find/Replace, Edit and Preview geometry, link validation,
+formatting, and saving through the real IPC path, confirms a pre-save backup,
+and checks that the fixture’s page-authored script remains inert. Smoke the app
+mounted from the DMG so the tested artifact is the one being handed off.
 
 ## Editing safety model
 

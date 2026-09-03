@@ -17,6 +17,7 @@ import type {
 
 const INVOKE_CHANNELS = {
   getRecentWorkspaces: "workspace:get-recent",
+  chooseHtmlFile: "workspace:choose-file",
   chooseWorkspace: "workspace:choose",
   openRecentWorkspace: "workspace:open-recent",
   refreshWorkspace: "workspace:refresh",
@@ -25,7 +26,9 @@ const INVOKE_CHANNELS = {
   saveDocumentAs: "document:save-as",
   exportPdf: "document:export-pdf",
   setDocumentMode: "document:set-mode",
+  focusEditor: "editor:focus",
   runEditorCommand: "editor:run-command",
+  runEditorFindCommand: "editor:run-find-command",
   chooseMarkdownImport: "conversion:choose-import",
   chooseMarkdownExportDestination: "conversion:choose-export-destination",
   analyzeMarkdownImport: "conversion:analyze-import",
@@ -46,6 +49,7 @@ const EVENT_CHANNELS = {
   workspaceChanged: "workspace:changed",
   documentStateChanged: "document:state-changed",
   editorSelectionChanged: "editor:selection-changed",
+  editorFindChanged: "editor:find-changed",
   editorShortcut: "editor:shortcut",
   conversionProgress: "conversion:progress",
 } as const;
@@ -62,6 +66,9 @@ type DocumentStateChangedPayload = Parameters<
 >[0];
 type EditorSelectionChangedPayload = Parameters<
   Parameters<HtmlWriterApi["onEditorSelectionChanged"]>[0]
+>[0];
+type EditorFindChangedPayload = Parameters<
+  Parameters<HtmlWriterApi["onEditorFindChanged"]>[0]
 >[0];
 type EditorShortcutPayload = Parameters<
   Parameters<HtmlWriterApi["onEditorShortcut"]>[0]
@@ -95,6 +102,8 @@ function subscribe<TPayload>(
 const htmlWriterApi: HtmlWriterApi = {
   getRecentWorkspaces: () =>
     invoke<RecentWorkspace[]>(INVOKE_CHANNELS.getRecentWorkspaces),
+  chooseHtmlFile: () =>
+    invoke<WorkspaceSnapshot | null>(INVOKE_CHANNELS.chooseHtmlFile),
   chooseWorkspace: () =>
     invoke<WorkspaceSnapshot | null>(INVOKE_CHANNELS.chooseWorkspace),
   openRecentWorkspace: (handle) =>
@@ -111,8 +120,11 @@ const htmlWriterApi: HtmlWriterApi = {
   setEditorBounds: (bounds) => {
     send(SEND_CHANNELS.setEditorBounds, bounds);
   },
+  focusEditor: () => invoke<boolean>(INVOKE_CHANNELS.focusEditor),
   runEditorCommand: (command) =>
     invoke<boolean>(INVOKE_CHANNELS.runEditorCommand, command),
+  runEditorFindCommand: (command) =>
+    invoke<boolean>(INVOKE_CHANNELS.runEditorFindCommand, command),
   chooseMarkdownImport: () =>
     invoke<MarkdownImportChoice | null>(INVOKE_CHANNELS.chooseMarkdownImport),
   chooseMarkdownExportDestination: (documentId) =>
@@ -120,18 +132,25 @@ const htmlWriterApi: HtmlWriterApi = {
       INVOKE_CHANNELS.chooseMarkdownExportDestination,
       documentId,
     ),
-  analyzeMarkdownImport: (sourceHandle, templateId, destinationHandle) =>
+  analyzeMarkdownImport: (
+    sourceHandle,
+    templateId,
+    destinationHandle,
+    analysisId,
+  ) =>
     invoke<ConversionPreview>(
       INVOKE_CHANNELS.analyzeMarkdownImport,
       sourceHandle,
       templateId,
       destinationHandle,
+      analysisId,
     ),
   analyzeMarkdownExport: (
     documentId,
     contentRootId,
     destinationHandle,
     options,
+    analysisId,
   ) =>
     invoke<ConversionPreview>(
       INVOKE_CHANNELS.analyzeMarkdownExport,
@@ -139,6 +158,7 @@ const htmlWriterApi: HtmlWriterApi = {
       contentRootId,
       destinationHandle,
       options,
+      analysisId,
     ),
   commitConversion: (conversionId) =>
     invoke<ConversionOutcome>(INVOKE_CHANNELS.commitConversion, conversionId),
@@ -168,6 +188,11 @@ const htmlWriterApi: HtmlWriterApi = {
   onEditorSelectionChanged: (listener) =>
     subscribe<EditorSelectionChangedPayload>(
       EVENT_CHANNELS.editorSelectionChanged,
+      listener,
+    ),
+  onEditorFindChanged: (listener) =>
+    subscribe<EditorFindChangedPayload>(
+      EVENT_CHANNELS.editorFindChanged,
       listener,
     ),
   onEditorShortcut: (listener) =>

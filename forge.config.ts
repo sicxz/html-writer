@@ -1,5 +1,12 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import {
+  copyFile,
+  mkdir,
+  rename,
+  rm,
+} from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
@@ -11,10 +18,52 @@ import type { ForgeConfig } from '@electron-forge/shared-types';
 
 import mainConfig from './webpack.main.config';
 import rendererConfig from './webpack.renderer.config';
+import packageJson from './package.json';
 
 const execFileAsync = promisify(execFile);
+const projectOutDir = path.resolve('out');
+// Documents can be backed by a macOS File Provider. Those providers may add
+// FinderInfo xattrs to nested app bundles while a DMG is being assembled,
+// which makes an otherwise valid code signature fail strict verification.
+// Build the signed source bundle outside the provider, then copy only
+// single-file archives and disk images back into the project.
+const configuredForgeOutDir = process.env.HTML_WRITER_FORGE_OUT_DIR;
+const forgeOutDir = configuredForgeOutDir
+  ? path.resolve(configuredForgeOutDir)
+  : path.join(os.tmpdir(), `html-writer-forge-${process.pid}`);
+
+async function archiveApplication(source: string, destination: string) {
+  const stagedDestination = `${destination}.staging-${process.pid}`;
+  await mkdir(path.dirname(destination), { recursive: true });
+  await rm(stagedDestination, { force: true });
+  await execFileAsync('/usr/bin/ditto', [
+    '-c',
+    '-k',
+    '--keepParent',
+    '--noextattr',
+    '--noqtn',
+    source,
+    stagedDestination,
+  ]);
+  await rename(stagedDestination, destination);
+}
+
+async function copyArtifact(source: string) {
+  const destination = path.join(
+    projectOutDir,
+    'make',
+    path.basename(source),
+  );
+  const stagedDestination = `${destination}.staging-${process.pid}`;
+  await mkdir(path.dirname(destination), { recursive: true });
+  await rm(stagedDestination, { force: true });
+  await copyFile(source, stagedDestination);
+  await rename(stagedDestination, destination);
+  return destination;
+}
 
 const config: ForgeConfig = {
+  outDir: forgeOutDir,
   packagerConfig: {
     asar: true,
     extraResource: ['src/templates'],
@@ -36,7 +85,7 @@ const config: ForgeConfig = {
   },
   rebuildConfig: {},
   hooks: {
-    async postPackage(_forgeConfig, { platform, outputPaths }) {
+    async postPackage(_forgeConfig, { arch, platform, outputPaths }) {
       if (platform !== 'darwin') {
         return;
       }
@@ -65,16 +114,50 @@ const config: ForgeConfig = {
           await execFileAsync('/usr/bin/codesign', [
             '--verify',
             '--deep',
+            '--strict',
             appPath,
           ]);
+          await archiveApplication(
+            appPath,
+            path.join(
+              projectOutDir,
+              'package',
+              `HTML Writer-${packageJson.version}-${arch}.zip`,
+            ),
+          );
         }),
       );
+    },
+    async postMake(_forgeConfig, makeResults) {
+      const copiedResults = await Promise.all(
+        makeResults.map(async (result) => ({
+          ...result,
+          artifacts: await Promise.all(
+            result.artifacts.map((artifact) => copyArtifact(artifact)),
+          ),
+        })),
+      );
+      return copiedResults;
     },
   },
   makers: [
     new MakerDMG(
       {
         format: 'ULFO',
+        title: 'HTML Writer',
+        background: path.resolve('assets/dmg-background.png'),
+        icon: path.resolve('assets/icon.icns'),
+        iconSize: 104,
+        contents: (options) => [
+          { x: 190, y: 308, type: 'file', path: options.appPath },
+          { x: 468, y: 308, type: 'link', path: '/Applications' },
+        ],
+        additionalDMGOptions: {
+          'background-color': '#f5f5f7',
+          window: {
+            size: { width: 658, height: 498 },
+          },
+        },
       },
       ['darwin'],
     ),

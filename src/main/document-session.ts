@@ -163,7 +163,7 @@ export class DocumentSessionService {
 
   async open(
     documentId: DocumentId,
-    mode: DocumentMode = "preview",
+    mode: DocumentMode = "edit",
   ): Promise<DocumentSessionSnapshot> {
     this.assertIdle();
     if (this.active?.documentId === documentId) {

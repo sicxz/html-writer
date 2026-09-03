@@ -63,7 +63,7 @@ afterEach(async () => {
 });
 
 describe("DocumentSessionService", () => {
-  it("opens one source-mapped session and exposes it through an opaque protocol handle", async () => {
+  it("opens an editable source-mapped session in edit mode and exposes it through an opaque protocol handle", async () => {
     const { workspace, service, ids } = await createService({
       "pages/report one.html":
         "<!doctype html><html><body><script>window.bad = true</script><p>Editable</p></body></html>",
@@ -77,7 +77,7 @@ describe("DocumentSessionService", () => {
     expect(session.sessionId).not.toContain(documentId);
     expect(session.relativePath).toBe("pages/report one.html");
     expect(session.filePath).toBe(workspace.resolveDocumentPath(documentId));
-    expect(session.mode).toBe("preview");
+    expect(session.mode).toBe("edit");
     expect(session.state).toBe("saved");
     expect(session.scriptCount).toBe(1);
     expect(session.pendingPatchCount).toBe(0);

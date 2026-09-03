@@ -1,22 +1,25 @@
-import "@fontsource/inter-tight/400.css";
-import "@fontsource/inter-tight/500.css";
-import "@fontsource/inter-tight/600.css";
-import "@fontsource/ibm-plex-mono/400.css";
-import "@fontsource/ibm-plex-mono/500.css";
 import "./styles.css";
 
 import type {
+  AnalysisId,
   ConversionFinding,
   ConversionPreview,
   DocumentMode,
   DocumentOpenResult,
   DocumentState,
   EditorCommand,
+  EditorFindCommand,
+  EditorFindState,
   EditorSelectionState,
+  EditorViewBounds,
   RecentWorkspace,
   TemplateManifest,
   WorkspaceSnapshot,
 } from "./shared/contracts";
+import {
+  FIND_QUERY_MAX_LENGTH,
+  FIND_REPLACEMENT_MAX_LENGTH,
+} from "./shared/find-replace";
 import { isSafeLinkHref } from "./shared/security";
 
 function element<T extends Element>(selector: string): T {
@@ -28,12 +31,14 @@ function element<T extends Element>(selector: string): T {
 }
 
 const ui = {
-  openFolder: element<HTMLButtonElement>("#open-folder-button"),
+  openFile: element<HTMLButtonElement>("#open-file-button"),
   emptyOpen: element<HTMLButtonElement>("#empty-open-button"),
+  emptyOpenFolder: element<HTMLButtonElement>("#empty-open-folder-button"),
   refresh: element<HTMLButtonElement>("#refresh-button"),
   save: element<HTMLButtonElement>("#save-button"),
   pdf: element<HTMLButtonElement>("#pdf-button"),
   workspaceKicker: element<HTMLElement>("#workspace-kicker"),
+  workspaceKindLabel: element<HTMLElement>("#workspace-kind-label"),
   headerDocument: element<HTMLElement>("#header-document"),
   workspaceName: element<HTMLElement>("#workspace-name"),
   workspacePath: element<HTMLElement>("#workspace-path"),
@@ -46,10 +51,26 @@ const ui = {
   documentState: element<HTMLElement>("#document-state"),
   editMode: element<HTMLButtonElement>("#edit-mode-button"),
   previewMode: element<HTMLButtonElement>("#preview-mode-button"),
+  modeHelper: element<HTMLElement>("#mode-helper"),
   toolbar: element<HTMLElement>("#formatting-toolbar"),
+  findButton: element<HTMLButtonElement>("#find-button"),
+  findPanel: element<HTMLElement>("#find-panel"),
+  findInput: element<HTMLInputElement>("#find-input"),
+  findResult: element<HTMLOutputElement>("#find-result"),
+  matchCase: element<HTMLButtonElement>("#match-case-button"),
+  findPrevious: element<HTMLButtonElement>("#find-previous-button"),
+  findNext: element<HTMLButtonElement>("#find-next-button"),
+  closeFind: element<HTMLButtonElement>("#close-find-button"),
+  replaceField: element<HTMLElement>(".replace-field"),
+  replaceInput: element<HTMLInputElement>("#replace-input"),
+  findModeNote: element<HTMLElement>("#find-mode-note"),
+  replace: element<HTMLButtonElement>("#replace-button"),
+  replaceAll: element<HTMLButtonElement>("#replace-all-button"),
   formatBlock: element<HTMLSelectElement>("#format-block-select"),
   editorSurface: element<HTMLElement>("#editor-surface"),
   emptyState: element<HTMLElement>("#empty-state"),
+  emptyTitle: element<HTMLElement>("#empty-title"),
+  emptyDescription: element<HTMLElement>("#empty-description"),
   status: element<HTMLElement>("#status-message"),
   safety: element<HTMLElement>("#safety-message"),
   conversionToggle: element<HTMLButtonElement>("#conversion-toggle-button"),
@@ -59,7 +80,9 @@ const ui = {
   conversionResult: element<HTMLElement>("#conversion-result"),
   conversionProgress: element<HTMLElement>("#conversion-progress"),
   conversionProgressLabel: element<HTMLElement>("#conversion-progress-label"),
+  conversionProgressTrack: element<HTMLElement>("#conversion-progress-track"),
   conversionProgressBar: element<HTMLElement>("#conversion-progress-bar"),
+  cancelAnalysis: element<HTMLButtonElement>("#cancel-analysis-button"),
   exportMarkdown: element<HTMLButtonElement>("#export-markdown-button"),
   frontMatter: element<HTMLInputElement>("#front-matter-option"),
   importMarkdown: element<HTMLButtonElement>("#import-markdown-button"),
@@ -85,25 +108,35 @@ const ui = {
   cancelConversion: element<HTMLButtonElement>("#cancel-conversion-button"),
   commitConversion: element<HTMLButtonElement>("#commit-conversion-button"),
   linkDialog: element<HTMLDialogElement>("#link-dialog"),
+  linkForm: element<HTMLFormElement>("#link-form"),
   linkInput: element<HTMLInputElement>("#link-input"),
   linkError: element<HTMLElement>("#link-error"),
   applyLink: element<HTMLButtonElement>("#apply-link-button"),
   removeLink: element<HTMLButtonElement>("#remove-link-button"),
   templateDialog: element<HTMLDialogElement>("#template-dialog"),
+  templateForm: element<HTMLFormElement>("#template-form"),
   templateName: element<HTMLInputElement>("#template-name-input"),
   templateWrapper: element<HTMLInputElement>("#template-wrapper-input"),
   templateError: element<HTMLElement>("#template-error"),
   applyTemplate: element<HTMLButtonElement>("#apply-template-button"),
 };
 
+ui.findInput.maxLength = FIND_QUERY_MAX_LENGTH;
+ui.replaceInput.maxLength = FIND_REPLACEMENT_MAX_LENGTH;
+
 let workspace: WorkspaceSnapshot | null = null;
 let currentDocument: DocumentOpenResult | null = null;
 let currentMode: DocumentMode = "preview";
 let selection: EditorSelectionState | null = null;
+let findState: EditorFindState | null = null;
+let openingDocumentId: string | null = null;
 let templates: TemplateManifest[] = [];
 let conversion: ConversionPreview | null = null;
 let pendingAnalysisId: string | null = null;
 let conversionAnalysisGeneration = 0;
+let boundsFrame: number | null = null;
+let findInputFrame: number | null = null;
+let dialogReturnFocus: HTMLElement | null = null;
 let exportAnalysis:
   | {
       documentId: string;
@@ -111,47 +144,229 @@ let exportAnalysis:
     }
   | null = null;
 
-function setStatus(message: string): void {
+type StatusTone = "info" | "success" | "warning" | "error";
+
+function setStatus(message: string, tone: StatusTone = "info"): void {
   ui.status.textContent = message;
+  ui.status.title = message;
+  ui.status.dataset.tone = tone;
+  ui.status.setAttribute("aria-live", tone === "error" ? "assertive" : "polite");
 }
 
 function stateLabel(state: DocumentState): string {
   return {
-    saved: "SAVED",
-    dirty: "UNSAVED",
-    saving: "SAVING",
-    conflict: "CONFLICT",
-    "read-only": "READ ONLY",
-    missing: "MISSING",
+    saved: "Saved",
+    dirty: "Unsaved",
+    saving: "Saving…",
+    conflict: "Conflict",
+    "read-only": "Read only",
+    missing: "Missing",
   }[state];
+}
+
+function updateFindControls(): void {
+  const hasQuery = ui.findInput.value.length > 0;
+  const hasMatches = Boolean(findState && findState.matchCount > 0);
+  const replaceAllowed = Boolean(
+    findState?.replaceAllowed &&
+      currentDocument &&
+      currentMode === "edit" &&
+      currentDocument.document.state !== "read-only" &&
+      currentDocument.document.state !== "missing" &&
+      currentDocument.document.state !== "saving",
+  );
+
+  ui.findButton.disabled =
+    !currentDocument || currentDocument.document.state === "missing";
+  ui.findPrevious.disabled = !hasMatches;
+  ui.findNext.disabled = !hasMatches;
+  ui.replaceField.hidden = !replaceAllowed;
+  ui.replace.hidden = !replaceAllowed;
+  ui.replaceAll.hidden = !replaceAllowed;
+  ui.findModeNote.hidden = replaceAllowed;
+  ui.findModeNote.textContent =
+    currentDocument?.document.state === "read-only"
+      ? "Read only · find only"
+      : currentMode === "preview"
+        ? "Preview · find only"
+        : "Editing unavailable · find only";
+  ui.replace.disabled = !replaceAllowed || !hasQuery || !hasMatches;
+  ui.replaceAll.disabled =
+    !replaceAllowed ||
+    !hasQuery ||
+    !hasMatches ||
+    Boolean(findState?.truncated);
+  ui.replaceAll.title = findState?.truncated
+    ? "Refine the search before replacing every match"
+    : "Replace every match";
+}
+
+function showFindState(state: EditorFindState): void {
+  findState = state;
+  ui.matchCase.setAttribute("aria-pressed", String(state.matchCase));
+  if (!state.scopeAvailable) {
+    ui.findResult.textContent = "No mapped text";
+  } else if (!state.query) {
+    ui.findResult.textContent = "Type to find";
+  } else if (state.matchCount === 0) {
+    ui.findResult.textContent = "No matches";
+  } else {
+    ui.findResult.textContent = `${state.activeMatch} of ${state.matchCount}${
+      state.truncated ? "+ · refine to Replace All" : ""
+    }`;
+  }
+  if (state.replacements !== undefined) {
+    setStatus(
+      state.replacements === 1
+        ? "Replaced 1 occurrence."
+        : `Replaced ${state.replacements} occurrences.`,
+      state.replacements > 0 ? "success" : "info",
+    );
+  }
+  updateFindControls();
+}
+
+function findCommand(
+  name: Exclude<EditorFindCommand["name"], "clear-find">,
+): EditorFindCommand {
+  const query = ui.findInput.value;
+  const matchCase = ui.matchCase.getAttribute("aria-pressed") === "true";
+  if (name === "replace-current" || name === "replace-all") {
+    return {
+      name,
+      query,
+      matchCase,
+      replacement: ui.replaceInput.value,
+    };
+  }
+  return { name, query, matchCase };
+}
+
+async function runFind(
+  name: Exclude<EditorFindCommand["name"], "clear-find">,
+): Promise<void> {
+  cancelScheduledFind();
+  if (!currentDocument) {
+    return;
+  }
+  try {
+    await window.htmlWriter.runEditorFindCommand(findCommand(name));
+  } catch (error) {
+    setStatus(`Find failed: ${(error as Error).message}`, "error");
+  }
+}
+
+function cancelScheduledFind(): void {
+  if (findInputFrame !== null) {
+    cancelAnimationFrame(findInputFrame);
+    findInputFrame = null;
+  }
+}
+
+function scheduleFind(): void {
+  if (findInputFrame !== null) {
+    return;
+  }
+  findInputFrame = requestAnimationFrame(() => {
+    findInputFrame = null;
+    void runFind("find");
+  });
+}
+
+function setFindPanel(
+  open: boolean,
+  focus: "find" | "replace" = "find",
+): void {
+  const wasOpen = !ui.findPanel.hidden;
+  ui.findPanel.hidden = !open;
+  ui.findButton.setAttribute("aria-expanded", String(open));
+  if (open && !ui.conversionDesk.hidden) {
+    setConversionDesk(false);
+  }
+  updateFindControls();
+  queueBoundsUpdate();
+
+  if (open) {
+    if (ui.findInput.value) {
+      void runFind("find");
+    }
+    queueMicrotask(() => {
+      const input = focus === "replace" && !ui.replaceField.hidden
+        ? ui.replaceInput
+        : ui.findInput;
+      input.focus();
+      input.select();
+    });
+  } else if (wasOpen) {
+    void window.htmlWriter.runEditorFindCommand({ name: "clear-find" });
+    findState = null;
+    if (document.activeElement?.closest("#find-panel")) {
+      queueMicrotask(() => void window.htmlWriter.focusEditor());
+    }
+  }
+}
+
+function resetFindPresentation(): void {
+  if (!ui.findPanel.hidden) {
+    setFindPanel(false);
+  } else {
+    void window.htmlWriter.runEditorFindCommand({ name: "clear-find" });
+  }
+  ui.findInput.value = "";
+  ui.replaceInput.value = "";
+  ui.matchCase.setAttribute("aria-pressed", "false");
+  ui.findResult.textContent = "Type to find";
+  findState = null;
+  updateFindControls();
 }
 
 function updateDocumentState(state: DocumentState, message?: string): void {
   ui.documentState.dataset.state = state;
   ui.documentState.textContent = stateLabel(state);
+  ui.documentState.title =
+    state === "saved"
+      ? "All changes are saved."
+      : state === "dirty"
+        ? "This document has unsaved changes."
+        : state === "saving"
+          ? "Saving changes…"
+          : message ?? stateLabel(state);
   const editable = currentDocument !== null && state !== "read-only" && state !== "missing";
-  ui.save.disabled = !editable || state === "saved";
+  ui.save.disabled = !editable || state === "saved" || state === "saving";
+  ui.save.classList.toggle("is-emphasized", editable && state === "dirty");
   if (currentDocument) {
     currentDocument.document.state = state;
   }
+  updateFindControls();
   if (workspace?.selectedDocumentId) {
     const summary = workspace.documents.find(
       (document) => document.id === workspace?.selectedDocumentId,
     );
     if (summary) {
       summary.state = state;
-      renderDocuments(workspace);
+      updateDocumentRow(summary);
     }
   }
   if (message) {
-    setStatus(message);
+    setStatus(
+      message,
+      state === "conflict" || state === "missing"
+        ? "error"
+        : state === "read-only"
+          ? "warning"
+          : state === "saved"
+            ? "success"
+            : "info",
+    );
   }
 }
 
 function documentButton(summary: WorkspaceSnapshot["documents"][number]): HTMLButtonElement {
   const item = document.createElement("button");
   item.className = "document-button";
+  item.dataset.documentId = summary.id;
   item.type = "button";
+  item.tabIndex = summary.selected ? 0 : -1;
   item.title = summary.relativePath;
   item.setAttribute("aria-current", summary.selected ? "page" : "false");
   item.innerHTML = `
@@ -174,6 +389,24 @@ function documentButton(summary: WorkspaceSnapshot["documents"][number]): HTMLBu
   return item;
 }
 
+function updateDocumentRow(
+  summary: WorkspaceSnapshot["documents"][number],
+): void {
+  const item = [
+    ...ui.documents.querySelectorAll<HTMLButtonElement>(".document-button"),
+  ].find((candidate) => candidate.dataset.documentId === summary.id);
+  if (!item) {
+    return;
+  }
+  item.setAttribute("aria-current", summary.selected ? "page" : "false");
+  item.tabIndex = summary.selected ? 0 : item.tabIndex;
+  const dot = item.querySelector<HTMLElement>(".document-status-dot");
+  if (dot) {
+    dot.dataset.state = summary.state;
+    dot.setAttribute("aria-label", stateLabel(summary.state));
+  }
+}
+
 function renderDocuments(snapshot: WorkspaceSnapshot): void {
   ui.documents.replaceChildren();
   const groups = new Map<string, WorkspaceSnapshot["documents"]>();
@@ -191,42 +424,67 @@ function renderDocuments(snapshot: WorkspaceSnapshot): void {
     return;
   }
 
+  let groupIndex = 0;
   for (const [directory, documents] of groups) {
     const section = document.createElement("section");
     section.className = "document-group";
     const label = document.createElement("p");
     label.className = "document-group-label";
+    label.id = `document-group-${groupIndex}`;
     label.textContent = directory;
+    section.setAttribute("aria-labelledby", label.id);
     section.append(label, ...documents.map(documentButton));
     ui.documents.append(section);
+    groupIndex += 1;
+  }
+  const documentButtons = [
+    ...ui.documents.querySelectorAll<HTMLButtonElement>(".document-button"),
+  ];
+  if (
+    documentButtons.length > 0 &&
+    !documentButtons.some((button) => button.tabIndex === 0)
+  ) {
+    documentButtons[0]!.tabIndex = 0;
   }
 }
 
 function clearDocumentPresentation(): void {
   invalidateConversionForContext();
+  resetFindPresentation();
   currentDocument = null;
   currentMode = "preview";
   selection = null;
+  document.body.dataset.document = "none";
   ui.editorSurface.dataset.empty = "true";
   ui.emptyState.hidden = false;
+  ui.emptyTitle.textContent = "Edit the words. Keep the document.";
+  ui.emptyDescription.textContent =
+    "Open an HTML file and edit its copy without disturbing the design around it.";
+  ui.emptyOpen.textContent = "Open HTML File";
   ui.headerDocument.textContent = "Choose a document";
   ui.documentPath.textContent = "No document selected";
-  ui.documentRevision.textContent = "REV —";
-  ui.documentState.dataset.state = "saved";
-  ui.documentState.textContent = "READY";
+  ui.documentRevision.textContent = "Revision unavailable";
+  ui.documentState.dataset.state = "idle";
+  ui.documentState.textContent = "No document";
+  ui.documentState.title = "Open a document to begin.";
   ui.save.disabled = true;
+  ui.save.classList.remove("is-emphasized");
   ui.pdf.disabled = true;
   ui.editMode.disabled = true;
   ui.previewMode.disabled = true;
+  ui.editMode.setAttribute("aria-pressed", "false");
+  ui.previewMode.setAttribute("aria-pressed", "false");
   ui.conversionToggle.disabled = true;
+  ui.findButton.disabled = true;
   ui.toolbar.hidden = true;
+  ui.modeHelper.textContent = "Open a document to begin";
   ui.safety.textContent = "Scripts and form controls stay locked.";
   ui.conversionResult.hidden = true;
   ui.conversionStart.hidden = false;
   setConversionDesk(false);
 }
 
-function applyWorkspace(snapshot: WorkspaceSnapshot): void {
+function applyWorkspace(snapshot: WorkspaceSnapshot, announce = true): void {
   if (
     workspace?.handle !== snapshot.handle ||
     !snapshot.selectedDocumentId ||
@@ -236,19 +494,70 @@ function applyWorkspace(snapshot: WorkspaceSnapshot): void {
   }
   workspace = snapshot;
   ui.workspaceKicker.textContent = snapshot.name;
+  ui.workspaceKindLabel.textContent =
+    snapshot.kind === "file" ? "File" : "Workspace";
   ui.workspaceName.textContent = snapshot.name;
   ui.workspacePath.textContent = snapshot.displayPath;
   ui.workspacePath.title = snapshot.displayPath;
   ui.refresh.disabled = false;
+  ui.refresh.title =
+    snapshot.kind === "file" ? "Reload file" : "Refresh workspace";
+  ui.refresh.setAttribute(
+    "aria-label",
+    snapshot.kind === "file" ? "Reload file" : "Refresh workspace",
+  );
   renderDocuments(snapshot);
+  if (snapshot.documents.length === 0) {
+    ui.emptyTitle.textContent =
+      snapshot.kind === "file" ? "HTML file unavailable" : "No HTML files found";
+    ui.emptyDescription.textContent =
+      snapshot.kind === "file"
+        ? "The selected file could not be read. Restore it, then choose Reload File."
+        : "This folder does not contain any .html or .htm documents. Choose another folder or add an HTML file, then refresh.";
+    ui.emptyOpen.textContent =
+      snapshot.kind === "file" ? "Open Another HTML File" : "Open HTML File";
+  }
+  if (!announce) {
+    return;
+  }
   if (snapshot.warnings.length > 0) {
     setStatus(
-      `${snapshot.documents.length} documents · ${snapshot.warnings.length} scan warning${
+      `${snapshot.documents.length} document${snapshot.documents.length === 1 ? "" : "s"} · ${snapshot.warnings.length} warning${
         snapshot.warnings.length === 1 ? "" : "s"
       }.`,
+      "warning",
     );
   } else {
-    setStatus(`${snapshot.documents.length} HTML documents ready.`);
+    setStatus(
+      snapshot.kind === "file"
+        ? "HTML file ready."
+        : `${snapshot.documents.length} HTML documents ready.`,
+    );
+  }
+}
+
+async function presentWorkspace(
+  snapshot: WorkspaceSnapshot,
+  announce = true,
+): Promise<void> {
+  applyWorkspace(snapshot, announce);
+  const documentId = snapshot.kind === "file"
+    ? snapshot.selectedDocumentId
+    : undefined;
+  if (
+    !documentId ||
+    currentDocument?.document.id === documentId ||
+    openingDocumentId === documentId
+  ) {
+    return;
+  }
+  openingDocumentId = documentId;
+  try {
+    await openDocument(documentId);
+  } finally {
+    if (openingDocumentId === documentId) {
+      openingDocumentId = null;
+    }
   }
 }
 
@@ -258,18 +567,26 @@ function renderRecent(items: RecentWorkspace[]): void {
   for (const recent of items) {
     const button = document.createElement("button");
     button.className = "recent-button";
+    button.dataset.kind = recent.kind;
     button.type = "button";
     button.title = recent.displayPath;
     button.textContent = recent.name;
+    button.setAttribute(
+      "aria-label",
+      `Open recent ${recent.kind}: ${recent.name}`,
+    );
     button.addEventListener("click", async () => {
       try {
         const snapshot = await window.htmlWriter.openRecentWorkspace(recent.handle);
         if (snapshot) {
-          applyWorkspace(snapshot);
+          await presentWorkspace(snapshot);
           await loadRecentWorkspaces();
         }
       } catch (error) {
-        setStatus(`Could not open recent workspace: ${(error as Error).message}`);
+        setStatus(
+          `Could not open recent item: ${(error as Error).message}`,
+          "error",
+        );
       }
     });
     ui.recentList.append(button);
@@ -280,16 +597,27 @@ async function loadRecentWorkspaces(): Promise<void> {
   renderRecent(await window.htmlWriter.getRecentWorkspaces());
 }
 
-async function chooseWorkspace(): Promise<void> {
+async function chooseLocation(
+  openLocation: () => Promise<WorkspaceSnapshot | null>,
+  label: "file" | "folder",
+): Promise<void> {
   try {
-    const snapshot = await window.htmlWriter.chooseWorkspace();
+    const snapshot = await openLocation();
     if (snapshot) {
-      applyWorkspace(snapshot);
+      await presentWorkspace(snapshot);
       await loadRecentWorkspaces();
     }
   } catch (error) {
-    setStatus(`Could not open folder: ${(error as Error).message}`);
+    setStatus(`Could not open ${label}: ${(error as Error).message}`, "error");
   }
+}
+
+async function chooseWorkspace(): Promise<void> {
+  await chooseLocation(() => window.htmlWriter.chooseWorkspace(), "folder");
+}
+
+async function chooseHtmlFile(): Promise<void> {
+  await chooseLocation(() => window.htmlWriter.chooseHtmlFile(), "file");
 }
 
 function setModePresentation(mode: DocumentMode): void {
@@ -297,11 +625,21 @@ function setModePresentation(mode: DocumentMode): void {
   ui.editMode.setAttribute("aria-pressed", String(mode === "edit"));
   ui.previewMode.setAttribute("aria-pressed", String(mode === "preview"));
   ui.toolbar.hidden = mode !== "edit";
-  ui.documentKind.textContent = mode === "edit" ? "HTML / EDIT" : "HTML";
+  ui.documentKind.textContent = mode === "edit" ? "HTML document, editing" : "HTML document, preview";
+  ui.modeHelper.textContent =
+    mode === "edit" ? "Edit · text only" : "Preview · read only";
+  ui.modeHelper.title =
+    mode === "edit"
+      ? "Only safely mapped text and links can be changed."
+      : "The document is read-only. Scripts, forms, and navigation remain disabled.";
+  updateFindControls();
 }
 
 async function openDocument(documentId: string): Promise<void> {
   try {
+    if (currentDocument?.document.id !== documentId) {
+      resetFindPresentation();
+    }
     setStatus("Opening document…");
     const opened = await window.htmlWriter.openDocument(documentId);
     if (!opened) {
@@ -309,6 +647,7 @@ async function openDocument(documentId: string): Promise<void> {
       return;
     }
     currentDocument = opened;
+    document.body.dataset.document = "open";
     currentMode = opened.mode;
     workspace = workspace
       ? {
@@ -327,25 +666,41 @@ async function openDocument(documentId: string): Promise<void> {
     ui.emptyState.hidden = true;
     ui.headerDocument.textContent = opened.document.name;
     ui.documentPath.textContent = opened.document.relativePath;
-    ui.documentRevision.textContent = `REV ${opened.revision.hash.slice(0, 7).toUpperCase()}`;
+    const revision = opened.revision.hash.slice(0, 7).toUpperCase();
+    ui.documentRevision.textContent = `Revision ${revision}`;
+    ui.documentRevision.title = `Source revision ${revision}`;
     ui.editMode.disabled = opened.document.state === "read-only";
     ui.previewMode.disabled = false;
     ui.pdf.disabled = false;
+    ui.findButton.disabled = opened.document.state === "missing";
     ui.conversionToggle.disabled = false;
     setModePresentation(opened.mode);
     updateDocumentState(opened.document.state);
-    ui.safety.textContent =
-      opened.scriptCount > 0
-        ? `${opened.scriptCount} page script${opened.scriptCount === 1 ? "" : "s"} preserved but disabled.`
-        : "Scripts, forms, frames, and navigation stay locked.";
+    const safetyDetails: string[] = [];
+    if (opened.scriptCount > 0) {
+      safetyDetails.push(
+        `${opened.scriptCount} page script${opened.scriptCount === 1 ? "" : "s"} preserved but disabled`,
+      );
+    } else {
+      safetyDetails.push("Scripts, forms, frames, and navigation stay locked");
+    }
+    if (opened.blockedAssetCount > 0) {
+      safetyDetails.push(
+        `${opened.blockedAssetCount} unsafe asset request${
+          opened.blockedAssetCount === 1 ? "" : "s"
+        } blocked`,
+      );
+    }
+    ui.safety.textContent = `${safetyDetails.join(" · ")}.`;
     setStatus(
       opened.readOnlyReason
         ? `Opened read-only: ${opened.readOnlyReason}`
         : `Opened ${opened.document.name}.`,
+      opened.readOnlyReason ? "warning" : "success",
     );
     queueBoundsUpdate();
   } catch (error) {
-    setStatus(`Could not open document: ${(error as Error).message}`);
+    setStatus(`Could not open document: ${(error as Error).message}`, "error");
   }
 }
 
@@ -353,12 +708,13 @@ async function saveDocument(): Promise<void> {
   if (!currentDocument) {
     return;
   }
+  const previousState = currentDocument.document.state;
   updateDocumentState("saving");
   try {
     const outcome = await window.htmlWriter.saveDocument();
     if (outcome.status === "saved" && outcome.revision) {
       currentDocument.revision = outcome.revision;
-      ui.documentRevision.textContent = `REV ${outcome.revision.hash.slice(0, 7).toUpperCase()}`;
+      ui.documentRevision.textContent = `Revision ${outcome.revision.hash.slice(0, 7).toUpperCase()}`;
       updateDocumentState("saved", "Saved with a pre-save backup.");
       return;
     }
@@ -366,7 +722,30 @@ async function saveDocument(): Promise<void> {
       updateDocumentState("conflict", outcome.message);
       return;
     }
-    updateDocumentState(currentDocument.document.state, outcome.message ?? "Save cancelled.");
+    if (outcome.status === "read-only") {
+      updateDocumentState(
+        "read-only",
+        outcome.message ?? "This document cannot be changed safely.",
+      );
+      return;
+    }
+    const reportedState = outcome.document?.state;
+    const currentState = currentDocument.document.state;
+    const restoredState =
+      reportedState && reportedState !== "saving"
+        ? reportedState
+        : currentState !== "saving"
+          ? currentState
+          : previousState === "saving"
+            ? "dirty"
+            : previousState;
+    updateDocumentState(
+      restoredState,
+      outcome.message ??
+        (outcome.status === "cancelled"
+          ? "Save cancelled."
+          : "The document could not be saved."),
+    );
   } catch (error) {
     updateDocumentState("dirty", `Save failed: ${(error as Error).message}`);
   }
@@ -383,9 +762,14 @@ async function exportPdf(): Promise<void> {
       outcome.status === "exported"
         ? `PDF exported to ${outcome.displayPath}.`
         : outcome.message ?? "PDF export cancelled.",
+      outcome.status === "exported"
+        ? "success"
+        : outcome.status === "failed"
+          ? "error"
+          : "info",
     );
   } catch (error) {
-    setStatus(`PDF export failed: ${(error as Error).message}`);
+    setStatus(`PDF export failed: ${(error as Error).message}`, "error");
   }
 }
 
@@ -393,21 +777,79 @@ async function changeMode(mode: DocumentMode): Promise<void> {
   if (!currentDocument || currentMode === mode) {
     return;
   }
-  await window.htmlWriter.setDocumentMode(mode);
-  setModePresentation(mode);
-  queueBoundsUpdate();
+  const previousMode = currentMode;
+  ui.editMode.disabled = true;
+  ui.previewMode.disabled = true;
+  setStatus(mode === "edit" ? "Entering Edit…" : "Preparing clean Preview…");
+  try {
+    await window.htmlWriter.setDocumentMode(mode);
+    setModePresentation(mode);
+    setStatus(
+      mode === "edit"
+        ? "Edit mode · only safely mapped text can change."
+        : "Preview mode · read-only with scripts and controls disabled.",
+    );
+    queueBoundsUpdate();
+  } catch (error) {
+    setModePresentation(previousMode);
+    setStatus(
+      `Could not switch to ${mode === "edit" ? "Edit" : "Preview"}: ${
+        (error as Error).message
+      }`,
+      "error",
+    );
+  } finally {
+    ui.previewMode.disabled = false;
+    ui.editMode.disabled = currentDocument.document.state === "read-only";
+  }
+}
+
+function applyEditorBounds(bounds: EditorViewBounds): void {
+  document.body.dataset.editorView =
+    bounds.width === 0 && bounds.height === 0 ? "suspended" : "visible";
+  window.htmlWriter.setEditorBounds(bounds);
 }
 
 function queueBoundsUpdate(): void {
-  requestAnimationFrame(() => {
+  if (boundsFrame !== null) {
+    return;
+  }
+  boundsFrame = requestAnimationFrame(() => {
+    boundsFrame = null;
+    const dialogOpen = ui.linkDialog.open || ui.templateDialog.open;
+    if (
+      dialogOpen ||
+      (!ui.conversionDesk.hidden &&
+        getComputedStyle(ui.conversionDesk).position === "absolute")
+    ) {
+      applyEditorBounds({ x: 0, y: 0, width: 0, height: 0 });
+      return;
+    }
     const bounds = ui.editorSurface.getBoundingClientRect();
-    window.htmlWriter.setEditorBounds({
+    applyEditorBounds({
       x: Math.max(0, Math.round(bounds.x)),
       y: Math.max(0, Math.round(bounds.y)),
       width: Math.max(0, Math.round(bounds.width)),
       height: Math.max(0, Math.round(bounds.height)),
     });
   });
+}
+
+function refreshToolbarTabStops(preferred?: HTMLElement): void {
+  const controls = [
+    ...ui.toolbar.querySelectorAll<
+      HTMLButtonElement | HTMLSelectElement
+    >("button, select"),
+  ];
+  const enabled = controls.filter((control) => !control.disabled);
+  const target =
+    (preferred && enabled.includes(preferred as HTMLButtonElement)
+      ? preferred
+      : enabled.find((control) => control.tabIndex === 0)) ??
+    enabled[0];
+  for (const control of controls) {
+    control.tabIndex = control === target ? 0 : -1;
+  }
 }
 
 function updateSelectionState(state: EditorSelectionState): void {
@@ -422,13 +864,23 @@ function updateSelectionState(state: EditorSelectionState): void {
   };
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-command]")) {
     const name = button.dataset.command as EditorCommand["name"];
-    button.dataset.active = String(states[name] ?? false);
-    button.disabled = !state.active && !["undo", "redo"].includes(name);
+    const active = states[name] ?? false;
+    button.dataset.active = String(active);
+    if (Object.hasOwn(states, name)) {
+      button.setAttribute("aria-pressed", String(active));
+    }
+    button.disabled =
+      name === "undo"
+        ? !state.canUndo
+        : name === "redo"
+          ? !state.canRedo
+          : !state.active;
   }
   ui.formatBlock.disabled = !state.active || state.block === "other";
   if (state.block !== "other") {
     ui.formatBlock.value = state.block;
   }
+  refreshToolbarTabStops();
 }
 
 async function runSimpleCommand(name: EditorCommand["name"]): Promise<void> {
@@ -437,8 +889,12 @@ async function runSimpleCommand(name: EditorCommand["name"]): Promise<void> {
   }
   if (name === "link") {
     ui.linkError.textContent = "";
-    ui.linkInput.value = "";
+    ui.linkInput.setAttribute("aria-invalid", "false");
+    ui.linkInput.value = selection?.linkHref ?? "";
     ui.removeLink.hidden = !selection?.linked;
+    dialogReturnFocus =
+      ui.toolbar.querySelector<HTMLElement>('[data-command="link"]');
+    applyEditorBounds({ x: 0, y: 0, width: 0, height: 0 });
     ui.linkDialog.showModal();
     queueMicrotask(() => ui.linkInput.focus());
     return;
@@ -447,9 +903,19 @@ async function runSimpleCommand(name: EditorCommand["name"]): Promise<void> {
 }
 
 function setConversionDesk(open: boolean): void {
+  const wasOpen = !ui.conversionDesk.hidden;
   ui.conversionDesk.hidden = !open;
   ui.conversionToggle.setAttribute("aria-expanded", String(open));
   queueBoundsUpdate();
+  if (open && !wasOpen) {
+    queueMicrotask(() => {
+      ui.conversionDesk
+        .querySelector<HTMLElement>(".desk-header h2")
+        ?.focus();
+    });
+  } else if (!open && wasOpen && document.activeElement?.closest("#conversion-desk")) {
+    queueMicrotask(() => ui.conversionToggle.focus());
+  }
 }
 
 async function loadTemplates(): Promise<void> {
@@ -470,7 +936,10 @@ function setConversionBusy(
 ): void {
   ui.conversionProgress.hidden = !busy;
   ui.conversionProgressLabel.textContent = message;
-  ui.conversionProgressBar.style.width = busy ? "18%" : "0";
+  ui.conversionDesk.setAttribute("aria-busy", String(busy));
+  ui.conversionProgressTrack.toggleAttribute("data-indeterminate", busy);
+  ui.conversionProgressBar.style.removeProperty("width");
+  ui.conversionProgressTrack.removeAttribute("aria-valuenow");
   ui.exportMarkdown.disabled = busy;
   ui.deskImportMarkdown.disabled = busy;
   ui.importMarkdown.disabled = busy;
@@ -480,17 +949,22 @@ function setConversionBusy(
   ui.contentRootSelect.disabled = busy;
   ui.frontMatter.disabled = busy;
   ui.cancelConversion.disabled = busy && !cancellable;
+  ui.cancelAnalysis.disabled = busy && !cancellable;
+  ui.cancelAnalysis.hidden = !busy || !cancellable;
   ui.closeConversion.disabled = busy && !cancellable;
   if (busy) {
     ui.commitConversion.disabled = true;
   }
 }
 
-function beginConversionAnalysis(message: string): number {
+function beginConversionAnalysis(
+  message: string,
+): { generation: number; analysisId: AnalysisId } {
   const generation = ++conversionAnalysisGeneration;
+  const analysisId = crypto.randomUUID() as AnalysisId;
   const previousConversionId = conversion?.id;
   conversion = null;
-  pendingAnalysisId = null;
+  pendingAnalysisId = analysisId;
   if (previousConversionId) {
     void window.htmlWriter
       .cancelConversion(previousConversionId)
@@ -499,7 +973,7 @@ function beginConversionAnalysis(message: string): number {
   ui.conversionResult.hidden = true;
   ui.conversionStart.hidden = false;
   setConversionBusy(true, message);
-  return generation;
+  return { generation, analysisId };
 }
 
 async function acceptConversionAnalysis(
@@ -629,6 +1103,8 @@ function showConversionTab(tab: "preview" | "findings"): void {
   const previewSelected = tab === "preview";
   ui.previewTab.setAttribute("aria-selected", String(previewSelected));
   ui.findingsTab.setAttribute("aria-selected", String(!previewSelected));
+  ui.previewTab.tabIndex = previewSelected ? 0 : -1;
+  ui.findingsTab.tabIndex = previewSelected ? -1 : 0;
   ui.conversionPreview.hidden = !previewSelected;
   ui.conversionFindings.hidden = previewSelected;
 }
@@ -638,7 +1114,9 @@ async function startMarkdownExport(): Promise<void> {
     return;
   }
   setConversionDesk(true);
-  const generation = beginConversionAnalysis("Analyzing HTML content…");
+  const { generation, analysisId } = beginConversionAnalysis(
+    "Analyzing HTML content…",
+  );
   const request = {
     documentId: currentDocument.document.id,
     includeFrontMatter: ui.frontMatter.checked,
@@ -650,12 +1128,13 @@ async function startMarkdownExport(): Promise<void> {
       undefined,
       undefined,
       { includeFrontMatter: request.includeFrontMatter },
+      analysisId,
     );
     await acceptConversionAnalysis(generation, preview, request.documentId);
   } catch (error) {
     if (generation === conversionAnalysisGeneration) {
       setConversionBusy(false);
-      setStatus(`Markdown analysis failed: ${(error as Error).message}`);
+      setStatus(`Markdown analysis failed: ${(error as Error).message}`, "error");
     }
   }
 }
@@ -663,7 +1142,9 @@ async function startMarkdownExport(): Promise<void> {
 async function startMarkdownImport(): Promise<void> {
   setConversionDesk(true);
   exportAnalysis = null;
-  const generation = beginConversionAnalysis("Choose a Markdown file…");
+  const { generation, analysisId } = beginConversionAnalysis(
+    "Choose a Markdown file…",
+  );
   try {
     if (templates.length === 0) {
       await loadTemplates();
@@ -687,12 +1168,13 @@ async function startMarkdownImport(): Promise<void> {
       selected.sourceHandle,
       templateId,
       undefined,
+      analysisId,
     );
     await acceptConversionAnalysis(generation, preview);
   } catch (error) {
     if (generation === conversionAnalysisGeneration) {
       setConversionBusy(false);
-      setStatus(`Markdown analysis failed: ${(error as Error).message}`);
+      setStatus(`Markdown analysis failed: ${(error as Error).message}`, "error");
     }
   }
 }
@@ -705,7 +1187,10 @@ async function cancelConversion(): Promise<void> {
       await window.htmlWriter.cancelConversion(conversionId);
     }
   } catch (error) {
-    setStatus(`Could not cancel conversion cleanly: ${(error as Error).message}`);
+    setStatus(
+      `Could not cancel conversion cleanly: ${(error as Error).message}`,
+      "warning",
+    );
   } finally {
     resetConversionPresentation();
   }
@@ -750,7 +1235,10 @@ async function commitConversion(): Promise<void> {
       return;
     }
     if (outcome.status === "committed") {
-      setStatus(`Created ${outcome.files?.join(", ") ?? "conversion output"}.`);
+      setStatus(
+        `Created ${outcome.files?.join(", ") ?? "conversion output"}.`,
+        "success",
+      );
       conversion = null;
       ui.conversionResult.hidden = true;
       ui.conversionStart.hidden = false;
@@ -776,25 +1264,107 @@ async function commitConversion(): Promise<void> {
       );
       return;
     }
-    setStatus(outcome.message ?? `Conversion ${outcome.status}.`);
+    setStatus(
+      outcome.message ?? `Conversion ${outcome.status}.`,
+      outcome.status === "failed" ? "error" : "warning",
+    );
     if (outcome.conversionId !== requestedConversionId) {
       conversion = null;
       ui.conversionResult.hidden = true;
       ui.conversionStart.hidden = false;
     }
   } catch (error) {
-    setStatus(`Could not write conversion: ${(error as Error).message}`);
+    setStatus(`Could not write conversion: ${(error as Error).message}`, "error");
   } finally {
     setConversionBusy(false);
   }
 }
 
-ui.openFolder.addEventListener("click", () => void chooseWorkspace());
-ui.emptyOpen.addEventListener("click", () => void chooseWorkspace());
+ui.openFile.addEventListener("click", () => void chooseHtmlFile());
+ui.emptyOpen.addEventListener("click", () => void chooseHtmlFile());
+ui.emptyOpenFolder.addEventListener("click", () => void chooseWorkspace());
+ui.findButton.addEventListener("click", () => {
+  setFindPanel(ui.findPanel.hidden);
+});
+ui.closeFind.addEventListener("click", () => setFindPanel(false));
+ui.findInput.addEventListener("input", scheduleFind);
+ui.matchCase.addEventListener("click", () => {
+  const next = ui.matchCase.getAttribute("aria-pressed") !== "true";
+  ui.matchCase.setAttribute("aria-pressed", String(next));
+  void runFind("find");
+});
+ui.findPrevious.addEventListener("click", () => void runFind("find-previous"));
+ui.findNext.addEventListener("click", () => void runFind("find-next"));
+ui.replace.addEventListener("click", () => void runFind("replace-current"));
+ui.replaceAll.addEventListener("click", () => void runFind("replace-all"));
+ui.findPanel.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    setFindPanel(false);
+    return;
+  }
+  if (event.key !== "Enter") {
+    return;
+  }
+  if (
+    event.target === ui.replaceInput &&
+    !event.metaKey &&
+    !event.shiftKey
+  ) {
+    event.preventDefault();
+    void runFind("replace-current");
+    return;
+  }
+  if (event.target === ui.findInput) {
+    event.preventDefault();
+    void runFind(event.shiftKey ? "find-previous" : "find-next");
+  }
+});
+ui.documents.addEventListener("keydown", (event) => {
+  if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
+    return;
+  }
+  const buttons = [
+    ...ui.documents.querySelectorAll<HTMLButtonElement>(".document-button"),
+  ];
+  if (buttons.length === 0) {
+    return;
+  }
+  event.preventDefault();
+  const currentIndex = Math.max(
+    0,
+    buttons.indexOf(event.target as HTMLButtonElement),
+  );
+  const nextIndex =
+    event.key === "Home"
+      ? 0
+      : event.key === "End"
+        ? buttons.length - 1
+        : event.key === "ArrowDown"
+          ? Math.min(buttons.length - 1, currentIndex + 1)
+          : Math.max(0, currentIndex - 1);
+  const next = buttons[nextIndex];
+  if (next) {
+    for (const button of buttons) {
+      button.tabIndex = button === next ? 0 : -1;
+    }
+    next.focus();
+  }
+});
 ui.refresh.addEventListener("click", async () => {
-  const refreshed = await window.htmlWriter.refreshWorkspace();
-  if (refreshed) {
-    applyWorkspace(refreshed);
+  ui.refresh.disabled = true;
+  try {
+    const refreshed = await window.htmlWriter.refreshWorkspace();
+    if (refreshed) {
+      applyWorkspace(refreshed);
+    }
+  } catch (error) {
+    setStatus(
+      `Could not refresh the workspace: ${(error as Error).message}`,
+      "error",
+    );
+  } finally {
+    ui.refresh.disabled = workspace === null;
   }
 });
 ui.save.addEventListener("click", () => void saveDocument());
@@ -805,18 +1375,40 @@ ui.conversionToggle.addEventListener("click", () => {
   setConversionDesk(ui.conversionDesk.hidden);
 });
 ui.closeConversion.addEventListener("click", () => void cancelConversion());
+ui.cancelAnalysis.addEventListener("click", () => void cancelConversion());
 ui.exportMarkdown.addEventListener("click", () => void startMarkdownExport());
 ui.importMarkdown.addEventListener("click", () => void startMarkdownImport());
 ui.deskImportMarkdown.addEventListener("click", () => void startMarkdownImport());
 ui.previewTab.addEventListener("click", () => showConversionTab("preview"));
 ui.findingsTab.addEventListener("click", () => showConversionTab("findings"));
+for (const tab of [ui.previewTab, ui.findingsTab]) {
+  tab.addEventListener("keydown", (event) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+      return;
+    }
+    event.preventDefault();
+    const tabs = [ui.previewTab, ui.findingsTab];
+    const currentIndex = tabs.indexOf(tab);
+    const nextIndex =
+      event.key === "Home"
+        ? 0
+        : event.key === "End"
+          ? tabs.length - 1
+          : event.key === "ArrowRight"
+            ? (currentIndex + 1) % tabs.length
+            : (currentIndex - 1 + tabs.length) % tabs.length;
+    const next = tabs[nextIndex]!;
+    showConversionTab(next === ui.previewTab ? "preview" : "findings");
+    next.focus();
+  });
+}
 ui.contentRootSelect.addEventListener("change", async () => {
   if (!conversion || !exportAnalysis) {
     return;
   }
   const request = exportAnalysis;
   const previousId = conversion.id;
-  const generation = beginConversionAnalysis(
+  const { generation, analysisId } = beginConversionAnalysis(
     "Reanalyzing the selected content root…",
   );
   const selectedRootId = ui.contentRootSelect.value;
@@ -827,12 +1419,16 @@ ui.contentRootSelect.addEventListener("change", async () => {
       selectedRootId,
       undefined,
       { includeFrontMatter: request.includeFrontMatter },
+      analysisId,
     );
     await acceptConversionAnalysis(generation, preview, request.documentId);
   } catch (error) {
     if (generation === conversionAnalysisGeneration) {
       setConversionBusy(false);
-      setStatus(`Content-root analysis failed: ${(error as Error).message}`);
+      setStatus(
+        `Content-root analysis failed: ${(error as Error).message}`,
+        "error",
+      );
     }
   }
 });
@@ -842,41 +1438,78 @@ ui.copyReport.addEventListener("click", async () => {
   if (!conversion) {
     return;
   }
-  await navigator.clipboard.writeText(conversion.findings.map(findingText).join("\n"));
-  setStatus("Conversion report copied.");
+  try {
+    await navigator.clipboard.writeText(
+      conversion.findings.map(findingText).join("\n"),
+    );
+    setStatus("Conversion report copied.", "success");
+  } catch (error) {
+    setStatus(`Could not copy the report: ${(error as Error).message}`, "error");
+  }
 });
 ui.saveReport.addEventListener("click", async () => {
   if (!conversion) {
     return;
   }
-  const outcome = await window.htmlWriter.saveConversionReport(conversion.id);
-  if (outcome.status === "saved") {
-    setStatus(`Saved conversion report to ${outcome.displayPath}.`);
-  } else if (outcome.status === "failed") {
-    setStatus(outcome.message ?? "Could not save the conversion report.");
+  try {
+    const outcome = await window.htmlWriter.saveConversionReport(conversion.id);
+    if (outcome.status === "saved") {
+      setStatus(`Saved conversion report to ${outcome.displayPath}.`, "success");
+    } else if (outcome.status === "failed") {
+      setStatus(
+        outcome.message ?? "Could not save the conversion report.",
+        "error",
+      );
+    }
+  } catch (error) {
+    setStatus(
+      `Could not save the conversion report: ${(error as Error).message}`,
+      "error",
+    );
   }
 });
 ui.installTemplate.addEventListener("click", async () => {
-  const installed = await window.htmlWriter.installTemplatePack();
-  if (installed) {
-    await loadTemplates();
-    ui.templateSelect.value = installed.id;
-    setStatus(`Installed template ${installed.name}.`);
+  try {
+    const installed = await window.htmlWriter.installTemplatePack();
+    if (installed) {
+      await loadTemplates();
+      ui.templateSelect.value = installed.id;
+      setStatus(`Installed template ${installed.name}.`, "success");
+    }
+  } catch (error) {
+    setStatus(
+      `Could not install the template: ${(error as Error).message}`,
+      "error",
+    );
   }
 });
 ui.createTemplate.addEventListener("click", async () => {
   ui.templateError.textContent = "";
+  ui.templateName.setAttribute("aria-invalid", "false");
+  ui.templateWrapper.setAttribute("aria-invalid", "false");
   ui.templateName.value = "Custom Document";
   ui.templateWrapper.value = "";
+  dialogReturnFocus = ui.createTemplate;
+  applyEditorBounds({ x: 0, y: 0, width: 0, height: 0 });
   ui.templateDialog.showModal();
   queueMicrotask(() => ui.templateName.select());
 });
-ui.applyTemplate.addEventListener("click", async (event) => {
+ui.templateName.addEventListener("input", () => {
+  ui.templateName.setAttribute("aria-invalid", "false");
+  ui.templateError.textContent = "";
+});
+ui.templateWrapper.addEventListener("input", () => {
+  ui.templateWrapper.setAttribute("aria-invalid", "false");
+  ui.templateError.textContent = "";
+});
+ui.templateForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const name = ui.templateName.value.trim();
   const wrapperClass = ui.templateWrapper.value.trim();
   if (!name) {
     ui.templateError.textContent = "Enter a template name.";
+    ui.templateName.setAttribute("aria-invalid", "true");
+    ui.templateName.focus();
     return;
   }
   if (
@@ -887,8 +1520,12 @@ ui.applyTemplate.addEventListener("click", async (event) => {
   ) {
     ui.templateError.textContent =
       "Use one CSS class name without a leading period.";
+    ui.templateWrapper.setAttribute("aria-invalid", "true");
+    ui.templateWrapper.focus();
     return;
   }
+  ui.templateName.setAttribute("aria-invalid", "false");
+  ui.templateWrapper.setAttribute("aria-invalid", "false");
   try {
     const created = await window.htmlWriter.createTemplateFromCss({
       name,
@@ -900,7 +1537,7 @@ ui.applyTemplate.addEventListener("click", async (event) => {
     ui.templateDialog.close("created");
     await loadTemplates();
     ui.templateSelect.value = created.id;
-    setStatus(`Created template ${created.name}.`);
+    setStatus(`Created template ${created.name}.`, "success");
   } catch (error) {
     ui.templateError.textContent = (error as Error).message;
   }
@@ -922,29 +1559,105 @@ ui.toolbar.addEventListener("click", (event) => {
     void runSimpleCommand(button.dataset.command as EditorCommand["name"]);
   }
 });
-ui.applyLink.addEventListener("click", (event) => {
+ui.toolbar.addEventListener("keydown", (event) => {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+    return;
+  }
+  const controls = [
+    ...ui.toolbar.querySelectorAll<
+      HTMLButtonElement | HTMLSelectElement
+    >("button, select"),
+  ].filter((control) => !control.disabled);
+  if (controls.length === 0) {
+    return;
+  }
+  event.preventDefault();
+  const currentIndex = Math.max(
+    0,
+    controls.indexOf(event.target as HTMLButtonElement),
+  );
+  const nextIndex =
+    event.key === "Home"
+      ? 0
+      : event.key === "End"
+        ? controls.length - 1
+        : event.key === "ArrowRight"
+          ? (currentIndex + 1) % controls.length
+          : (currentIndex - 1 + controls.length) % controls.length;
+  const next = controls[nextIndex];
+  if (next) {
+    refreshToolbarTabStops(next);
+    next.focus();
+  }
+});
+ui.linkForm.addEventListener("submit", (event) => {
   event.preventDefault();
   const href = ui.linkInput.value.trim();
   if (!isSafeLinkHref(href)) {
     ui.linkError.textContent =
       "Use http(s), a relative path, a fragment, mailto:, or tel:.";
+    ui.linkInput.setAttribute("aria-invalid", "true");
+    ui.linkInput.focus();
     return;
   }
+  ui.linkInput.setAttribute("aria-invalid", "false");
   void window.htmlWriter.runEditorCommand({ name: "link", href });
   ui.linkDialog.close("apply");
+});
+ui.linkInput.addEventListener("input", () => {
+  ui.linkInput.setAttribute("aria-invalid", "false");
+  ui.linkError.textContent = "";
 });
 ui.removeLink.addEventListener("click", (event) => {
   event.preventDefault();
   void window.htmlWriter.runEditorCommand({ name: "unlink" });
   ui.linkDialog.close("remove");
 });
+for (const cancel of document.querySelectorAll<HTMLButtonElement>(
+  "[data-dialog-cancel]",
+)) {
+  cancel.addEventListener("click", () => {
+    cancel.closest<HTMLDialogElement>("dialog")?.close("cancel");
+  });
+}
+for (const dialog of [ui.linkDialog, ui.templateDialog]) {
+  dialog.addEventListener("close", () => {
+    queueBoundsUpdate();
+    const returnTarget = dialogReturnFocus;
+    dialogReturnFocus = null;
+    queueMicrotask(() => {
+      if (returnTarget?.isConnected && !returnTarget.hidden) {
+        returnTarget.focus();
+      } else if (currentDocument) {
+        void window.htmlWriter.focusEditor();
+      }
+    });
+  });
+}
 
 window.addEventListener("keydown", (event) => {
-  if (!event.metaKey || event.altKey) {
+  if (!event.metaKey) {
     return;
   }
   const key = event.key.toLowerCase();
-  if (key === "s") {
+  if (key === "f") {
+    if (!currentDocument) {
+      return;
+    }
+    event.preventDefault();
+    setFindPanel(true, event.altKey ? "replace" : "find");
+  } else if (key === "g" && !event.altKey) {
+    if (!currentDocument) {
+      return;
+    }
+    event.preventDefault();
+    if (ui.findPanel.hidden) {
+      setFindPanel(true);
+    }
+    void runFind(event.shiftKey ? "find-previous" : "find-next");
+  } else if (event.altKey) {
+    return;
+  } else if (key === "s") {
     event.preventDefault();
     void saveDocument();
   } else if (key === "e" && !event.shiftKey) {
@@ -960,13 +1673,25 @@ window.addEventListener("keydown", (event) => {
 new ResizeObserver(queueBoundsUpdate).observe(ui.editorSurface);
 window.addEventListener("resize", queueBoundsUpdate);
 
-window.htmlWriter.onWorkspaceChanged(applyWorkspace);
+window.htmlWriter.onWorkspaceChanged((snapshot) => {
+  void presentWorkspace(snapshot, false);
+});
 window.htmlWriter.onDocumentStateChanged(({ documentId, state, message }) => {
   if (currentDocument?.document.id === documentId) {
     updateDocumentState(state, message);
   }
 });
 window.htmlWriter.onEditorSelectionChanged(updateSelectionState);
+window.htmlWriter.onEditorFindChanged((state) => {
+  showFindState(state);
+  if (
+    !ui.findPanel.hidden &&
+    state.query === "" &&
+    ui.findInput.value !== ""
+  ) {
+    void runFind("find");
+  }
+});
 window.htmlWriter.onEditorShortcut((shortcut) => {
   if (shortcut === "save") {
     void saveDocument();
@@ -974,17 +1699,32 @@ window.htmlWriter.onEditorShortcut((shortcut) => {
     void changeMode(currentMode === "edit" ? "preview" : "edit");
   } else if (shortcut === "link") {
     void runSimpleCommand("link");
+  } else if (shortcut === "find" || shortcut === "replace") {
+    setFindPanel(true, shortcut === "replace" ? "replace" : "find");
+  } else if (shortcut === "find-next" || shortcut === "find-previous") {
+    if (ui.findPanel.hidden) {
+      setFindPanel(true);
+    }
+    void runFind(shortcut);
   }
 });
 window.htmlWriter.onConversionProgress(({ analysisId, progress, message }) => {
-  if (!ui.conversionProgress.hidden) {
-    pendingAnalysisId = analysisId;
+  if (
+    !ui.conversionProgress.hidden &&
+    analysisId === pendingAnalysisId
+  ) {
+    const boundedProgress = Math.max(0, Math.min(100, progress));
     ui.conversionProgress.hidden = false;
     ui.conversionProgressLabel.textContent = message;
-    ui.conversionProgressBar.style.width = `${Math.max(0, Math.min(100, progress))}%`;
+    ui.conversionProgressTrack.removeAttribute("data-indeterminate");
+    ui.conversionProgressBar.style.width = `${boundedProgress}%`;
+    ui.conversionProgressTrack.setAttribute(
+      "aria-valuenow",
+      String(Math.round(boundedProgress)),
+    );
   }
 });
 
 void Promise.all([loadRecentWorkspaces(), loadTemplates()]).catch((error: unknown) => {
-  setStatus(`Startup warning: ${(error as Error).message}`);
+  setStatus(`Startup warning: ${(error as Error).message}`, "warning");
 });

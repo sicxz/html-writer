@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="658" height="498" viewBox="0 0 658 498">
+  <defs>
+    <linearGradient id="surface" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fafafa"/>
+      <stop offset="1" stop-color="#f1f1f3"/>
+    </linearGradient>
+  </defs>
+  <rect width="658" height="498" fill="url(#surface)"/>
+  <path d="M0 0h658v1H0z" fill="#fff" opacity=".9"/>
+
+  <g transform="translate(247 44)" shape-rendering="crispEdges">
+    <rect width="28" height="28" rx="6" fill="#000"/>
+    <path
+      fill="#fff"
+      d="M3 3h2v4h6V3h2v10h-2V9H5v4H3z M15 3h10v2h-4v8h-2V5h-4z M3 15h2v10H3z M5 17h2v2H5z M7 19h2v2H7z M9 17h2v2H9z M11 15h2v10h-2z M15 15h2v8h8v2H15z"
+    />
+  </g>
+
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif">
+    <text x="285" y="67" fill="#1d1d1f" font-size="22" font-weight="650" letter-spacing="-.4">
+      HTML Writer
+    </text>
+    <text x="329" y="98" fill="#6e6e73" font-size="13" text-anchor="middle">
+      Edit the words. Keep the document.
+    </text>
+  </g>
+
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M270 308h112" stroke="#d1d1d6" stroke-width="10" opacity=".55"/>
+    <path d="M270 308h105" stroke="#8e8e93" stroke-width="2"/>
+    <path d="m365 297 12 11-12 11" stroke="#8e8e93" stroke-width="2"/>
+  </g>
+
+  <g text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif">
+    <text x="329" y="440" fill="#6e6e73" font-size="12">
+      Drag HTML Writer to Applications
+    </text>
+  </g>
+</svg>

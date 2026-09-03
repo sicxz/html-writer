@@ -1,4 +1,4 @@
-import { opendir, readFile, realpath } from "node:fs/promises";
+import { lstat, opendir, readFile, realpath } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 
@@ -113,7 +113,7 @@ interface PreferencesFile {
   recentWorkspaces: StoredRecentWorkspace[];
 }
 
-interface ActiveWorkspace {
+interface ActiveWorkspaceBase {
   handle: WorkspaceHandle;
   rootPath: string;
   warnings: WorkspaceWarning[];
@@ -123,18 +123,93 @@ interface ActiveWorkspace {
   states: Map<DocumentId, DocumentState>;
 }
 
-function isStoredRecentWorkspace(value: unknown): value is StoredRecentWorkspace {
+type ActiveWorkspace =
+  | (ActiveWorkspaceBase & {
+      kind: "folder";
+      filePath?: never;
+    })
+  | (ActiveWorkspaceBase & {
+      kind: "file";
+      filePath: string;
+    });
+
+function parseStoredRecentWorkspace(value: unknown): StoredRecentWorkspace | undefined {
   if (!value || typeof value !== "object") {
-    return false;
+    return undefined;
   }
   const item = value as Record<string, unknown>;
-  return (
-    typeof item.handle === "string" &&
-    typeof item.name === "string" &&
-    typeof item.displayPath === "string" &&
-    typeof item.lastOpenedAt === "string" &&
-    typeof item.path === "string"
-  );
+  if (
+    typeof item.handle !== "string" ||
+    typeof item.name !== "string" ||
+    typeof item.displayPath !== "string" ||
+    typeof item.lastOpenedAt !== "string" ||
+    typeof item.path !== "string" ||
+    (item.lastDocumentRelativePath !== undefined &&
+      typeof item.lastDocumentRelativePath !== "string")
+  ) {
+    return undefined;
+  }
+
+  const kind =
+    item.kind === undefined || item.kind === "folder"
+      ? "folder"
+      : item.kind === "file"
+        ? "file"
+        : undefined;
+  if (!kind) {
+    return undefined;
+  }
+
+  return {
+    handle: item.handle,
+    kind,
+    name: item.name,
+    displayPath: item.displayPath,
+    path: item.path,
+    lastOpenedAt: item.lastOpenedAt,
+    lastDocumentRelativePath: item.lastDocumentRelativePath as string | undefined,
+  };
+}
+
+function isInsideBackupDirectory(filePath: string): boolean {
+  return filePath.split(path.sep).includes(BACKUP_DIRECTORY);
+}
+
+async function inspectSingleHtmlFile(
+  requestedFilePath: string,
+): Promise<{ rootPath: string; document: DiscoveredHtmlDocument }> {
+  const requestedMetadata = await lstat(requestedFilePath);
+  if (requestedMetadata.isSymbolicLink()) {
+    throw new Error("The selected file is a symbolic link and cannot be opened safely.");
+  }
+  if (!requestedMetadata.isFile()) {
+    throw new Error("The selected path is not a regular file.");
+  }
+
+  const canonicalFile = await realpath(requestedFilePath);
+  const canonicalMetadata = await lstat(canonicalFile);
+  if (!canonicalMetadata.isFile()) {
+    throw new Error("The selected path is not a regular file.");
+  }
+  if (!HTML_EXTENSION.test(path.basename(canonicalFile))) {
+    throw new Error("Select an HTML file with an .html or .htm extension.");
+  }
+  if (isInsideBackupDirectory(canonicalFile)) {
+    throw new Error("Files inside an HTML Writer backup directory cannot be opened directly.");
+  }
+
+  const canonicalRoot = await realpath(path.dirname(canonicalFile));
+  if (!isRealPathContained(canonicalRoot, canonicalFile)) {
+    throw new Error("The selected HTML file resolves outside its parent directory.");
+  }
+
+  return {
+    rootPath: canonicalRoot,
+    document: {
+      absolutePath: canonicalFile,
+      relativePath: path.relative(canonicalRoot, canonicalFile),
+    },
+  };
 }
 
 export class WorkspaceService {
@@ -159,7 +234,10 @@ export class WorkspaceService {
         return;
       }
       this.recentWorkspaces = stored.recentWorkspaces
-        .filter(isStoredRecentWorkspace)
+        .flatMap((item) => {
+          const parsed = parseStoredRecentWorkspace(item);
+          return parsed ? [parsed] : [];
+        })
         .slice(0, RECENT_WORKSPACE_LIMIT);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
@@ -185,10 +263,13 @@ export class WorkspaceService {
     const generation = ++this.openGeneration;
     const canonicalRoot = await realpath(requestedRootPath);
     this.throwIfOpenWasSuperseded(generation);
-    const matchingRecent = this.recentWorkspaces.find((item) => item.path === canonicalRoot);
+    const matchingRecent = this.recentWorkspaces.find(
+      (item) => item.kind === "folder" && item.path === canonicalRoot,
+    );
     const handle = matchingRecent?.handle ?? randomUUID();
     const candidate: ActiveWorkspace = {
       handle,
+      kind: "folder",
       rootPath: canonicalRoot,
       warnings: [],
       documentIdsByRelativePath: new Map(),
@@ -202,18 +283,52 @@ export class WorkspaceService {
     const snapshot = this.snapshot();
     const stored: StoredRecentWorkspace = {
       handle,
+      kind: "folder",
       name: path.basename(canonicalRoot),
       displayPath: canonicalRoot,
       path: canonicalRoot,
       lastOpenedAt: new Date().toISOString(),
       lastDocumentRelativePath: matchingRecent?.lastDocumentRelativePath,
     };
-    this.recentWorkspaces = [
-      stored,
-      ...this.recentWorkspaces.filter((item) => item.path !== canonicalRoot),
-    ].slice(0, RECENT_WORKSPACE_LIMIT);
-    await this.persistPreferences();
+    await this.rememberRecent(stored, generation);
+    return snapshot;
+  }
+
+  async openFile(requestedFilePath: string): Promise<WorkspaceSnapshot> {
+    const generation = ++this.openGeneration;
+    const inspected = await inspectSingleHtmlFile(requestedFilePath);
     this.throwIfOpenWasSuperseded(generation);
+    const canonicalFile = inspected.document.absolutePath;
+    const matchingRecent = this.recentWorkspaces.find(
+      (item) => item.kind === "file" && item.path === canonicalFile,
+    );
+    const handle = matchingRecent?.handle ?? randomUUID();
+    const candidate: ActiveWorkspace = {
+      handle,
+      kind: "file",
+      rootPath: inspected.rootPath,
+      filePath: canonicalFile,
+      warnings: [],
+      documentIdsByRelativePath: new Map(),
+      documentsById: new Map(),
+      states: new Map(),
+    };
+
+    this.active = this.withDiscovery(candidate, {
+      documents: [inspected.document],
+      warnings: [],
+    });
+    const snapshot = this.snapshot();
+    const stored: StoredRecentWorkspace = {
+      handle,
+      kind: "file",
+      name: path.basename(canonicalFile),
+      displayPath: canonicalFile,
+      path: canonicalFile,
+      lastOpenedAt: new Date().toISOString(),
+      lastDocumentRelativePath: inspected.document.relativePath,
+    };
+    await this.rememberRecent(stored, generation);
     return snapshot;
   }
 
@@ -222,7 +337,9 @@ export class WorkspaceService {
     if (!recent) {
       throw new Error("Unknown recent workspace.");
     }
-    return this.openWorkspace(recent.path);
+    return recent.kind === "file"
+      ? this.openFile(recent.path)
+      : this.openWorkspace(recent.path);
   }
 
   async refresh(): Promise<WorkspaceSnapshot> {
@@ -232,7 +349,28 @@ export class WorkspaceService {
     const active = this.active;
     const openGeneration = this.openGeneration;
     const refreshGeneration = ++this.refreshGeneration;
-    const discovery = await this.discoverDocuments(active.rootPath);
+    let discovery: DiscoveryResult;
+    if (active.kind === "file") {
+      try {
+        const inspected = await inspectSingleHtmlFile(active.filePath);
+        discovery = {
+          documents: [inspected.document],
+          warnings: [],
+        };
+      } catch (error) {
+        discovery = {
+          documents: [],
+          warnings: [
+            {
+              path: path.basename(active.filePath),
+              message: `Could not inspect file: ${(error as Error).message}`,
+            },
+          ],
+        };
+      }
+    } else {
+      discovery = await this.discoverDocuments(active.rootPath);
+    }
     if (
       this.active !== active ||
       this.openGeneration !== openGeneration ||
@@ -290,8 +428,15 @@ export class WorkspaceService {
     );
     return {
       handle: this.active.handle,
-      name: path.basename(this.active.rootPath),
-      displayPath: this.active.rootPath,
+      kind: this.active.kind,
+      name:
+        this.active.kind === "file"
+          ? path.basename(this.active.filePath)
+          : path.basename(this.active.rootPath),
+      displayPath:
+        this.active.kind === "file"
+          ? this.active.filePath
+          : this.active.rootPath,
       documents,
       warnings: [...this.active.warnings],
       selectedDocumentId: this.active.selectedDocumentId,
@@ -328,6 +473,13 @@ export class WorkspaceService {
     ) {
       nextWorkspace.selectedDocumentId = undefined;
     }
+    if (
+      nextWorkspace.kind === "file" &&
+      nextWorkspace.documentsById.size === 1 &&
+      !nextWorkspace.selectedDocumentId
+    ) {
+      nextWorkspace.selectedDocumentId = nextWorkspace.documentsById.keys().next().value;
+    }
     return nextWorkspace;
   }
 
@@ -358,6 +510,20 @@ export class WorkspaceService {
       .then(() => atomicWriteFile(this.preferencesPath, serializedPreferences));
     this.preferenceWrite = write;
     await write;
+  }
+
+  private async rememberRecent(
+    stored: StoredRecentWorkspace,
+    generation: number,
+  ): Promise<void> {
+    this.recentWorkspaces = [
+      stored,
+      ...this.recentWorkspaces.filter(
+        (item) => item.kind !== stored.kind || item.path !== stored.path,
+      ),
+    ].slice(0, RECENT_WORKSPACE_LIMIT);
+    await this.persistPreferences();
+    this.throwIfOpenWasSuperseded(generation);
   }
 
   private throwIfOpenWasSuperseded(generation: number): void {

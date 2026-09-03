@@ -6,6 +6,7 @@ export type AnalysisId = string;
 export type ConversionId = string;
 export type TemplateId = string;
 
+export type WorkspaceKind = "folder" | "file";
 export type DocumentMode = "preview" | "edit";
 export type DocumentState =
   | "saved"
@@ -28,6 +29,7 @@ export interface WorkspaceWarning {
 
 export interface RecentWorkspace {
   handle: WorkspaceHandle;
+  kind: WorkspaceKind;
   name: string;
   displayPath: string;
   lastOpenedAt: string;
@@ -45,6 +47,7 @@ export interface DocumentSummary {
 
 export interface WorkspaceSnapshot {
   handle: WorkspaceHandle;
+  kind: WorkspaceKind;
   name: string;
   displayPath: string;
   documents: DocumentSummary[];
@@ -93,6 +96,40 @@ export type EditorCommand =
   | { name: "link"; href: string }
   | { name: "unlink" };
 
+export type EditorFindCommand =
+  | { name: "find"; query: string; matchCase: boolean }
+  | { name: "find-next"; query: string; matchCase: boolean }
+  | { name: "find-previous"; query: string; matchCase: boolean }
+  | {
+      name: "replace-current";
+      query: string;
+      replacement: string;
+      matchCase: boolean;
+    }
+  | {
+      name: "replace-all";
+      query: string;
+      replacement: string;
+      matchCase: boolean;
+    }
+  | { name: "clear-find" };
+
+export interface EditorFindState {
+  query: string;
+  matchCase: boolean;
+  matchCount: number;
+  activeMatch: number;
+  truncated: boolean;
+  scopeAvailable: boolean;
+  replaceAllowed: boolean;
+  replacements?: number;
+  sequence: number;
+}
+
+export interface EditorFindEnvelope extends EditorFindState {
+  sessionId: string;
+}
+
 export interface EditorSelectionState {
   active: boolean;
   islandId?: string;
@@ -101,8 +138,11 @@ export interface EditorSelectionState {
   italic: boolean;
   underline: boolean;
   linked: boolean;
+  linkHref?: string;
   orderedList: boolean;
   unorderedList: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
 }
 
 export interface EditorViewBounds {
@@ -216,6 +256,7 @@ export interface CreateTemplateFromCssRequest {
 
 export interface HtmlWriterApi {
   getRecentWorkspaces(): Promise<RecentWorkspace[]>;
+  chooseHtmlFile(): Promise<WorkspaceSnapshot | null>;
   chooseWorkspace(): Promise<WorkspaceSnapshot | null>;
   openRecentWorkspace(handle: WorkspaceHandle): Promise<WorkspaceSnapshot | null>;
   refreshWorkspace(): Promise<WorkspaceSnapshot | null>;
@@ -225,19 +266,23 @@ export interface HtmlWriterApi {
   exportPdf(): Promise<PdfOutcome>;
   setDocumentMode(mode: DocumentMode): Promise<void>;
   setEditorBounds(bounds: EditorViewBounds): void;
+  focusEditor(): Promise<boolean>;
   runEditorCommand(command: EditorCommand): Promise<boolean>;
+  runEditorFindCommand(command: EditorFindCommand): Promise<boolean>;
   chooseMarkdownImport(): Promise<MarkdownImportChoice | null>;
   chooseMarkdownExportDestination(documentId: DocumentId): Promise<DestinationChoice | null>;
   analyzeMarkdownImport(
     sourceHandle: SourceHandle,
     templateId: TemplateId,
     destinationHandle?: DestinationHandle,
+    analysisId?: AnalysisId,
   ): Promise<ConversionPreview>;
   analyzeMarkdownExport(
     documentId: DocumentId,
     contentRootId: string | undefined,
     destinationHandle: DestinationHandle | undefined,
     options: MarkdownExportOptions,
+    analysisId?: AnalysisId,
   ): Promise<ConversionPreview>;
   commitConversion(conversionId: ConversionId): Promise<ConversionOutcome>;
   cancelConversion(conversionId: ConversionId | AnalysisId): Promise<void>;
@@ -256,8 +301,18 @@ export interface HtmlWriterApi {
     }) => void,
   ): () => void;
   onEditorSelectionChanged(listener: (state: EditorSelectionState) => void): () => void;
+  onEditorFindChanged(listener: (state: EditorFindState) => void): () => void;
   onEditorShortcut(
-    listener: (shortcut: "save" | "toggle-mode" | "link") => void,
+    listener: (
+      shortcut:
+        | "save"
+        | "toggle-mode"
+        | "link"
+        | "find"
+        | "find-next"
+        | "find-previous"
+        | "replace",
+    ) => void,
   ): () => void;
   onConversionProgress(
     listener: (payload: { analysisId: AnalysisId; progress: number; message: string }) => void,

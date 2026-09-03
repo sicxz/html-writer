@@ -1,4 +1,10 @@
-import { mkdtemp, mkdir, realpath, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  realpath,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -82,6 +88,136 @@ describe("discoverHtmlDocuments", () => {
 });
 
 describe("WorkspaceService", () => {
+  it("opens one HTML file as a selected virtual workspace without discovering siblings", async () => {
+    const appData = await temporaryDirectory("html-writer-app-data-");
+    const root = await temporaryDirectory("html-writer-single-file-");
+    const requestedFile = path.join(root, "chosen.html");
+    await writeFile(requestedFile, "<p>Chosen</p>");
+    await writeFile(path.join(root, "sibling.html"), "<p>Sibling</p>");
+    const canonicalFile = await realpath(requestedFile);
+    const service = new WorkspaceService(path.join(appData, "preferences.json"));
+    await service.initialize();
+
+    const snapshot = await service.openFile(requestedFile);
+
+    expect(await service.rootPath()).toBe(await realpath(root));
+    expect(snapshot).toMatchObject({
+      kind: "file",
+      name: "chosen.html",
+      displayPath: canonicalFile,
+    });
+    expect(snapshot.documents).toHaveLength(1);
+    expect(snapshot.documents[0]).toMatchObject({
+      name: "chosen.html",
+      relativePath: "chosen.html",
+      directory: "ROOT",
+      selected: true,
+    });
+    expect(snapshot.selectedDocumentId).toBe(snapshot.documents[0]?.id);
+    expect(service.getRecentWorkspaces()).toMatchObject([
+      {
+        kind: "file",
+        name: "chosen.html",
+        displayPath: canonicalFile,
+      },
+    ]);
+  });
+
+  it("rejects non-HTML, non-file, symbolic-link, and backup paths in single-file mode", async () => {
+    const appData = await temporaryDirectory("html-writer-app-data-");
+    const root = await temporaryDirectory("html-writer-single-file-invalid-");
+    const textFile = path.join(root, "notes.txt");
+    const htmlFile = path.join(root, "document.html");
+    const linkedFile = path.join(root, "linked.html");
+    const backupDirectory = path.join(root, ".html-writer-backups", "nested");
+    const backupFile = path.join(backupDirectory, "backup.html");
+    await writeFile(textFile, "notes");
+    await writeFile(htmlFile, "<p>Document</p>");
+    await symlink(htmlFile, linkedFile);
+    await mkdir(backupDirectory, { recursive: true });
+    await writeFile(backupFile, "<p>Backup</p>");
+    const service = new WorkspaceService(path.join(appData, "preferences.json"));
+    await service.initialize();
+
+    await expect(service.openFile(textFile)).rejects.toThrow("HTML file");
+    await expect(service.openFile(root)).rejects.toThrow("regular file");
+    await expect(service.openFile(linkedFile)).rejects.toThrow("symbolic link");
+    await expect(service.openFile(backupFile)).rejects.toThrow("backup");
+  });
+
+  it("refreshes only the selected file in single-file mode", async () => {
+    const appData = await temporaryDirectory("html-writer-app-data-");
+    const root = await temporaryDirectory("html-writer-single-file-refresh-");
+    const selectedFile = path.join(root, "selected.htm");
+    await writeFile(selectedFile, "<p>Selected</p>");
+    const service = new WorkspaceService(path.join(appData, "preferences.json"));
+    await service.initialize();
+    const opened = await service.openFile(selectedFile);
+    const selectedDocumentId = opened.selectedDocumentId;
+
+    await writeFile(path.join(root, "later-sibling.html"), "<p>Later</p>");
+    const refreshed = await service.refresh();
+
+    expect(refreshed.kind).toBe("file");
+    expect(refreshed.documents.map((document) => document.relativePath)).toEqual([
+      "selected.htm",
+    ]);
+    expect(refreshed.selectedDocumentId).toBe(selectedDocumentId);
+  });
+
+  it("persists kind-aware file recents and treats legacy schema-v1 recents as folders", async () => {
+    const appData = await temporaryDirectory("html-writer-app-data-");
+    const preferencesPath = path.join(appData, "preferences.json");
+    const folder = await temporaryDirectory("html-writer-legacy-folder-");
+    const folderFile = path.join(folder, "folder-document.html");
+    await writeFile(folderFile, "<p>Folder</p>");
+    const canonicalFolder = await realpath(folder);
+    await writeFile(
+      preferencesPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        recentWorkspaces: [
+          {
+            handle: "legacy-folder",
+            name: path.basename(canonicalFolder),
+            displayPath: canonicalFolder,
+            path: canonicalFolder,
+            lastOpenedAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+      }),
+    );
+    const legacyService = new WorkspaceService(preferencesPath);
+    await legacyService.initialize();
+
+    expect(legacyService.getRecentWorkspaces()[0]).toMatchObject({
+      handle: "legacy-folder",
+      kind: "folder",
+    });
+    const legacySnapshot = await legacyService.openRecentWorkspace("legacy-folder");
+    expect(legacySnapshot.kind).toBe("folder");
+    expect(legacySnapshot.documents[0]?.relativePath).toBe("folder-document.html");
+
+    const singleFile = path.join(folder, "direct.html");
+    await writeFile(singleFile, "<p>Direct</p>");
+    const fileSnapshot = await legacyService.openFile(singleFile);
+    const reopenedService = new WorkspaceService(preferencesPath);
+    await reopenedService.initialize();
+    const fileRecent = reopenedService
+      .getRecentWorkspaces()
+      .find((recent) => recent.handle === fileSnapshot.handle);
+
+    expect(fileRecent).toMatchObject({
+      kind: "file",
+      displayPath: await realpath(singleFile),
+    });
+    const reopened = await reopenedService.openRecentWorkspace(fileSnapshot.handle);
+    expect(reopened.kind).toBe("file");
+    expect(reopened.documents.map((document) => document.relativePath)).toEqual([
+      "direct.html",
+    ]);
+  });
+
   it("uses opaque handles and retains only five recent workspaces", async () => {
     const appData = await temporaryDirectory("html-writer-app-data-");
     const service = new WorkspaceService(path.join(appData, "preferences.json"));

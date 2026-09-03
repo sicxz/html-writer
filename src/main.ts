@@ -27,9 +27,13 @@ import type {
   DocumentMode,
   DocumentOpenResult,
   EditorCommand,
+  EditorFindCommand,
+  EditorFindEnvelope,
+  EditorFindState,
   EditorFlushRequest,
   EditorPatch,
   EditorPatchEnvelope,
+  EditorSelectionState,
   EditorViewBounds,
   MarkdownExportOptions,
   PdfOutcome,
@@ -40,6 +44,11 @@ import type {
   WorkspaceHandle,
   WorkspaceSnapshot,
 } from "./shared/contracts";
+import {
+  FIND_MATCH_LIMIT,
+  FIND_QUERY_MAX_LENGTH,
+  FIND_REPLACEMENT_MAX_LENGTH,
+} from "./shared/find-replace";
 import {
   isRealPathContained,
   isSafeLinkHref,
@@ -101,6 +110,7 @@ const MAX_EDITOR_PATCH_BYTES = 8 * 1024 * 1024;
 
 let mainWindow: BrowserWindow | undefined;
 let documentView: WebContentsView | undefined;
+let mainWindowCreation: Promise<void> | undefined;
 let workspace: WorkspaceService;
 let documents: DocumentSessionService;
 let templates: TemplateService;
@@ -135,6 +145,7 @@ const editorFlushWaiters = new Map<
   }
 >();
 let saveInProgress: Promise<SaveOutcome> | undefined;
+let latestEditorSelection: EditorSelectionState | undefined;
 
 function runSaveExclusive(
   operation: () => Promise<SaveOutcome>,
@@ -325,6 +336,110 @@ function validateEditorCommand(value: unknown): EditorCommand {
   throw new TypeError("Invalid editor command.");
 }
 
+function validateFindText(
+  value: unknown,
+  label: string,
+  maximumLength: number,
+): string {
+  if (typeof value !== "string" || value.length > maximumLength) {
+    throw new TypeError(`Invalid ${label}.`);
+  }
+  return value;
+}
+
+function validateEditorFindCommand(value: unknown): EditorFindCommand {
+  if (!value || typeof value !== "object") {
+    throw new TypeError("Invalid find command.");
+  }
+  const candidate = value as Record<string, unknown>;
+  if (candidate.name === "clear-find") {
+    return { name: "clear-find" };
+  }
+  if (
+    candidate.name !== "find" &&
+    candidate.name !== "find-next" &&
+    candidate.name !== "find-previous" &&
+    candidate.name !== "replace-current" &&
+    candidate.name !== "replace-all"
+  ) {
+    throw new TypeError("Invalid find command.");
+  }
+  if (typeof candidate.matchCase !== "boolean") {
+    throw new TypeError("Invalid find case setting.");
+  }
+  const query = validateFindText(
+    candidate.query,
+    "find query",
+    FIND_QUERY_MAX_LENGTH,
+  );
+  if (candidate.name === "replace-current" || candidate.name === "replace-all") {
+    return {
+      name: candidate.name,
+      query,
+      matchCase: candidate.matchCase,
+      replacement: validateFindText(
+        candidate.replacement,
+        "replacement text",
+        FIND_REPLACEMENT_MAX_LENGTH,
+      ),
+    };
+  }
+  return {
+    name: candidate.name,
+    query,
+    matchCase: candidate.matchCase,
+  };
+}
+
+function validateEditorFindEnvelope(value: unknown): EditorFindEnvelope {
+  if (!value || typeof value !== "object") {
+    throw new TypeError("Invalid find state.");
+  }
+  const candidate = value as Record<string, unknown>;
+  const integer = (property: string, maximum: number): number => {
+    const number = candidate[property];
+    if (
+      typeof number !== "number" ||
+      !Number.isInteger(number) ||
+      number < 0 ||
+      number > maximum
+    ) {
+      throw new TypeError("Invalid find state.");
+    }
+    return number;
+  };
+  if (
+    typeof candidate.matchCase !== "boolean" ||
+    typeof candidate.truncated !== "boolean" ||
+    typeof candidate.scopeAvailable !== "boolean" ||
+    typeof candidate.replaceAllowed !== "boolean"
+  ) {
+    throw new TypeError("Invalid find state.");
+  }
+  const matchCount = integer("matchCount", FIND_MATCH_LIMIT);
+  const activeMatch = integer("activeMatch", matchCount);
+  const replacements =
+    candidate.replacements === undefined
+      ? undefined
+      : integer("replacements", FIND_MATCH_LIMIT);
+  return {
+    sessionId: validateOpaqueId(candidate.sessionId, "editor session ID"),
+    query: validateFindText(
+      candidate.query,
+      "find query",
+      FIND_QUERY_MAX_LENGTH,
+    ),
+    matchCase: candidate.matchCase,
+    matchCount,
+    activeMatch,
+    truncated: candidate.truncated,
+    scopeAvailable: candidate.scopeAvailable,
+    replaceAllowed: candidate.replaceAllowed,
+    ...(replacements === undefined ? {} : { replacements }),
+    sequence: integer("sequence", Number.MAX_SAFE_INTEGER),
+  };
+}
+
 function validateEditorPatches(value: unknown): EditorPatch[] {
   if (!Array.isArray(value) || value.length > 10_000) {
     throw new TypeError("Invalid editor patches.");
@@ -393,6 +508,7 @@ function currentDocumentResult(snapshot: DocumentSessionSnapshot): DocumentOpenR
 }
 
 function notifyDocumentState(snapshot: DocumentSessionSnapshot, message?: string): void {
+  syncApplicationChrome(snapshot);
   sendToShell("document:state-changed", {
     documentId: snapshot.documentId,
     state: snapshot.state,
@@ -400,19 +516,88 @@ function notifyDocumentState(snapshot: DocumentSessionSnapshot, message?: string
   });
 }
 
+function syncApplicationChrome(
+  snapshot: DocumentSessionSnapshot | undefined = documents?.getActiveSession(),
+): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (snapshot) {
+      mainWindow.setRepresentedFilename(snapshot.filePath);
+      mainWindow.setDocumentEdited(
+        snapshot.dirty ||
+          snapshot.state === "saving" ||
+          snapshot.state === "conflict",
+      );
+      mainWindow.setTitle(`${path.basename(snapshot.relativePath)} — HTML Writer`);
+    } else {
+      mainWindow.setRepresentedFilename("");
+      mainWindow.setDocumentEdited(false);
+      mainWindow.setTitle("HTML Writer");
+    }
+  }
+
+  const menu = Menu.getApplicationMenu();
+  if (!menu) {
+    return;
+  }
+  const hasDocument = snapshot !== undefined;
+  const writable =
+    hasDocument &&
+    !snapshot.readOnly &&
+    snapshot.state !== "missing";
+  const editable = writable && snapshot.mode === "edit";
+  const canSave =
+    writable &&
+    snapshot.dirty &&
+    snapshot.state !== "saving" &&
+    snapshot.state !== "conflict";
+  const states: Record<string, boolean> = {
+    "file-save": canSave,
+    "file-save-as":
+      hasDocument && snapshot.state !== "saving" && snapshot.state !== "missing",
+    "file-export": hasDocument && snapshot.state !== "missing",
+    "edit-undo": editable && Boolean(latestEditorSelection?.canUndo),
+    "edit-redo": editable && Boolean(latestEditorSelection?.canRedo),
+    "edit-bold": editable && Boolean(latestEditorSelection?.active),
+    "edit-italic": editable && Boolean(latestEditorSelection?.active),
+    "edit-underline": editable && Boolean(latestEditorSelection?.active),
+    "edit-link": editable && Boolean(latestEditorSelection?.active),
+    "edit-find": hasDocument && snapshot.state !== "missing",
+    "edit-find-next": hasDocument && snapshot.state !== "missing",
+    "edit-find-previous": hasDocument && snapshot.state !== "missing",
+    "edit-replace": editable && snapshot.state !== "saving",
+    "view-preview": hasDocument && !snapshot.readOnly,
+  };
+  for (const [id, enabled] of Object.entries(states)) {
+    const item = menu.getMenuItemById(id);
+    if (item) {
+      item.enabled = enabled;
+    }
+  }
+  const previewItem = menu.getMenuItemById("view-preview");
+  if (previewItem) {
+    previewItem.checked = snapshot?.mode === "preview";
+    previewItem.label =
+      snapshot?.mode === "preview" ? "Return to Edit" : "Enter Preview";
+  }
+}
+
 async function loadDocumentView(snapshot: DocumentSessionSnapshot): Promise<void> {
   if (!documentView) {
     throw new Error("The document view is unavailable.");
   }
   blockedAssetCount = 0;
+  latestEditorSelection = undefined;
   documentView.setVisible(true);
   await documentView.webContents.loadURL(snapshot.documentUrl);
   documentView.webContents.send("editor:set-mode", snapshot.mode);
+  syncApplicationChrome(snapshot);
 }
 
 function hideDocumentView(): void {
+  latestEditorSelection = undefined;
   documentView?.setVisible(false);
   documentView?.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+  syncApplicationChrome(undefined);
 }
 
 async function suspendAndFlushEditor(
@@ -594,11 +779,12 @@ function cancelActiveAnalysis(analysisId: AnalysisId): Promise<void> {
 
 function beginConversionAnalysis(
   message: string,
+  requestedAnalysisId?: AnalysisId,
 ): ConversionAnalysisContext {
   for (const analysisId of [...activeConversionAnalyses.keys()]) {
     void cancelActiveAnalysis(analysisId).catch(() => undefined);
   }
-  const analysisId = randomUUID() as AnalysisId;
+  const analysisId = requestedAnalysisId ?? (randomUUID() as AnalysisId);
   const controller = new AbortController();
   activeConversionAnalyses.set(analysisId, controller);
   latestAnalysisId = analysisId;
@@ -655,34 +841,71 @@ async function cancelAllConversions(): Promise<void> {
   ]);
 }
 
-async function openWorkspacePath(rootPath: string): Promise<WorkspaceSnapshot | null> {
+async function activateWorkspaceLocation(
+  reason: string,
+  openLocation: () => Promise<WorkspaceSnapshot>,
+): Promise<WorkspaceSnapshot | null> {
   if (conversionCommitInProgress) {
     return null;
   }
-  if (!(await confirmUnsavedChanges("changing folders"))) {
+  if (!(await confirmUnsavedChanges(reason))) {
     return null;
   }
   await cancelAllConversions();
-  stopWorkspaceWatcher();
   let snapshot: WorkspaceSnapshot;
   try {
-    snapshot = await workspace.openWorkspace(rootPath);
+    snapshot = await openLocation();
   } catch (error) {
     resumeEditor(documents.getActiveSession());
     throw error;
   }
+  stopWorkspaceWatcher();
   documents = new DocumentSessionService(workspace);
   hideDocumentView();
-  startWorkspaceWatcher(rootPath);
+  startWorkspaceWatcher(await workspace.rootPath(), snapshot);
   sendToShell("workspace:changed", snapshot);
   return snapshot;
 }
 
-async function chooseWorkspace(): Promise<WorkspaceSnapshot | null> {
-  if (!mainWindow) {
+async function openWorkspacePath(rootPath: string): Promise<WorkspaceSnapshot | null> {
+  return activateWorkspaceLocation(
+    "changing folders",
+    () => workspace.openWorkspace(rootPath),
+  );
+}
+
+async function openHtmlFilePath(filePath: string): Promise<WorkspaceSnapshot | null> {
+  return activateWorkspaceLocation(
+    "opening another file",
+    () => workspace.openFile(filePath),
+  );
+}
+
+async function openRecentWorkspace(
+  handle: WorkspaceHandle,
+): Promise<WorkspaceSnapshot | null> {
+  return activateWorkspaceLocation(
+    "opening a recent item",
+    () => workspace.openRecentWorkspace(handle),
+  );
+}
+
+async function chooseHtmlFile(): Promise<WorkspaceSnapshot | null> {
+  const window = await ensureMainWindow();
+  const chosen = await dialog.showOpenDialog(window, {
+    title: "Open an HTML file",
+    properties: ["openFile"],
+    filters: [{ name: "HTML documents", extensions: ["html", "htm"] }],
+  });
+  if (chosen.canceled || !chosen.filePaths[0]) {
     return null;
   }
-  const chosen = await dialog.showOpenDialog(mainWindow, {
+  return openHtmlFilePath(chosen.filePaths[0]);
+}
+
+async function chooseWorkspace(): Promise<WorkspaceSnapshot | null> {
+  const window = await ensureMainWindow();
+  const chosen = await dialog.showOpenDialog(window, {
     title: "Choose an HTML workspace",
     properties: ["openDirectory", "createDirectory"],
   });
@@ -739,23 +962,42 @@ async function performSaveDocumentAs(): Promise<SaveOutcome> {
       return { status: "cancelled" };
     }
 
+    if (!/\.html?$/i.test(path.basename(chosen.filePath))) {
+      resumeEditor(active);
+      return {
+        status: "failed",
+        message: "Save As requires an .html or .htm filename.",
+      };
+    }
+
+    const workspaceKind = workspace.snapshot().kind;
     const rootPath = await workspace.rootPath();
     const [rootRealPath, parentRealPath] = await Promise.all([
       realpath(rootPath),
       realpath(path.dirname(chosen.filePath)),
     ]);
-    if (!isRealPathContained(rootRealPath, parentRealPath)) {
+    if (
+      workspaceKind === "folder" &&
+      !isRealPathContained(rootRealPath, parentRealPath)
+    ) {
       resumeEditor(active);
       return {
         status: "failed",
         message: "Save As must stay inside the active workspace.",
       };
     }
-    const destinationRelativePath = path.relative(rootRealPath, chosen.filePath);
+    const destinationRoot =
+      workspaceKind === "file" ? parentRealPath : rootRealPath;
+    const destinationRelativePath = path.relative(
+      destinationRoot,
+      chosen.filePath,
+    );
     if (
-      destinationRelativePath
-        .split(path.sep)
-        .includes(".html-writer-backups")
+      destinationRelativePath.split(path.sep).includes(".html-writer-backups") ||
+      (workspaceKind === "file" &&
+        path.resolve(chosen.filePath)
+          .split(path.sep)
+          .includes(".html-writer-backups"))
     ) {
       resumeEditor(active);
       return {
@@ -785,7 +1027,7 @@ async function performSaveDocumentAs(): Promise<SaveOutcome> {
     if (existsSync(chosen.filePath)) {
       const expectedRevision = await fileRevision(chosen.filePath);
       await saveWithBackup({
-        workspaceRoot: rootRealPath,
+        workspaceRoot: destinationRoot,
         filePath: chosen.filePath,
         data: materialized,
         expectedRevision,
@@ -796,6 +1038,29 @@ async function performSaveDocumentAs(): Promise<SaveOutcome> {
 
     if (active.dirty || active.state === "conflict") {
       await documents.discardAndReload();
+    }
+    if (workspaceKind === "file") {
+      const reopenedWorkspace = await workspace.openFile(chosen.filePath);
+      documents = new DocumentSessionService(workspace);
+      stopWorkspaceWatcher();
+      startWorkspaceWatcher(await workspace.rootPath(), reopenedWorkspace);
+      const destination = reopenedWorkspace.documents.find(
+        (document) => document.id === reopenedWorkspace.selectedDocumentId,
+      );
+      if (!destination) {
+        hideDocumentView();
+        return {
+          status: "failed",
+          message: "The saved file could not be reopened.",
+        };
+      }
+      hideDocumentView();
+      sendToShell("workspace:changed", reopenedWorkspace);
+      return {
+        status: "saved",
+        revision: await fileRevision(chosen.filePath),
+        document: destination,
+      };
     }
     const refreshed = await workspace.refresh();
     sendToShell("workspace:changed", refreshed);
@@ -939,7 +1204,30 @@ function runEditorCommand(command: EditorCommand): boolean {
   if (!active || active.mode !== "edit" || active.readOnly || !documentView) {
     return false;
   }
+  documentView.webContents.focus();
   documentView.webContents.send("editor:run-command", command);
+  return true;
+}
+
+function runEditorFindCommand(command: EditorFindCommand): boolean {
+  const active = documents.getActiveSession();
+  if (
+    !active ||
+    active.state === "missing" ||
+    !documentView ||
+    documentView.webContents.isDestroyed()
+  ) {
+    return false;
+  }
+  if (
+    (command.name === "replace-current" || command.name === "replace-all") &&
+    (active.mode !== "edit" ||
+      active.readOnly ||
+      active.state === "saving")
+  ) {
+    return false;
+  }
+  documentView.webContents.send("editor:run-find-command", command);
   return true;
 }
 
@@ -975,13 +1263,27 @@ function isInternalWorkspaceWrite(relativePath: string): boolean {
   );
 }
 
-function startWorkspaceWatcher(rootPath: string): void {
+function startWorkspaceWatcher(
+  rootPath: string,
+  snapshot: WorkspaceSnapshot,
+): void {
   stopWorkspaceWatcher();
+  const directFileRelativePath =
+    snapshot.kind === "file"
+      ? snapshot.documents.find(
+          (document) => document.id === snapshot.selectedDocumentId,
+        )?.relativePath
+      : undefined;
   try {
     const watcher = watch(rootPath, { recursive: true }, (_event, filename) => {
+      if (!filename) {
+        return;
+      }
+      const relativePath = path.normalize(filename);
       if (
-        !filename ||
-        isInternalWorkspaceWrite(filename)
+        isInternalWorkspaceWrite(relativePath) ||
+        (directFileRelativePath &&
+          relativePath !== path.normalize(directFileRelativePath))
       ) {
         return;
       }
@@ -994,7 +1296,10 @@ function startWorkspaceWatcher(rootPath: string): void {
             await saveInProgress;
           }
           const active = documents.getActiveSession();
-          if (active && filename === active.relativePath) {
+          if (
+            active &&
+            relativePath === path.normalize(active.relativePath)
+          ) {
             try {
               await suspendAndFlushEditor(active.sessionId);
             } catch {
@@ -1617,7 +1922,7 @@ async function createMainWindow(): Promise<void> {
     minWidth: 760,
     minHeight: 560,
     title: "HTML Writer",
-    backgroundColor: "#e9e9e5",
+    backgroundColor: "#e7e7ea",
     titleBarStyle: "hiddenInset",
     trafficLightPosition: { x: 16, y: 18 },
     show: false,
@@ -1646,7 +1951,7 @@ async function createMainWindow(): Promise<void> {
       session: documentSession,
     },
   });
-  documentView.setBackgroundColor("#e9e9e5");
+  documentView.setBackgroundColor("#e7e7ea");
   documentView.setVisible(false);
   documentView.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   documentView.webContents.on("will-navigate", (event) => event.preventDefault());
@@ -1686,6 +1991,10 @@ async function createMainWindow(): Promise<void> {
     mainWindow = undefined;
     void cancelAllConversions();
     documents = new DocumentSessionService(workspace);
+    latestEditorSelection = undefined;
+    allowWindowClose = false;
+    pendingWindowClose = false;
+    syncApplicationChrome(undefined);
     for (const [token, waiter] of editorFlushWaiters) {
       clearTimeout(waiter.timeout);
       waiter.reject(new Error("The document editor closed before saving."));
@@ -1694,13 +2003,42 @@ async function createMainWindow(): Promise<void> {
   });
 
   await mainWindow.loadURL(APP_SHELL_URL);
+  syncApplicationChrome(undefined);
   mainWindow.show();
+}
+
+async function ensureMainWindow(): Promise<BrowserWindow> {
+  if (mainWindowCreation) {
+    await mainWindowCreation;
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (!mainWindow.isVisible()) {
+      mainWindow.show();
+    }
+    mainWindow.focus();
+    return mainWindow;
+  }
+  if (!mainWindowCreation) {
+    mainWindowCreation = createMainWindow().finally(() => {
+      mainWindowCreation = undefined;
+    });
+  }
+  await mainWindowCreation;
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    throw new Error("HTML Writer could not create its main window.");
+  }
+  mainWindow.focus();
+  return mainWindow;
 }
 
 function registerIpc(): void {
   ipcMain.handle("workspace:get-recent", (event) => {
     assertShellSender(event);
     return workspace.getRecentWorkspaces();
+  });
+  ipcMain.handle("workspace:choose-file", (event) => {
+    assertShellSender(event);
+    return chooseHtmlFile();
   });
   ipcMain.handle("workspace:choose", (event) => {
     assertShellSender(event);
@@ -1709,13 +2047,7 @@ function registerIpc(): void {
   ipcMain.handle("workspace:open-recent", async (event, handle: unknown) => {
     assertShellSender(event);
     const workspaceHandle = validateOpaqueId(handle, "workspace handle") as WorkspaceHandle;
-    const recent = workspace
-      .getRecentWorkspaces()
-      .find((item) => item.handle === workspaceHandle);
-    if (!recent) {
-      throw new Error("Unknown recent workspace.");
-    }
-    return openWorkspacePath(recent.displayPath);
+    return openRecentWorkspace(workspaceHandle);
   });
   ipcMain.handle("workspace:refresh", async (event) => {
     assertShellSender(event);
@@ -1769,6 +2101,15 @@ function registerIpc(): void {
     assertShellSender(event);
     const snapshot = documents.setMode(validateMode(value));
     documentView?.webContents.send("editor:set-mode", snapshot.mode);
+    syncApplicationChrome(snapshot);
+  });
+  ipcMain.handle("editor:focus", (event) => {
+    assertShellSender(event);
+    if (!documentView || documentView.webContents.isDestroyed()) {
+      return false;
+    }
+    documentView.webContents.focus();
+    return true;
   });
   ipcMain.on("editor:set-bounds", (event, value: unknown) => {
     if (!isShellSender(event)) {
@@ -1779,6 +2120,10 @@ function registerIpc(): void {
   ipcMain.handle("editor:run-command", (event, value: unknown) => {
     assertShellSender(event);
     return runEditorCommand(validateEditorCommand(value));
+  });
+  ipcMain.handle("editor:run-find-command", (event, value: unknown) => {
+    assertShellSender(event);
+    return runEditorFindCommand(validateEditorFindCommand(value));
   });
 
   ipcMain.on("editor:ready", (event) => {
@@ -1823,7 +2168,27 @@ function registerIpc(): void {
   });
   ipcMain.on("editor:selection-state", (event, value: unknown) => {
     if (isDocumentSender(event)) {
+      latestEditorSelection = value as EditorSelectionState;
+      syncApplicationChrome();
       sendToShell("editor:selection-changed", value);
+    }
+  });
+  ipcMain.on("editor:find-state", (event, value: unknown) => {
+    if (!isDocumentSender(event)) {
+      return;
+    }
+    try {
+      const envelope = validateEditorFindEnvelope(value);
+      if (documents.getActiveSession()?.sessionId !== envelope.sessionId) {
+        return;
+      }
+      const {
+        sessionId: _sessionId,
+        ...state
+      } = envelope;
+      sendToShell("editor:find-changed", state satisfies EditorFindState);
+    } catch {
+      // Invalid or stale document-view state is ignored.
     }
   });
   ipcMain.on("editor:patches-flushed", (event, value: unknown) => {
@@ -1847,7 +2212,13 @@ function registerIpc(): void {
   ipcMain.on("editor:shortcut", (event, value: unknown) => {
     if (
       isDocumentSender(event) &&
-      (value === "save" || value === "toggle-mode" || value === "link")
+      (value === "save" ||
+        value === "toggle-mode" ||
+        value === "link" ||
+        value === "find" ||
+        value === "find-next" ||
+        value === "find-previous" ||
+        value === "replace")
     ) {
       sendToShell("editor:shortcut", value);
     }
@@ -1877,6 +2248,7 @@ function registerIpc(): void {
       sourceHandle: unknown,
       templateId: unknown,
       destinationHandle: unknown,
+      requestedAnalysisId: unknown,
     ) => {
       assertShellSender(event);
       const validatedSourceHandle = validateOpaqueId(
@@ -1888,8 +2260,13 @@ function registerIpc(): void {
         destinationHandle,
         "destination handle",
       ) as DestinationHandle | undefined;
+      const validatedAnalysisId = validateOptionalOpaqueId(
+        requestedAnalysisId,
+        "analysis ID",
+      ) as AnalysisId | undefined;
       const analysis = beginConversionAnalysis(
         "Preparing Markdown analysis…",
+        validatedAnalysisId,
       );
       try {
         return await rememberConversionPreview(
@@ -1914,6 +2291,7 @@ function registerIpc(): void {
       contentRootId: unknown,
       destinationHandle: unknown,
       options: unknown,
+      requestedAnalysisId: unknown,
     ) => {
       assertShellSender(event);
       const validatedDocumentId = validateOpaqueId(
@@ -1926,7 +2304,14 @@ function registerIpc(): void {
         "destination handle",
       ) as DestinationHandle | undefined;
       const validatedOptions = validateMarkdownExportOptions(options);
-      const analysis = beginConversionAnalysis("Preparing HTML analysis…");
+      const validatedAnalysisId = validateOptionalOpaqueId(
+        requestedAnalysisId,
+        "analysis ID",
+      ) as AnalysisId | undefined;
+      const analysis = beginConversionAnalysis(
+        "Preparing HTML analysis…",
+        validatedAnalysisId,
+      );
       let frozenSessionId: string | undefined;
       try {
         if (saveInProgress) {
@@ -2009,6 +2394,8 @@ function installApplicationMenu(): void {
       submenu: [
         { role: "about" },
         { type: "separator" },
+        { role: "services" },
+        { type: "separator" },
         { role: "hide" },
         { role: "hideOthers" },
         { role: "unhide" },
@@ -2019,12 +2406,38 @@ function installApplicationMenu(): void {
     {
       label: "File",
       submenu: [
-        { label: "Open Folder…", accelerator: "CmdOrCtrl+O", click: () => void chooseWorkspace() },
+        {
+          label: "Open File…",
+          accelerator: "CmdOrCtrl+O",
+          click: () => void chooseHtmlFile(),
+        },
+        {
+          label: "Open Folder…",
+          accelerator: "CmdOrCtrl+Shift+O",
+          click: () => void chooseWorkspace(),
+        },
         { type: "separator" },
-        { label: "Save", accelerator: "CmdOrCtrl+S", click: () => void saveActiveDocument() },
-        { label: "Save As…", accelerator: "CmdOrCtrl+Shift+S", click: () => void saveDocumentAs() },
+        {
+          id: "file-save",
+          label: "Save",
+          accelerator: "CmdOrCtrl+S",
+          enabled: false,
+          click: () => void saveActiveDocument(),
+        },
+        {
+          id: "file-save-as",
+          label: "Save As…",
+          accelerator: "CmdOrCtrl+Shift+S",
+          enabled: false,
+          click: () => void saveDocumentAs(),
+        },
         { type: "separator" },
-        { label: "Export PDF…", click: () => void exportPdf() },
+        {
+          id: "file-export",
+          label: "Export PDF…",
+          enabled: false,
+          click: () => void exportPdf(),
+        },
         { type: "separator" },
         { role: "close" },
       ],
@@ -2032,33 +2445,99 @@ function installApplicationMenu(): void {
     {
       label: "Edit",
       submenu: [
-        { label: "Undo", accelerator: "CmdOrCtrl+Z", click: () => sendCommand({ name: "undo" }) },
-        { label: "Redo", accelerator: "CmdOrCtrl+Shift+Z", click: () => sendCommand({ name: "redo" }) },
+        {
+          id: "edit-undo",
+          label: "Undo",
+          accelerator: "CmdOrCtrl+Z",
+          enabled: false,
+          click: () => sendCommand({ name: "undo" }),
+        },
+        {
+          id: "edit-redo",
+          label: "Redo",
+          accelerator: "CmdOrCtrl+Shift+Z",
+          enabled: false,
+          click: () => sendCommand({ name: "redo" }),
+        },
         { type: "separator" },
         { role: "cut" },
         { role: "copy" },
         { role: "paste" },
+        { role: "pasteAndMatchStyle" },
+        { role: "delete" },
         { role: "selectAll" },
         { type: "separator" },
-        { label: "Bold", accelerator: "CmdOrCtrl+B", click: () => sendCommand({ name: "bold" }) },
-        { label: "Italic", accelerator: "CmdOrCtrl+I", click: () => sendCommand({ name: "italic" }) },
-        { label: "Underline", accelerator: "CmdOrCtrl+U", click: () => sendCommand({ name: "underline" }) },
         {
-          label: "Link…",
-          accelerator: "CmdOrCtrl+K",
-          click: () => sendToShell("editor:shortcut", "link"),
+          id: "edit-find",
+          label: "Find…",
+          accelerator: "CmdOrCtrl+F",
+          enabled: false,
+          click: () => sendToShell("editor:shortcut", "find"),
+        },
+        {
+          id: "edit-find-next",
+          label: "Find Next",
+          accelerator: "CmdOrCtrl+G",
+          enabled: false,
+          click: () => sendToShell("editor:shortcut", "find-next"),
+        },
+        {
+          id: "edit-find-previous",
+          label: "Find Previous",
+          accelerator: "CmdOrCtrl+Shift+G",
+          enabled: false,
+          click: () => sendToShell("editor:shortcut", "find-previous"),
+        },
+        {
+          id: "edit-replace",
+          label: "Find and Replace…",
+          accelerator: "CmdOrCtrl+Alt+F",
+          enabled: false,
+          click: () => sendToShell("editor:shortcut", "replace"),
         },
         { type: "separator" },
         {
-          label: "Toggle Edit / Preview",
-          accelerator: "CmdOrCtrl+E",
-          click: () => sendToShell("editor:shortcut", "toggle-mode"),
+          id: "edit-bold",
+          label: "Bold",
+          accelerator: "CmdOrCtrl+B",
+          enabled: false,
+          click: () => sendCommand({ name: "bold" }),
+        },
+        {
+          id: "edit-italic",
+          label: "Italic",
+          accelerator: "CmdOrCtrl+I",
+          enabled: false,
+          click: () => sendCommand({ name: "italic" }),
+        },
+        {
+          id: "edit-underline",
+          label: "Underline",
+          accelerator: "CmdOrCtrl+U",
+          enabled: false,
+          click: () => sendCommand({ name: "underline" }),
+        },
+        {
+          id: "edit-link",
+          label: "Link…",
+          accelerator: "CmdOrCtrl+K",
+          enabled: false,
+          click: () => sendToShell("editor:shortcut", "link"),
         },
       ],
     },
     {
       label: "View",
       submenu: [
+        {
+          id: "view-preview",
+          type: "checkbox",
+          label: "Preview Mode",
+          accelerator: "CmdOrCtrl+E",
+          enabled: false,
+          click: () => sendToShell("editor:shortcut", "toggle-mode"),
+        },
+        { type: "separator" },
         { role: "resetZoom" },
         { role: "zoomIn" },
         { role: "zoomOut" },
@@ -2069,6 +2548,7 @@ function installApplicationMenu(): void {
     { role: "windowMenu" },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  syncApplicationChrome();
 }
 
 app.on("web-contents-created", (_event, contents) => {
@@ -2115,13 +2595,13 @@ void app.whenReady().then(async () => {
   initializeConversionServices();
   registerIpc();
   installApplicationMenu();
-  await createMainWindow();
+  await ensureMainWindow();
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       allowWindowClose = false;
       allowAppQuit = false;
-      void createMainWindow();
+      void ensureMainWindow();
     }
   });
 });

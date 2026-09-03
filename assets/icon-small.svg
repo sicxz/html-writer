@@ -1,0 +1,13 @@
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="16"
+  height="16"
+  viewBox="0 0 16 16"
+  shape-rendering="crispEdges"
+>
+  <rect x="1" y="1" width="14" height="14" rx="3" fill="#000"/>
+  <path
+    fill="#fff"
+    d="M2 2h1v2h3V2h1v5H6V5H3v2H2z M9 2h5v1h-2v4h-1V3H9z M2 9h1v5H2z M3 10h1v1H3z M4 11h1v1H4z M5 10h1v1H5z M6 9h1v5H6z M9 9h1v4h4v1H9z"
+  />
+</svg>

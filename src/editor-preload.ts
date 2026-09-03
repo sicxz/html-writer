@@ -3,16 +3,66 @@ import { ipcRenderer } from "electron";
 import type {
   DocumentMode,
   EditorCommand,
+  EditorFindCommand,
+  EditorFindEnvelope,
   EditorFlushRequest,
   EditorPatch,
   EditorPatchEnvelope,
   EditorSelectionState,
 } from "./shared/contracts";
+import {
+  createLiteralMatcher,
+  FIND_MATCH_LIMIT,
+} from "./shared/find-replace";
 import { escapeHtmlText } from "./shared/html";
 import { isSafeLinkHref } from "./shared/security";
 
 const ISLAND_SELECTOR = "[data-hw-island]";
+const FIND_HIGHLIGHT = "html-writer-find";
+const ACTIVE_FIND_HIGHLIGHT = "html-writer-find-active";
 const BLOCK_TAGS = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6"]);
+const FIND_BOUNDARY_TAGS = new Set([
+  "ADDRESS",
+  "ARTICLE",
+  "ASIDE",
+  "BLOCKQUOTE",
+  "DIV",
+  "FOOTER",
+  "HEADER",
+  "LI",
+  "MAIN",
+  "NAV",
+  "OL",
+  "P",
+  "SECTION",
+  "TABLE",
+  "TBODY",
+  "TD",
+  "TFOOT",
+  "TH",
+  "THEAD",
+  "TR",
+  "UL",
+  ...BLOCK_TAGS,
+]);
+const FIND_LOCKED_TAGS = new Set([
+  "AUDIO",
+  "BUTTON",
+  "CANVAS",
+  "EMBED",
+  "FORM",
+  "IFRAME",
+  "IMG",
+  "INPUT",
+  "MATH",
+  "OBJECT",
+  "PICTURE",
+  "SELECT",
+  "SOURCE",
+  "SVG",
+  "TEXTAREA",
+  "VIDEO",
+]);
 const PASTE_TAGS = new Set([
   "strong",
   "b",
@@ -68,12 +118,41 @@ let mode: DocumentMode = "preview";
 let suspended = false;
 let savedRange: Range | null = null;
 let activeIslandId: string | null = null;
+let findQuery = "";
+let findMatchCase = false;
+let findMatches: FindMatch[] = [];
+let activeFindIndex = -1;
+let findTruncated = false;
+let findSequence = 0;
+let replacingBatch = false;
 const baseline = new Map<string, string>();
 const dirtyIslandIds = new Set<string>();
 const islandAnchors = new Map<
   string,
   { parent: Node; nextSibling: Node | null }
 >();
+
+interface TextPiece {
+  node: Text;
+  start: number;
+  end: number;
+}
+
+interface TextRun {
+  text: string;
+  pieces: TextPiece[];
+}
+
+interface FindRecomputeOptions {
+  preferredIndex?: number;
+  replacements?: number;
+  startAtOrAfter?: Range;
+}
+
+interface FindMatch {
+  islandId: string;
+  range: Range;
+}
 const editorSessionId = (() => {
   if (location.protocol !== "html-writer:" || location.host !== "document") {
     return null;
@@ -120,6 +199,261 @@ function normalizedOuterHtml(element: HTMLElement): string {
     descendant.removeAttribute("data-hw-editing");
   }
   return clone.outerHTML;
+}
+
+function isHiddenForFind(
+  element: HTMLElement,
+  includeAncestors = false,
+): boolean {
+  let current: HTMLElement | null = element;
+  while (current) {
+    const style = getComputedStyle(current);
+    if (
+      current.hidden ||
+      current.inert ||
+      current.getAttribute("aria-hidden") === "true" ||
+      style.display === "none" ||
+      style.visibility === "hidden" ||
+      style.visibility === "collapse"
+    ) {
+      return true;
+    }
+    if (!includeAncestors) {
+      break;
+    }
+    current = current.parentElement;
+  }
+  return false;
+}
+
+function collectTextRuns(island: HTMLElement): TextRun[] {
+  if (isHiddenForFind(island, true)) {
+    return [];
+  }
+  const runs: TextRun[] = [];
+  let text = "";
+  let pieces: TextPiece[] = [];
+
+  const flush = (): void => {
+    if (text.length > 0 && pieces.length > 0) {
+      runs.push({ text, pieces });
+    }
+    text = "";
+    pieces = [];
+  };
+
+  const visit = (node: Node): void => {
+    if (node instanceof Text) {
+      const value = node.data;
+      if (value.length > 0) {
+        const start = text.length;
+        text += value;
+        pieces.push({ node, start, end: text.length });
+      }
+      return;
+    }
+    if (!(node instanceof HTMLElement)) {
+      return;
+    }
+    const isRoot = node === island;
+    const locked =
+      !isRoot &&
+      (node.contentEditable === "false" ||
+        isHiddenForFind(node) ||
+        FIND_LOCKED_TAGS.has(node.tagName));
+    if (locked || node.tagName === "BR") {
+      flush();
+      return;
+    }
+    const boundary = !isRoot && FIND_BOUNDARY_TAGS.has(node.tagName);
+    if (boundary) {
+      flush();
+    }
+    for (const child of node.childNodes) {
+      visit(child);
+    }
+    if (boundary) {
+      flush();
+    }
+  };
+
+  visit(island);
+  flush();
+  return runs;
+}
+
+function rangeForOffsets(run: TextRun, start: number, end: number): Range | null {
+  const startPiece = pieceForOffset(run.pieces, start, false);
+  const endPiece = pieceForOffset(run.pieces, end, true);
+  if (!startPiece || !endPiece) {
+    return null;
+  }
+  const range = document.createRange();
+  range.setStart(startPiece.node, start - startPiece.start);
+  range.setEnd(endPiece.node, end - endPiece.start);
+  return range;
+}
+
+function pieceForOffset(
+  pieces: readonly TextPiece[],
+  offset: number,
+  isEnd: boolean,
+): TextPiece | undefined {
+  let low = 0;
+  let high = pieces.length - 1;
+  while (low <= high) {
+    const middle = Math.floor((low + high) / 2);
+    const piece = pieces[middle]!;
+    const beforePiece = isEnd ? offset <= piece.start : offset < piece.start;
+    const afterPiece = isEnd ? offset > piece.end : offset >= piece.end;
+    if (beforePiece) {
+      high = middle - 1;
+    } else if (afterPiece) {
+      low = middle + 1;
+    } else {
+      return piece;
+    }
+  }
+  return undefined;
+}
+
+function clearFindHighlights(): void {
+  CSS.highlights?.delete(FIND_HIGHLIGHT);
+  CSS.highlights?.delete(ACTIVE_FIND_HIGHLIGHT);
+}
+
+function renderActiveFindHighlight(): void {
+  CSS.highlights?.delete(ACTIVE_FIND_HIGHLIGHT);
+  const active = findMatches[activeFindIndex];
+  if (typeof Highlight === "function" && active) {
+    CSS.highlights?.set(
+      ACTIVE_FIND_HIGHLIGHT,
+      new Highlight(active.range),
+    );
+  }
+}
+
+function renderFindHighlights(): void {
+  clearFindHighlights();
+  if (typeof Highlight !== "function" || findMatches.length === 0) {
+    return;
+  }
+  CSS.highlights?.set(
+    FIND_HIGHLIGHT,
+    new Highlight(...findMatches.map((match) => match.range)),
+  );
+  renderActiveFindHighlight();
+}
+
+function scrollActiveFindMatch(): void {
+  const active = findMatches[activeFindIndex];
+  const element =
+    active?.range.startContainer instanceof Element
+      ? active.range.startContainer
+      : active?.range.startContainer.parentElement;
+  element?.scrollIntoView({ block: "center", inline: "nearest" });
+}
+
+function emitFindState(replacements?: number): void {
+  if (!editorSessionId) {
+    return;
+  }
+  findSequence += 1;
+  const payload: EditorFindEnvelope = {
+    sessionId: editorSessionId,
+    query: findQuery,
+    matchCase: findMatchCase,
+    matchCount: findMatches.length,
+    activeMatch: activeFindIndex >= 0 ? activeFindIndex + 1 : 0,
+    truncated: findTruncated,
+    scopeAvailable: baseline.size > 0,
+    replaceAllowed: mode === "edit" && !suspended && baseline.size > 0,
+    ...(replacements === undefined ? {} : { replacements }),
+    sequence: findSequence,
+  };
+  ipcRenderer.send("editor:find-state", payload);
+}
+
+function recomputeFind(
+  query: string,
+  matchCase: boolean,
+  options: FindRecomputeOptions = {},
+): void {
+  findQuery = query;
+  findMatchCase = matchCase;
+  findMatches = [];
+  findTruncated = false;
+
+  if (query.length > 0) {
+    const matchText = createLiteralMatcher(query, matchCase);
+    outer: for (const island of document.querySelectorAll<HTMLElement>(
+      ISLAND_SELECTOR,
+    )) {
+      const islandId = island.dataset.hwIsland;
+      if (!islandId || !baseline.has(islandId)) {
+        continue;
+      }
+      for (const run of collectTextRuns(island)) {
+        for (const match of matchText(
+          run.text,
+          FIND_MATCH_LIMIT - findMatches.length,
+        )) {
+          const range = rangeForOffsets(run, match.start, match.end);
+          if (range) {
+            findMatches.push({ islandId, range });
+          }
+          if (findMatches.length >= FIND_MATCH_LIMIT) {
+            findTruncated = true;
+            break outer;
+          }
+        }
+      }
+    }
+  }
+
+  const startAtOrAfterIndex = options.startAtOrAfter
+    ? findMatches.findIndex(
+        (match) =>
+          options.startAtOrAfter!.compareBoundaryPoints(
+            Range.START_TO_START,
+            match.range,
+          ) <= 0,
+      )
+    : -1;
+  activeFindIndex = findMatches.length === 0
+    ? -1
+    : startAtOrAfterIndex >= 0
+      ? startAtOrAfterIndex
+      : options.startAtOrAfter
+        ? 0
+        : Math.max(
+            0,
+            Math.min(options.preferredIndex ?? 0, findMatches.length - 1),
+          );
+  renderFindHighlights();
+  emitFindState(options.replacements);
+}
+
+function clearFind(): void {
+  findQuery = "";
+  findMatchCase = false;
+  findMatches = [];
+  activeFindIndex = -1;
+  findTruncated = false;
+  clearFindHighlights();
+  emitFindState();
+}
+
+function moveFind(direction: 1 | -1): void {
+  if (findMatches.length === 0) {
+    emitFindState();
+    return;
+  }
+  activeFindIndex =
+    (activeFindIndex + direction + findMatches.length) % findMatches.length;
+  renderActiveFindHighlight();
+  scrollActiveFindMatch();
+  emitFindState();
 }
 
 function collectPatches(includeAll = false): EditorPatch[] {
@@ -179,6 +513,11 @@ function restoreAcceptedPatches(patches: readonly EditorPatch[]): void {
   activeIslandId = null;
   updateEditingState();
   notifySelection();
+  if (findQuery) {
+    recomputeFind(findQuery, findMatchCase, {
+      preferredIndex: activeFindIndex,
+    });
+  }
 }
 
 function sendPatches(islandId?: string, includeAll = false): void {
@@ -203,8 +542,19 @@ function queryState(command: string): boolean {
   }
 }
 
+function queryEnabled(command: string): boolean {
+  try {
+    return document.queryCommandEnabled(command);
+  } catch {
+    return false;
+  }
+}
+
 function selectionState(): EditorSelectionState {
   const island = currentIsland();
+  const link = document
+    .getSelection()
+    ?.anchorNode?.parentElement?.closest<HTMLAnchorElement>("a");
   const blockTag = island?.tagName.toLowerCase();
   const block =
     blockTag === "p" ||
@@ -223,10 +573,14 @@ function selectionState(): EditorSelectionState {
     bold: queryState("bold"),
     italic: queryState("italic"),
     underline: queryState("underline"),
-    linked:
-      document.getSelection()?.anchorNode?.parentElement?.closest("a") !== null,
+    linked: link !== null && link !== undefined,
+    ...(link?.getAttribute("href")
+      ? { linkHref: link.getAttribute("href") ?? undefined }
+      : {}),
     orderedList: queryState("insertOrderedList"),
     unorderedList: queryState("insertUnorderedList"),
+    canUndo: queryEnabled("undo"),
+    canRedo: queryEnabled("redo"),
   };
 }
 
@@ -245,6 +599,7 @@ function setMode(nextMode: DocumentMode): void {
   document.documentElement.dataset.hwMode = nextMode;
   updateEditingState();
   notifySelection();
+  emitFindState();
 }
 
 function updateEditingState(): void {
@@ -415,6 +770,122 @@ function execute(command: EditorCommand): boolean {
   return changed;
 }
 
+function selectFindRange(range: Range): void {
+  const selection = document.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+}
+
+function executeFindCommand(command: EditorFindCommand): boolean {
+  if (command.name === "clear-find") {
+    clearFind();
+    return true;
+  }
+
+  const queryChanged =
+    command.query !== findQuery || command.matchCase !== findMatchCase;
+  if (queryChanged || command.name === "find") {
+    recomputeFind(command.query, command.matchCase);
+  }
+
+  if (command.name === "find") {
+    scrollActiveFindMatch();
+    return true;
+  }
+  if (command.name === "find-next") {
+    if (!queryChanged) {
+      moveFind(1);
+    } else {
+      scrollActiveFindMatch();
+    }
+    return true;
+  }
+  if (command.name === "find-previous") {
+    if (!queryChanged) {
+      moveFind(-1);
+    } else {
+      scrollActiveFindMatch();
+    }
+    return true;
+  }
+  if (mode !== "edit" || suspended) {
+    emitFindState();
+    return false;
+  }
+
+  if (command.name === "replace-current") {
+    const match = findMatches[activeFindIndex];
+    if (!match) {
+      emitFindState(0);
+      return false;
+    }
+    const previousIndex = activeFindIndex;
+    selectFindRange(match.range);
+    replacingBatch = true;
+    let changed = false;
+    try {
+      changed = document.execCommand(
+        "insertText",
+        false,
+        command.replacement,
+      );
+    } finally {
+      replacingBatch = false;
+    }
+    if (changed) {
+      dirtyIslandIds.add(match.islandId);
+      sendPatches();
+    }
+    const selection = document.getSelection();
+    const postInsertCaret =
+      changed && selection?.rangeCount
+        ? selection.getRangeAt(0).cloneRange()
+        : undefined;
+    recomputeFind(command.query, command.matchCase, {
+      preferredIndex: previousIndex,
+      replacements: changed ? 1 : 0,
+      startAtOrAfter: postInsertCaret,
+    });
+    notifySelection();
+    return changed;
+  }
+
+  const matches = [...findMatches];
+  if (matches.length === 0) {
+    emitFindState(0);
+    return false;
+  }
+  if (findTruncated) {
+    emitFindState(0);
+    return false;
+  }
+  const touched = new Set<string>();
+  let replacements = 0;
+  replacingBatch = true;
+  try {
+    for (const match of matches.reverse()) {
+      selectFindRange(match.range);
+      if (document.execCommand("insertText", false, command.replacement)) {
+        touched.add(match.islandId);
+        replacements += 1;
+      }
+    }
+  } finally {
+    replacingBatch = false;
+  }
+  for (const islandId of touched) {
+    dirtyIslandIds.add(islandId);
+  }
+  if (touched.size > 0) {
+    sendPatches();
+  }
+  recomputeFind(command.query, command.matchCase, {
+    replacements,
+  });
+  notifySelection();
+  return replacements > 0;
+}
+
 function sanitizePasteNode(node: Node): string {
   if (node.nodeType === Node.TEXT_NODE) {
     return escapeHtmlText(node.textContent ?? "");
@@ -463,15 +934,31 @@ function injectEditorStyles(): void {
   style.textContent = `
     html[data-hw-mode="edit"] [data-hw-island][data-hw-editing="true"] {
       cursor: text !important;
-      outline: 1px dashed rgba(49, 87, 213, .22);
+      outline: 1px solid transparent;
       outline-offset: 3px;
+      transition: outline-color 120ms ease, box-shadow 120ms ease;
+    }
+    html[data-hw-mode="edit"] [data-hw-island][data-hw-editing="true"]:hover {
+      outline-color: rgba(10, 132, 255, .34);
     }
     html[data-hw-mode="edit"] [data-hw-island][data-hw-editing="true"]:focus {
-      outline: 2px solid #3157d5;
+      outline: 2px solid #0a84ff;
       outline-offset: 4px;
+      box-shadow: 0 0 0 4px rgba(10, 132, 255, .12);
     }
     html[data-hw-mode="preview"] [data-hw-island] {
       cursor: default !important;
+    }
+    ::highlight(${FIND_HIGHLIGHT}) {
+      color: inherit;
+      background: rgba(255, 204, 0, .42);
+    }
+    ::highlight(${ACTIVE_FIND_HIGHLIGHT}) {
+      color: inherit;
+      background: rgba(255, 149, 0, .78);
+      text-decoration: underline;
+      text-decoration-color: rgba(121, 67, 0, .62);
+      text-underline-offset: 2px;
     }
     form, iframe, object, embed { pointer-events: none !important; }
   `;
@@ -499,7 +986,14 @@ function initialize(): void {
   document.addEventListener("input", (event) => {
     const eventIsland =
       event.target instanceof Node ? islandForNode(event.target) : null;
-    sendPatches(eventIsland?.dataset.hwIsland ?? activeIslandId ?? undefined);
+    if (!replacingBatch) {
+      sendPatches(eventIsland?.dataset.hwIsland ?? activeIslandId ?? undefined);
+      if (findQuery) {
+        recomputeFind(findQuery, findMatchCase, {
+          preferredIndex: activeFindIndex,
+        });
+      }
+    }
     notifySelection();
   });
   document.addEventListener(
@@ -564,11 +1058,25 @@ function initialize(): void {
   document.addEventListener(
     "keydown",
     (event) => {
-      if (!event.metaKey || event.altKey) {
+      if (!event.metaKey) {
         return;
       }
       const key = event.key.toLowerCase();
-      if (key === "s") {
+      if (key === "f" && event.altKey) {
+        event.preventDefault();
+        ipcRenderer.send("editor:shortcut", "replace");
+      } else if (key === "f" && !event.altKey) {
+        event.preventDefault();
+        ipcRenderer.send("editor:shortcut", "find");
+      } else if (key === "g" && !event.altKey) {
+        event.preventDefault();
+        ipcRenderer.send(
+          "editor:shortcut",
+          event.shiftKey ? "find-previous" : "find-next",
+        );
+      } else if (event.altKey) {
+        return;
+      } else if (key === "s") {
         event.preventDefault();
         ipcRenderer.send("editor:shortcut", "save");
       } else if (key === "e") {
@@ -599,6 +1107,7 @@ function initialize(): void {
 
   ipcRenderer.send("editor:ready");
   notifySelection();
+  emitFindState();
 }
 
 ipcRenderer.on("editor:set-mode", (_event, nextMode: DocumentMode) => {
@@ -611,6 +1120,7 @@ ipcRenderer.on("editor:set-suspended", (_event, nextSuspended: unknown) => {
     suspended = nextSuspended;
     updateEditingState();
     notifySelection();
+    emitFindState();
   }
 });
 ipcRenderer.on("editor:request-flush", (_event, request: unknown) => {
@@ -643,6 +1153,12 @@ ipcRenderer.on("editor:restore-patches", (_event, value: unknown) => {
 ipcRenderer.on("editor:run-command", (_event, command: EditorCommand) => {
   execute(command);
 });
+ipcRenderer.on(
+  "editor:run-find-command",
+  (_event, command: EditorFindCommand) => {
+    executeFindCommand(command);
+  },
+);
 
 if (document.readyState === "loading") {
   window.addEventListener("DOMContentLoaded", initialize, { once: true });
