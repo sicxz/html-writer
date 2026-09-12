@@ -1,0 +1,133 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+// These release helpers are ordinary Node ESM so CI, Forge, and tests execute
+// the same code instead of maintaining a TypeScript-only copy.
+// @ts-expect-error Repository scripts intentionally have no declaration bundle.
+import * as releaseManifestModule from "../scripts/lib/release-manifest.mjs";
+// @ts-expect-error Repository scripts intentionally have no declaration bundle.
+import * as artifactFinalizerModule from "../scripts/lib/artifact-finalizer.mjs";
+
+const {
+  canonicalArtifactName,
+  loadReleaseManifest,
+  validateReleaseManifest,
+} = releaseManifestModule;
+const { containsForbiddenArchivePath, finalizeReleaseArtifacts } =
+  artifactFinalizerModule;
+
+const temporaryDirectories: string[] = [];
+
+async function makeTemporaryDirectory() {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "html-writer-release-test-"));
+  temporaryDirectories.push(directory);
+  return directory;
+}
+
+afterEach(async () => {
+  await Promise.all(
+    temporaryDirectories.splice(0).map((directory) =>
+      rm(directory, { force: true, recursive: true }),
+    ),
+  );
+});
+
+describe("release manifest", () => {
+  it("defines each supported native target and canonical public artifact", async () => {
+    const manifest = await loadReleaseManifest();
+
+    expect(manifest.product.applicationId).toBe("io.github.sicxz.htmlwriter");
+    expect(manifest.product.version).toBe("0.2.0-beta.1");
+    expect(manifest.targets.map((target: { id: string }) => target.id)).toEqual([
+      "darwin-arm64",
+      "darwin-x64",
+      "win32-x64",
+    ]);
+    expect(
+      manifest.targets.flatMap(
+        (target: { artifacts: Array<{ fileName: string }> }) =>
+          target.artifacts.map((artifact) => artifact.fileName),
+      ),
+    ).toEqual([
+      "HTML-Writer-0.2.0-beta.1-macOS-arm64.dmg",
+      "HTML-Writer-0.2.0-beta.1-macOS-arm64.zip",
+      "HTML-Writer-0.2.0-beta.1-macOS-x64.dmg",
+      "HTML-Writer-0.2.0-beta.1-macOS-x64.zip",
+      "HTML-Writer-0.2.0-beta.1-Windows-x64-Setup.exe",
+      "HTML-Writer-0.2.0-beta.1-Windows-x64-portable.zip",
+    ]);
+  });
+
+  it("derives an artifact name only from validated release metadata", async () => {
+    const manifest = await loadReleaseManifest();
+
+    expect(canonicalArtifactName(manifest, "win32-x64", "squirrel")).toBe(
+      "HTML-Writer-0.2.0-beta.1-Windows-x64-Setup.exe",
+    );
+    expect(() =>
+      canonicalArtifactName(manifest, "win32-x64", "dmg"),
+    ).toThrow(/does not define artifact kind dmg/i);
+  });
+
+  it("rejects traversal and duplicate public artifact names", async () => {
+    const traversalManifest = structuredClone(await loadReleaseManifest());
+    traversalManifest.requiredResources[0].path = "../LICENSE";
+    expect(() => validateReleaseManifest(traversalManifest)).toThrow(
+      /relative path/i,
+    );
+
+    const duplicateManifest = structuredClone(await loadReleaseManifest());
+    duplicateManifest.targets[1].artifacts[0].fileName =
+      duplicateManifest.targets[0].artifacts[0].fileName;
+    expect(() => validateReleaseManifest(duplicateManifest)).toThrow(
+      /canonical name|duplicated/i,
+    );
+  });
+});
+
+describe("release artifact finalizer", () => {
+  it.each([
+    "__MACOSX/._HTML Writer.app",
+    "HTML Writer.app/Contents/Resources/._app.asar",
+    "HTML Writer.app/Contents/.DS_Store",
+  ])("recognizes forbidden archive path %s", (entry) => {
+    expect(containsForbiddenArchivePath(entry)).toBe(true);
+  });
+
+  it("replaces only the current target output and never carries a stale artifact", async () => {
+    const manifest = await loadReleaseManifest();
+    const root = await makeTemporaryDirectory();
+    const source = path.join(root, "maker-output");
+    const destination = path.join(root, "release");
+    await writeFile(source, "new installer");
+    await writeFile(path.join(root, "unrelated-output"), "keep me");
+
+    const first = await finalizeReleaseArtifacts({
+      manifest,
+      targetId: "win32-x64",
+      artifacts: [{ kind: "squirrel", path: source }],
+      destinationRoot: destination,
+      allowIncomplete: true,
+    });
+    await writeFile(path.join(destination, "win32-x64", "stale.exe"), "stale");
+    const second = await finalizeReleaseArtifacts({
+      manifest,
+      targetId: "win32-x64",
+      artifacts: [{ kind: "squirrel", path: source }],
+      destinationRoot: destination,
+      allowIncomplete: true,
+    });
+
+    expect(first).toEqual(second);
+    await expect(
+      readFile(path.join(destination, "win32-x64", "stale.exe")),
+    ).rejects.toThrow();
+    await expect(readFile(path.join(root, "unrelated-output"), "utf8")).resolves.toBe(
+      "keep me",
+    );
+    await expect(readFile(second[0], "utf8")).resolves.toBe("new installer");
+  });
+});

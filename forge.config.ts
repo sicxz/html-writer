@@ -1,76 +1,84 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import {
-  copyFile,
-  mkdir,
-  rename,
-  rm,
-} from 'node:fs/promises';
+import { cp, mkdir, rename, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
 import { FuseV1Options, FuseVersion } from '@electron/fuses';
 import { MakerDMG } from '@electron-forge/maker-dmg';
+import { MakerSquirrel } from '@electron-forge/maker-squirrel';
+import { MakerZIP } from '@electron-forge/maker-zip';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { WebpackPlugin } from '@electron-forge/plugin-webpack';
 import type { ForgeConfig } from '@electron-forge/shared-types';
 
 import mainConfig from './webpack.main.config';
 import rendererConfig from './webpack.renderer.config';
-import packageJson from './package.json';
+// Forge and the release scripts execute this same Node ESM validation module.
+// @ts-expect-error Repository scripts intentionally have no declaration bundle.
+import { finalizeReleaseArtifacts } from './scripts/lib/artifact-finalizer.mjs';
+// @ts-expect-error Repository scripts intentionally have no declaration bundle.
+import { loadReleaseManifestSync } from './scripts/lib/release-manifest.mjs';
 
 const execFileAsync = promisify(execFile);
 const projectOutDir = path.resolve('out');
-// Documents can be backed by a macOS File Provider. Those providers may add
-// FinderInfo xattrs to nested app bundles while a DMG is being assembled,
-// which makes an otherwise valid code signature fail strict verification.
-// Build the signed source bundle outside the provider, then copy only
-// single-file archives and disk images back into the project.
+const releaseManifest = loadReleaseManifestSync();
+// Build the maker source outside a synced project directory so File Provider
+// metadata cannot invalidate a signed app while the DMG and ZIP are assembled.
 const configuredForgeOutDir = process.env.HTML_WRITER_FORGE_OUT_DIR;
 const forgeOutDir = configuredForgeOutDir
   ? path.resolve(configuredForgeOutDir)
   : path.join(os.tmpdir(), `html-writer-forge-${process.pid}`);
 
-async function archiveApplication(source: string, destination: string) {
-  const stagedDestination = `${destination}.staging-${process.pid}`;
-  await mkdir(path.dirname(destination), { recursive: true });
-  await rm(stagedDestination, { force: true });
-  await execFileAsync('/usr/bin/ditto', [
-    '-c',
-    '-k',
-    '--keepParent',
-    '--noextattr',
-    '--noqtn',
-    source,
-    stagedDestination,
-  ]);
-  await rename(stagedDestination, destination);
-}
-
-async function copyArtifact(source: string) {
-  const destination = path.join(
-    projectOutDir,
-    'make',
-    path.basename(source),
-  );
-  const stagedDestination = `${destination}.staging-${process.pid}`;
-  await mkdir(path.dirname(destination), { recursive: true });
-  await rm(stagedDestination, { force: true });
-  await copyFile(source, stagedDestination);
-  await rename(stagedDestination, destination);
-  return destination;
+async function publishPackagedOutput(
+  outputPaths: string[],
+  targetId: string,
+) {
+  const destination = path.join(projectOutDir, 'package', targetId);
+  const staging = `${destination}.staging-${process.pid}`;
+  const previous = `${destination}.previous-${process.pid}`;
+  await rm(staging, { force: true, recursive: true });
+  await rm(previous, { force: true, recursive: true });
+  await mkdir(staging, { recursive: true });
+  for (const outputPath of outputPaths) {
+    await cp(outputPath, path.join(staging, path.basename(outputPath)), {
+      recursive: true,
+    });
+  }
+  let movedPrevious = false;
+  try {
+    await rename(destination, previous);
+    movedPrevious = true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw error;
+    }
+  }
+  try {
+    await rename(staging, destination);
+  } catch (error) {
+    if (movedPrevious) {
+      await rename(previous, destination);
+    }
+    throw error;
+  }
+  if (movedPrevious) {
+    await rm(previous, { force: true, recursive: true });
+  }
 }
 
 const config: ForgeConfig = {
   outDir: forgeOutDir,
   packagerConfig: {
     asar: true,
-    extraResource: ['src/templates'],
-    icon: 'assets/icon.icns',
-    name: 'HTML Writer',
-    executableName: 'HTML Writer',
-    appBundleId: 'com.htmlwriter.desktop',
+    extraResource: releaseManifest.requiredResources.map(
+      (resource: { path: string }) => path.resolve(resource.path),
+    ),
+    icon: path.resolve('assets/icon'),
+    name: releaseManifest.product.name,
+    executableName: releaseManifest.product.executableName,
+    appBundleId: releaseManifest.product.applicationId,
     appCategoryType: 'public.app-category.productivity',
     osxSign: {
       identity: '-',
@@ -86,58 +94,49 @@ const config: ForgeConfig = {
   rebuildConfig: {},
   hooks: {
     async postPackage(_forgeConfig, { arch, platform, outputPaths }) {
-      if (platform !== 'darwin') {
-        return;
+      if (platform === 'darwin') {
+        await Promise.all(
+          outputPaths.map(async (outputPath) => {
+            const appPath = outputPath.endsWith('.app')
+              ? outputPath
+              : path.join(outputPath, `${releaseManifest.product.name}.app`);
+            if (!existsSync(appPath)) {
+              throw new Error(`Packaged app was not found at ${appPath}.`);
+            }
+            await execFileAsync('/usr/bin/xattr', ['-cr', appPath]);
+            await execFileAsync('/usr/bin/codesign', [
+              '--verify',
+              '--deep',
+              '--strict',
+              appPath,
+            ]);
+          }),
+        );
       }
-      await Promise.all(
-        outputPaths.map(async (outputPath) => {
-          const appPath = outputPath.endsWith('.app')
-            ? outputPath
-            : path.join(outputPath, 'HTML Writer.app');
-          if (!existsSync(appPath)) {
-            throw new Error(`Packaged app was not found at ${appPath}.`);
-          }
-          await execFileAsync('/usr/bin/xattr', ['-cr', appPath]);
-          // `xattr -c` intentionally leaves Finder metadata behind. Remove it
-          // before the maker snapshots the app; file providers may add their
-          // own metadata again later without invalidating normal verification.
-          await execFileAsync('/usr/bin/xattr', [
-            '-rd',
-            'com.apple.FinderInfo',
-            appPath,
-          ]);
-          await execFileAsync('/usr/bin/xattr', [
-            '-rd',
-            'com.apple.ResourceFork',
-            appPath,
-          ]);
-          await execFileAsync('/usr/bin/codesign', [
-            '--verify',
-            '--deep',
-            '--strict',
-            appPath,
-          ]);
-          await archiveApplication(
-            appPath,
-            path.join(
-              projectOutDir,
-              'package',
-              `HTML Writer-${packageJson.version}-${arch}.zip`,
-            ),
-          );
-        }),
-      );
+      await publishPackagedOutput(outputPaths, `${platform}-${arch}`);
     },
     async postMake(_forgeConfig, makeResults) {
-      const copiedResults = await Promise.all(
-        makeResults.map(async (result) => ({
-          ...result,
-          artifacts: await Promise.all(
-            result.artifacts.map((artifact) => copyArtifact(artifact)),
-          ),
-        })),
-      );
-      return copiedResults;
+      const firstResult = makeResults[0];
+      if (!firstResult) {
+        throw new Error('Forge completed without a make result.');
+      }
+      const targetId = `${firstResult.platform}-${firstResult.arch}`;
+      if (
+        makeResults.some(
+          (result) =>
+            result.platform !== firstResult.platform ||
+            result.arch !== firstResult.arch,
+        )
+      ) {
+        throw new Error('One Forge run may finalize only one native target.');
+      }
+      const artifacts = await finalizeReleaseArtifacts({
+        manifest: releaseManifest,
+        targetId,
+        artifacts: makeResults.flatMap((result) => result.artifacts),
+        destinationRoot: path.join(projectOutDir, 'release'),
+      });
+      return [{ ...firstResult, artifacts }];
     },
   },
   makers: [
@@ -160,6 +159,20 @@ const config: ForgeConfig = {
         },
       },
       ['darwin'],
+    ),
+    new MakerZIP({}, ['darwin', 'win32']),
+    new MakerSquirrel(
+      {
+        name: 'HTMLWriter',
+        exe: `${releaseManifest.product.executableName}.exe`,
+        setupExe: releaseManifest.targets
+          .find((target: { id: string }) => target.id === 'win32-x64')
+          .artifacts.find((artifact: { kind: string }) => artifact.kind === 'squirrel')
+          .fileName,
+        setupIcon: path.resolve('assets/icon.ico'),
+        noMsi: true,
+      },
+      ['win32'],
     ),
   ],
   plugins: [

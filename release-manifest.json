@@ -1,0 +1,118 @@
+{
+  "$schema": "./config/release-manifest.schema.json",
+  "schemaVersion": 1,
+  "product": {
+    "name": "HTML Writer",
+    "artifactBaseName": "HTML-Writer",
+    "executableName": "HTML Writer",
+    "applicationId": "io.github.sicxz.htmlwriter",
+    "version": "0.2.0-beta.1"
+  },
+  "targets": [
+    {
+      "id": "darwin-arm64",
+      "platform": "darwin",
+      "platformLabel": "macOS",
+      "arch": "arm64",
+      "artifacts": [
+        {
+          "kind": "dmg",
+          "fileName": "HTML-Writer-0.2.0-beta.1-macOS-arm64.dmg"
+        },
+        {
+          "kind": "zip",
+          "fileName": "HTML-Writer-0.2.0-beta.1-macOS-arm64.zip"
+        }
+      ]
+    },
+    {
+      "id": "darwin-x64",
+      "platform": "darwin",
+      "platformLabel": "macOS",
+      "arch": "x64",
+      "artifacts": [
+        {
+          "kind": "dmg",
+          "fileName": "HTML-Writer-0.2.0-beta.1-macOS-x64.dmg"
+        },
+        {
+          "kind": "zip",
+          "fileName": "HTML-Writer-0.2.0-beta.1-macOS-x64.zip"
+        }
+      ]
+    },
+    {
+      "id": "win32-x64",
+      "platform": "win32",
+      "platformLabel": "Windows",
+      "arch": "x64",
+      "artifacts": [
+        {
+          "kind": "squirrel",
+          "fileName": "HTML-Writer-0.2.0-beta.1-Windows-x64-Setup.exe"
+        },
+        {
+          "kind": "zip",
+          "fileName": "HTML-Writer-0.2.0-beta.1-Windows-x64-portable.zip"
+        }
+      ]
+    }
+  ],
+  "requiredResources": [
+    {
+      "path": "src/templates",
+      "kind": "directory"
+    },
+    {
+      "path": "LICENSE",
+      "kind": "file"
+    },
+    {
+      "path": "THIRD_PARTY_NOTICES.md",
+      "kind": "file"
+    },
+    {
+      "path": "third_party",
+      "kind": "directory"
+    }
+  ],
+  "brandAssets": [
+    {
+      "id": "application-png",
+      "path": "assets/icon.png",
+      "format": "png",
+      "sha256": "1549b8fe20579eb04891a23fa7a18a432106685ca2002ac3a50a7f350f97ec9b",
+      "width": 1024,
+      "height": 1024
+    },
+    {
+      "id": "application-icns",
+      "path": "assets/icon.icns",
+      "format": "icns",
+      "sha256": "bc9ab722b75e4359c022b736d6bde06cb0c0dc2d6f72cce7c7b3a855d6a1a83d"
+    },
+    {
+      "id": "application-ico",
+      "path": "assets/icon.ico",
+      "format": "ico",
+      "sha256": "652b7260a4d77c0042ac2f287d4dc2bf0e02b29be7241e03e386287a783f86bc",
+      "sizes": [16, 32, 48, 64, 128, 256]
+    },
+    {
+      "id": "dmg-background",
+      "path": "assets/dmg-background.png",
+      "format": "png",
+      "sha256": "7fc2f2e98e46c401088472810f28863fa10a446f3b1f723d7f5367267f911f80",
+      "width": 658,
+      "height": 498
+    },
+    {
+      "id": "dmg-background-source",
+      "path": "assets/dmg-background@2x.png",
+      "format": "png",
+      "sha256": "27e4002d3faeab0fba56cb8ca387bd6abab11aa4c8c7151110e117cf9b51a1c0",
+      "width": 1316,
+      "height": 996
+    }
+  ]
+}
