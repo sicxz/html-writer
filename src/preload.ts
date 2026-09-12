@@ -14,6 +14,7 @@ import type {
   TemplateManifest,
   WorkspaceSnapshot,
 } from "./shared/contracts";
+import { desktopPlatformFromNode } from "./main/runtime-platform";
 
 const INVOKE_CHANNELS = {
   getRecentWorkspaces: "workspace:get-recent",
@@ -100,6 +101,7 @@ function subscribe<TPayload>(
 }
 
 const htmlWriterApi: HtmlWriterApi = {
+  platform: desktopPlatformFromNode(process.platform),
   getRecentWorkspaces: () =>
     invoke<RecentWorkspace[]>(INVOKE_CHANNELS.getRecentWorkspaces),
   chooseHtmlFile: () =>

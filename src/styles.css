@@ -121,6 +121,15 @@ svg {
   width: 72px;
 }
 
+body[data-platform="windows"] .app-header {
+  grid-template-columns: 126px minmax(150px, 1fr) auto;
+  padding-left: 10px;
+}
+
+body[data-platform="windows"] .traffic-light-space {
+  display: none;
+}
+
 .wordmark {
   display: inline-flex;
   min-width: 0;
@@ -1484,6 +1493,14 @@ body[data-document="none"] #save-button {
     grid-column: 3;
   }
 
+  body[data-platform="windows"] .app-header {
+    grid-template-columns: 126px minmax(0, 1fr);
+  }
+
+  body[data-platform="windows"] .header-actions {
+    grid-column: 2;
+  }
+
   .conversion-desk {
     position: absolute;
     z-index: 10;
@@ -1516,6 +1533,10 @@ body[data-document="none"] #save-button {
 
   .app-header {
     grid-template-columns: 72px 28px minmax(0, 1fr);
+  }
+
+  body[data-platform="windows"] .app-header {
+    grid-template-columns: 28px minmax(0, 1fr);
   }
 
   .header-actions {

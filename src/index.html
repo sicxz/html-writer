@@ -54,7 +54,8 @@
             id="open-file-button"
             class="button button-quiet header-operation"
             type="button"
-            title="Open one HTML file (⌘O)"
+            title="Open one HTML file"
+            data-shortcut-key="O"
           >
             Open File…
           </button>
@@ -65,7 +66,8 @@
             aria-label="Find in document"
             aria-expanded="false"
             aria-controls="find-panel"
-            title="Find in document (⌘F)"
+            title="Find in document"
+            data-shortcut-key="F"
             disabled
           >
             <svg viewBox="0 0 20 20" aria-hidden="true">
@@ -97,7 +99,8 @@
             id="save-button"
             class="button button-save"
             type="button"
-            title="Save changes (⌘S)"
+            title="Save changes"
+            data-shortcut-key="S"
             disabled
           >
             Save
@@ -177,7 +180,8 @@
               data-command="bold"
               aria-label="Bold"
               aria-pressed="false"
-              title="Bold (⌘B)"
+              title="Bold"
+              data-shortcut-key="B"
             >
               <span class="toolbar-glyph toolbar-glyph-bold" aria-hidden="true">B</span>
             </button>
@@ -186,7 +190,8 @@
               data-command="italic"
               aria-label="Italic"
               aria-pressed="false"
-              title="Italic (⌘I)"
+              title="Italic"
+              data-shortcut-key="I"
             >
               <span class="toolbar-glyph toolbar-glyph-italic" aria-hidden="true">I</span>
             </button>
@@ -195,7 +200,8 @@
               data-command="underline"
               aria-label="Underline"
               aria-pressed="false"
-              title="Underline (⌘U)"
+              title="Underline"
+              data-shortcut-key="U"
             >
               <span class="toolbar-glyph toolbar-glyph-underline" aria-hidden="true">U</span>
             </button>
@@ -204,7 +210,8 @@
               data-command="link"
               aria-label="Link"
               aria-pressed="false"
-              title="Link (⌘K)"
+              title="Link"
+              data-shortcut-key="K"
             >
               <svg viewBox="0 0 20 20" aria-hidden="true">
                 <path d="m8 12 4-4"></path>
@@ -240,13 +247,26 @@
               </svg>
             </button>
             <span class="toolbar-spacer"></span>
-            <button type="button" data-command="undo" aria-label="Undo" title="Undo (⌘Z)">
+            <button
+              type="button"
+              data-command="undo"
+              aria-label="Undo"
+              title="Undo"
+              data-shortcut-key="Z"
+            >
               <svg viewBox="0 0 20 20" aria-hidden="true">
                 <path d="M7 6 3 10l4 4"></path>
                 <path d="M4 10h7a5 5 0 0 1 5 5"></path>
               </svg>
             </button>
-            <button type="button" data-command="redo" aria-label="Redo" title="Redo (⇧⌘Z)">
+            <button
+              type="button"
+              data-command="redo"
+              aria-label="Redo"
+              title="Redo"
+              data-shortcut-key="Z"
+              data-shortcut-shift="true"
+            >
               <svg viewBox="0 0 20 20" aria-hidden="true">
                 <path d="m13 6 4 4-4 4"></path>
                 <path d="M16 10H9a5 5 0 0 0-5 5"></path>
@@ -298,7 +318,9 @@
                 class="find-icon-button"
                 type="button"
                 aria-label="Previous match"
-                title="Previous match (⇧⌘G)"
+                title="Previous match"
+                data-shortcut-key="G"
+                data-shortcut-shift="true"
                 disabled
               >
                 <svg viewBox="0 0 20 20" aria-hidden="true">
@@ -310,7 +332,8 @@
                 class="find-icon-button"
                 type="button"
                 aria-label="Next match"
-                title="Next match (⌘G)"
+                title="Next match"
+                data-shortcut-key="G"
                 disabled
               >
                 <svg viewBox="0 0 20 20" aria-hidden="true">

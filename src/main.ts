@@ -14,7 +14,6 @@ import {
   WebContentsView,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
-  type MenuItemConstructorOptions,
 } from "electron";
 
 import type {
@@ -82,28 +81,47 @@ import {
 import { registerHtmlWriterProtocol } from "./main/protocol";
 import { TemplateService } from "./main/template-service";
 import { WorkspaceService } from "./main/workspace";
+import {
+  buildApplicationMenuTemplate,
+  deriveApplicationMenuState,
+  desktopPlatformFromNode,
+  pathsReferToSameLocation,
+  windowChromeOptions,
+} from "./main/runtime-platform";
+import { preparePlatformStartup } from "./main/startup-platform";
 
-protocol.registerSchemesAsPrivileged([
-  {
-    scheme: APP_PROTOCOL_SCHEME,
-    privileges: {
-      standard: true,
-      secure: true,
-      supportFetchAPI: true,
-      stream: true,
+const squirrelStartupHandled = require("electron-squirrel-startup") as boolean;
+const runtimePlatform = desktopPlatformFromNode(process.platform);
+const shouldStartApplication = preparePlatformStartup({
+  platform: process.platform,
+  squirrelStartupHandled,
+  quit: () => app.quit(),
+  setAppUserModelId: (id) => app.setAppUserModelId(id),
+});
+
+if (shouldStartApplication) {
+  protocol.registerSchemesAsPrivileged([
+    {
+      scheme: APP_PROTOCOL_SCHEME,
+      privileges: {
+        standard: true,
+        secure: true,
+        supportFetchAPI: true,
+        stream: true,
+      },
     },
-  },
-  {
-    scheme: "html-writer",
-    privileges: {
-      standard: true,
-      secure: true,
-      supportFetchAPI: true,
-      corsEnabled: true,
-      stream: true,
+    {
+      scheme: "html-writer",
+      privileges: {
+        standard: true,
+        secure: true,
+        supportFetchAPI: true,
+        corsEnabled: true,
+        stream: true,
+      },
     },
-  },
-]);
+  ]);
+}
 
 const DOCUMENT_PARTITION = "html-writer-documents";
 const MAX_EDITOR_PATCH_BYTES = 8 * 1024 * 1024;
@@ -521,16 +539,20 @@ function syncApplicationChrome(
 ): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
     if (snapshot) {
-      mainWindow.setRepresentedFilename(snapshot.filePath);
-      mainWindow.setDocumentEdited(
-        snapshot.dirty ||
-          snapshot.state === "saving" ||
-          snapshot.state === "conflict",
-      );
+      if (runtimePlatform === "macos") {
+        mainWindow.setRepresentedFilename(snapshot.filePath);
+        mainWindow.setDocumentEdited(
+          snapshot.dirty ||
+            snapshot.state === "saving" ||
+            snapshot.state === "conflict",
+        );
+      }
       mainWindow.setTitle(`${path.basename(snapshot.relativePath)} — HTML Writer`);
     } else {
-      mainWindow.setRepresentedFilename("");
-      mainWindow.setDocumentEdited(false);
+      if (runtimePlatform === "macos") {
+        mainWindow.setRepresentedFilename("");
+        mainWindow.setDocumentEdited(false);
+      }
       mainWindow.setTitle("HTML Writer");
     }
   }
@@ -539,35 +561,8 @@ function syncApplicationChrome(
   if (!menu) {
     return;
   }
-  const hasDocument = snapshot !== undefined;
-  const writable =
-    hasDocument &&
-    !snapshot.readOnly &&
-    snapshot.state !== "missing";
-  const editable = writable && snapshot.mode === "edit";
-  const canSave =
-    writable &&
-    snapshot.dirty &&
-    snapshot.state !== "saving" &&
-    snapshot.state !== "conflict";
-  const states: Record<string, boolean> = {
-    "file-save": canSave,
-    "file-save-as":
-      hasDocument && snapshot.state !== "saving" && snapshot.state !== "missing",
-    "file-export": hasDocument && snapshot.state !== "missing",
-    "edit-undo": editable && Boolean(latestEditorSelection?.canUndo),
-    "edit-redo": editable && Boolean(latestEditorSelection?.canRedo),
-    "edit-bold": editable && Boolean(latestEditorSelection?.active),
-    "edit-italic": editable && Boolean(latestEditorSelection?.active),
-    "edit-underline": editable && Boolean(latestEditorSelection?.active),
-    "edit-link": editable && Boolean(latestEditorSelection?.active),
-    "edit-find": hasDocument && snapshot.state !== "missing",
-    "edit-find-next": hasDocument && snapshot.state !== "missing",
-    "edit-find-previous": hasDocument && snapshot.state !== "missing",
-    "edit-replace": editable && snapshot.state !== "saving",
-    "view-preview": hasDocument && !snapshot.readOnly,
-  };
-  for (const [id, enabled] of Object.entries(states)) {
+  const state = deriveApplicationMenuState(snapshot, latestEditorSelection);
+  for (const [id, enabled] of Object.entries(state.enabled)) {
     const item = menu.getMenuItemById(id);
     if (item) {
       item.enabled = enabled;
@@ -575,9 +570,8 @@ function syncApplicationChrome(
   }
   const previewItem = menu.getMenuItemById("view-preview");
   if (previewItem) {
-    previewItem.checked = snapshot?.mode === "preview";
-    previewItem.label =
-      snapshot?.mode === "preview" ? "Return to Edit" : "Enter Preview";
+    previewItem.checked = state.preview.checked;
+    previewItem.label = state.preview.label;
   }
 }
 
@@ -993,11 +987,13 @@ async function performSaveDocumentAs(): Promise<SaveOutcome> {
       chosen.filePath,
     );
     if (
-      destinationRelativePath.split(path.sep).includes(".html-writer-backups") ||
+      destinationRelativePath
+        .split(path.sep)
+        .some((segment) => segment.toLowerCase() === ".html-writer-backups") ||
       (workspaceKind === "file" &&
         path.resolve(chosen.filePath)
           .split(path.sep)
-          .includes(".html-writer-backups"))
+          .some((segment) => segment.toLowerCase() === ".html-writer-backups"))
     ) {
       resumeEditor(active);
       return {
@@ -1006,7 +1002,13 @@ async function performSaveDocumentAs(): Promise<SaveOutcome> {
       };
     }
 
-    if (path.resolve(chosen.filePath) === path.resolve(active.filePath)) {
+    if (
+      pathsReferToSameLocation(
+        path.resolve(chosen.filePath),
+        path.resolve(active.filePath),
+        runtimePlatform,
+      )
+    ) {
       const outcome = await documents.save();
       const after = documents.getActiveSession();
       if (after) {
@@ -1064,8 +1066,12 @@ async function performSaveDocumentAs(): Promise<SaveOutcome> {
     }
     const refreshed = await workspace.refresh();
     sendToShell("workspace:changed", refreshed);
-    const destination = refreshed.documents.find(
-      (document) => document.relativePath === destinationRelativePath,
+    const destination = refreshed.documents.find((document) =>
+      pathsReferToSameLocation(
+        document.relativePath,
+        destinationRelativePath,
+        runtimePlatform,
+      ),
     );
     if (!destination) {
       resumeEditor(documents.getActiveSession());
@@ -1688,8 +1694,11 @@ async function performCommitConversion(
   const activeDocument = documents.getActiveSession();
   if (
     activeDocument &&
-    path.resolve(activeDocument.filePath) ===
-      path.resolve(preview.destinationLabel) &&
+    pathsReferToSameLocation(
+      path.resolve(activeDocument.filePath),
+      path.resolve(preview.destinationLabel),
+      runtimePlatform,
+    ) &&
     (activeDocument.dirty || activeDocument.state === "conflict")
   ) {
     return {
@@ -1757,7 +1766,11 @@ async function performCommitConversion(
     const current = documents.getActiveSession();
     if (
       current &&
-      path.resolve(current.filePath) === path.resolve(selected.filePath) &&
+      pathsReferToSameLocation(
+        path.resolve(current.filePath),
+        path.resolve(selected.filePath),
+        runtimePlatform,
+      ) &&
       (current.dirty || current.state === "conflict")
     ) {
       return {
@@ -1770,8 +1783,11 @@ async function performCommitConversion(
     if (
       preview.canCommit &&
       !existsSync(selected.filePath) &&
-      path.resolve(selected.filePath) ===
-        path.resolve(preview.destinationLabel)
+      pathsReferToSameLocation(
+        path.resolve(selected.filePath),
+        path.resolve(preview.destinationLabel),
+        runtimePlatform,
+      )
     ) {
       const outcome = await publishConversion(conversionId);
       conversionPreviews.delete(conversionId);
@@ -1923,8 +1939,7 @@ async function createMainWindow(): Promise<void> {
     minHeight: 560,
     title: "HTML Writer",
     backgroundColor: "#e7e7ea",
-    titleBarStyle: "hiddenInset",
-    trafficLightPosition: { x: 16, y: 18 },
+    ...windowChromeOptions(runtimePlatform),
     show: false,
     webPreferences: {
       preload: MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY,
@@ -2385,168 +2400,25 @@ function registerIpc(): void {
 }
 
 function installApplicationMenu(): void {
-  const sendCommand = (command: EditorCommand): void => {
-    runEditorCommand(command);
-  };
-  const template: MenuItemConstructorOptions[] = [
+  const template = buildApplicationMenuTemplate(
+    runtimePlatform,
+    app.name,
     {
-      label: app.name,
-      submenu: [
-        { role: "about" },
-        { type: "separator" },
-        { role: "services" },
-        { type: "separator" },
-        { role: "hide" },
-        { role: "hideOthers" },
-        { role: "unhide" },
-        { type: "separator" },
-        { role: "quit" },
-      ],
+      openFile: () => void chooseHtmlFile(),
+      openFolder: () => void chooseWorkspace(),
+      save: () => void saveActiveDocument(),
+      saveAs: () => void saveDocumentAs(),
+      exportPdf: () => void exportPdf(),
+      quit: () => app.quit(),
+      showAbout: () => app.showAboutPanel(),
+      runEditorCommand: (command) => {
+        runEditorCommand(command);
+      },
+      sendEditorShortcut: (shortcut) => {
+        sendToShell("editor:shortcut", shortcut);
+      },
     },
-    {
-      label: "File",
-      submenu: [
-        {
-          label: "Open File…",
-          accelerator: "CmdOrCtrl+O",
-          click: () => void chooseHtmlFile(),
-        },
-        {
-          label: "Open Folder…",
-          accelerator: "CmdOrCtrl+Shift+O",
-          click: () => void chooseWorkspace(),
-        },
-        { type: "separator" },
-        {
-          id: "file-save",
-          label: "Save",
-          accelerator: "CmdOrCtrl+S",
-          enabled: false,
-          click: () => void saveActiveDocument(),
-        },
-        {
-          id: "file-save-as",
-          label: "Save As…",
-          accelerator: "CmdOrCtrl+Shift+S",
-          enabled: false,
-          click: () => void saveDocumentAs(),
-        },
-        { type: "separator" },
-        {
-          id: "file-export",
-          label: "Export PDF…",
-          enabled: false,
-          click: () => void exportPdf(),
-        },
-        { type: "separator" },
-        { role: "close" },
-      ],
-    },
-    {
-      label: "Edit",
-      submenu: [
-        {
-          id: "edit-undo",
-          label: "Undo",
-          accelerator: "CmdOrCtrl+Z",
-          enabled: false,
-          click: () => sendCommand({ name: "undo" }),
-        },
-        {
-          id: "edit-redo",
-          label: "Redo",
-          accelerator: "CmdOrCtrl+Shift+Z",
-          enabled: false,
-          click: () => sendCommand({ name: "redo" }),
-        },
-        { type: "separator" },
-        { role: "cut" },
-        { role: "copy" },
-        { role: "paste" },
-        { role: "pasteAndMatchStyle" },
-        { role: "delete" },
-        { role: "selectAll" },
-        { type: "separator" },
-        {
-          id: "edit-find",
-          label: "Find…",
-          accelerator: "CmdOrCtrl+F",
-          enabled: false,
-          click: () => sendToShell("editor:shortcut", "find"),
-        },
-        {
-          id: "edit-find-next",
-          label: "Find Next",
-          accelerator: "CmdOrCtrl+G",
-          enabled: false,
-          click: () => sendToShell("editor:shortcut", "find-next"),
-        },
-        {
-          id: "edit-find-previous",
-          label: "Find Previous",
-          accelerator: "CmdOrCtrl+Shift+G",
-          enabled: false,
-          click: () => sendToShell("editor:shortcut", "find-previous"),
-        },
-        {
-          id: "edit-replace",
-          label: "Find and Replace…",
-          accelerator: "CmdOrCtrl+Alt+F",
-          enabled: false,
-          click: () => sendToShell("editor:shortcut", "replace"),
-        },
-        { type: "separator" },
-        {
-          id: "edit-bold",
-          label: "Bold",
-          accelerator: "CmdOrCtrl+B",
-          enabled: false,
-          click: () => sendCommand({ name: "bold" }),
-        },
-        {
-          id: "edit-italic",
-          label: "Italic",
-          accelerator: "CmdOrCtrl+I",
-          enabled: false,
-          click: () => sendCommand({ name: "italic" }),
-        },
-        {
-          id: "edit-underline",
-          label: "Underline",
-          accelerator: "CmdOrCtrl+U",
-          enabled: false,
-          click: () => sendCommand({ name: "underline" }),
-        },
-        {
-          id: "edit-link",
-          label: "Link…",
-          accelerator: "CmdOrCtrl+K",
-          enabled: false,
-          click: () => sendToShell("editor:shortcut", "link"),
-        },
-      ],
-    },
-    {
-      label: "View",
-      submenu: [
-        {
-          id: "view-preview",
-          type: "checkbox",
-          label: "Preview Mode",
-          accelerator: "CmdOrCtrl+E",
-          enabled: false,
-          click: () => sendToShell("editor:shortcut", "toggle-mode"),
-        },
-        { type: "separator" },
-        { role: "resetZoom" },
-        { role: "zoomIn" },
-        { role: "zoomOut" },
-        { type: "separator" },
-        { role: "togglefullscreen" },
-      ],
-    },
-    { role: "windowMenu" },
-  ];
+  );
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
   syncApplicationChrome();
 }
@@ -2557,6 +2429,9 @@ app.on("web-contents-created", (_event, contents) => {
 });
 app.on("login", (event) => event.preventDefault());
 app.on("before-quit", (event) => {
+  if (!shouldStartApplication) {
+    return;
+  }
   if (conversionCommitInProgress) {
     event.preventDefault();
     pendingAppQuit = true;
@@ -2582,7 +2457,7 @@ app.on("before-quit", (event) => {
   })();
 });
 
-void app.whenReady().then(async () => {
+async function initializeApplication(): Promise<void> {
   workspace = new WorkspaceService(path.join(app.getPath("userData"), "preferences.json"));
   await workspace.initialize();
   documents = new DocumentSessionService(workspace);
@@ -2604,7 +2479,11 @@ void app.whenReady().then(async () => {
       void ensureMainWindow();
     }
   });
-});
+}
+
+if (shouldStartApplication) {
+  void app.whenReady().then(initializeApplication);
+}
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") {

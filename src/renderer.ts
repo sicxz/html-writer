@@ -21,6 +21,7 @@ import {
   FIND_REPLACEMENT_MAX_LENGTH,
 } from "./shared/find-replace";
 import { isSafeLinkHref } from "./shared/security";
+import { formatShortcutLabel } from "./main/runtime-platform";
 
 function element<T extends Element>(selector: string): T {
   const match = document.querySelector<T>(selector);
@@ -120,6 +121,23 @@ const ui = {
   templateError: element<HTMLElement>("#template-error"),
   applyTemplate: element<HTMLButtonElement>("#apply-template-button"),
 };
+
+const desktopPlatform = window.htmlWriter.platform;
+document.body.dataset.platform = desktopPlatform;
+for (const control of document.querySelectorAll<HTMLElement>(
+  "[data-shortcut-key]",
+)) {
+  const key = control.dataset.shortcutKey;
+  if (!key) {
+    continue;
+  }
+  const shortcut = formatShortcutLabel(desktopPlatform, {
+    key,
+    shift: control.dataset.shortcutShift === "true",
+    alt: control.dataset.shortcutAlt === "true",
+  });
+  control.title = control.title + " (" + shortcut + ")";
+}
 
 ui.findInput.maxLength = FIND_QUERY_MAX_LENGTH;
 ui.replaceInput.maxLength = FIND_REPLACEMENT_MAX_LENGTH;
@@ -1636,7 +1654,11 @@ for (const dialog of [ui.linkDialog, ui.templateDialog]) {
 }
 
 window.addEventListener("keydown", (event) => {
-  if (!event.metaKey) {
+  const primaryKey =
+    desktopPlatform === "macos"
+      ? event.metaKey && !event.ctrlKey
+      : event.ctrlKey && !event.metaKey;
+  if (!primaryKey) {
     return;
   }
   const key = event.key.toLowerCase();

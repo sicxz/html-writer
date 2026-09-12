@@ -6,6 +6,7 @@ export type AnalysisId = string;
 export type ConversionId = string;
 export type TemplateId = string;
 
+export type DesktopPlatform = "macos" | "windows" | "other";
 export type WorkspaceKind = "folder" | "file";
 export type DocumentMode = "preview" | "edit";
 export type DocumentState =
@@ -113,6 +114,15 @@ export type EditorFindCommand =
       matchCase: boolean;
     }
   | { name: "clear-find" };
+
+export type EditorShortcut =
+  | "save"
+  | "toggle-mode"
+  | "link"
+  | "find"
+  | "find-next"
+  | "find-previous"
+  | "replace";
 
 export interface EditorFindState {
   query: string;
@@ -255,6 +265,7 @@ export interface CreateTemplateFromCssRequest {
 }
 
 export interface HtmlWriterApi {
+  readonly platform: DesktopPlatform;
   getRecentWorkspaces(): Promise<RecentWorkspace[]>;
   chooseHtmlFile(): Promise<WorkspaceSnapshot | null>;
   chooseWorkspace(): Promise<WorkspaceSnapshot | null>;
@@ -303,16 +314,7 @@ export interface HtmlWriterApi {
   onEditorSelectionChanged(listener: (state: EditorSelectionState) => void): () => void;
   onEditorFindChanged(listener: (state: EditorFindState) => void): () => void;
   onEditorShortcut(
-    listener: (
-      shortcut:
-        | "save"
-        | "toggle-mode"
-        | "link"
-        | "find"
-        | "find-next"
-        | "find-previous"
-        | "replace",
-    ) => void,
+    listener: (shortcut: EditorShortcut) => void,
   ): () => void;
   onConversionProgress(
     listener: (payload: { analysisId: AnalysisId; progress: number; message: string }) => void,
