@@ -1,0 +1,46 @@
+{
+  "$schema": "./build-audit-exceptions.schema.json",
+  "schemaVersion": 1,
+  "exceptions": [
+    {
+      "advisory": "GHSA-jmr9-qjv8-65gv",
+      "package": "extract-zip",
+      "dependencyPath": "@electron/packager > extract-zip",
+      "reachability": "Used only while packaging a pinned Electron distribution; HTML Writer never passes user archives to this dependency.",
+      "compensatingControl": "The Electron version and npm graph are locked, Electron downloads are checksum-verified, and every native package is inspected and behavior-smoked before release.",
+      "owner": "Travis Masingale",
+      "upstream": "https://github.com/electron/node-extract-zip/issues/123",
+      "expiresOn": "2026-12-31"
+    },
+    {
+      "advisory": "GHSA-7pqw-9j4j-h8q3",
+      "package": "extract-zip",
+      "dependencyPath": "@electron/packager > extract-zip",
+      "reachability": "Used only while packaging a pinned Electron distribution; HTML Writer never passes user archives to this dependency.",
+      "compensatingControl": "The Electron version and npm graph are locked, Electron downloads are checksum-verified, and every native package is inspected and behavior-smoked before release.",
+      "owner": "Travis Masingale",
+      "upstream": "https://github.com/electron/node-extract-zip/issues/123",
+      "expiresOn": "2026-12-31"
+    },
+    {
+      "advisory": "GHSA-w3rx-r6r6-pgpr",
+      "package": "image-size",
+      "dependencyPath": "@electron-forge/maker-dmg > electron-installer-dmg > appdmg > image-size",
+      "reachability": "The DMG maker reads only reviewed, checked-in PNG and ICNS brand assets; it does not inspect user-selected files.",
+      "compensatingControl": "Brand assets are integrity-checked before packaging, DMG generation runs on an ephemeral native runner, and final artifacts are inspected before publication.",
+      "owner": "Travis Masingale",
+      "upstream": "https://github.com/image-size/image-size/issues",
+      "expiresOn": "2026-12-31"
+    },
+    {
+      "advisory": "GHSA-5p2g-fcmc-qvqq",
+      "package": "image-size",
+      "dependencyPath": "@electron-forge/maker-dmg > electron-installer-dmg > appdmg > image-size",
+      "reachability": "The DMG maker reads only reviewed, checked-in PNG and ICNS brand assets; it does not inspect user-selected files.",
+      "compensatingControl": "Brand assets are integrity-checked before packaging, DMG generation runs on an ephemeral native runner, and final artifacts are inspected before publication.",
+      "owner": "Travis Masingale",
+      "upstream": "https://github.com/image-size/image-size/issues",
+      "expiresOn": "2026-12-31"
+    }
+  ]
+}
