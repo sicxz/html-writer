@@ -1,0 +1,68 @@
+name: Preview feedback
+description: Share what worked and where the macOS or Windows preview caused friction.
+title: "Preview feedback: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Preview feedback will guide the signed stable and store roadmaps. Do not attach a private document; describe it in broad terms or create a synthetic substitute.
+  - type: checkboxes
+    id: privacy-check
+    attributes:
+      label: Content check
+      options:
+        - label: This feedback contains no secrets, private paths, client content, or personal information.
+          required: true
+  - type: input
+    id: version
+    attributes:
+      label: Preview version
+      placeholder: 0.2.0-beta.1
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - macOS Apple Silicon
+        - macOS Intel
+        - Windows x64
+    validations:
+      required: true
+  - type: checkboxes
+    id: workflows
+    attributes:
+      label: Workflows tried
+      options:
+        - label: Open one HTML file
+        - label: Open a folder
+        - label: Edit and format text
+        - label: Find and replace
+        - label: Preview
+        - label: Save, conflict handling, or backups
+        - label: Export PDF
+        - label: Export Markdown
+        - label: Import Markdown
+        - label: Install or create a template
+  - type: textarea
+    id: worked
+    attributes:
+      label: What worked well?
+    validations:
+      required: true
+  - type: textarea
+    id: friction
+    attributes:
+      label: Where did you get stuck or lose confidence?
+    validations:
+      required: true
+  - type: textarea
+    id: document-shape
+    attributes:
+      label: Document shape
+      description: Describe the synthetic structure, size, and asset types involved without sharing private content.
+  - type: textarea
+    id: next
+    attributes:
+      label: What should improve before a stable release?

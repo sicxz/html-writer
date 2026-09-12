@@ -1,0 +1,52 @@
+name: Help request
+description: Ask for help using or building HTML Writer.
+title: "Help: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Support is best effort. Please search existing issues and keep all examples synthetic and non-sensitive.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I read SUPPORT.md and searched existing issues.
+          required: true
+        - label: This request contains no private document content, secrets, or undisclosed vulnerability details.
+          required: true
+  - type: dropdown
+    id: topic
+    attributes:
+      label: Topic
+      options:
+        - Installing a preview
+        - Opening or editing a document
+        - Saving, backups, or conflicts
+        - PDF or Markdown conversion
+        - Templates
+        - Development setup
+        - Packaging
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Version and environment
+      placeholder: HTML Writer version, OS version, install format, or Node/npm versions
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to do?
+    validations:
+      required: true
+  - type: textarea
+    id: attempted
+    attributes:
+      label: What have you tried?
+      description: Include exact non-sensitive messages and commands where useful.
+    validations:
+      required: true

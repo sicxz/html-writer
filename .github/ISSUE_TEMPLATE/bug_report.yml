@@ -1,0 +1,87 @@
+name: Bug report
+description: Report reproducible behavior that is wrong in HTML Writer.
+title: "Bug: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Use only synthetic sample content. Do not post private documents, credentials, or security vulnerabilities.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I tested the newest available preview and searched existing issues.
+          required: true
+        - label: This report contains no private, client, or credential-bearing content.
+          required: true
+        - label: This is not an undisclosed security vulnerability.
+          required: true
+  - type: input
+    id: version
+    attributes:
+      label: HTML Writer version
+      description: Find this in the About window or release filename.
+      placeholder: 0.2.0-beta.1
+    validations:
+      required: true
+  - type: dropdown
+    id: operating-system
+    attributes:
+      label: Operating system
+      options:
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Windows x64
+        - Other or unsupported
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: Operating-system version
+      placeholder: macOS 15.6 or Windows 11 24H2
+    validations:
+      required: true
+  - type: dropdown
+    id: install-format
+    attributes:
+      label: Install format
+      options:
+        - macOS DMG
+        - macOS ZIP
+        - Windows installer
+        - Windows portable ZIP
+        - Development checkout
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction steps
+      description: Include a minimal synthetic document inline when it is safe to do so.
+      placeholder: |
+        1. Open...
+        2. Select...
+        3. Click...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+      description: Include exact non-sensitive error text and whether the file changed.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Add sanitized screenshots or logs only if they contain no private data or paths.
