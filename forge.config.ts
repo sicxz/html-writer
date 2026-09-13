@@ -72,9 +72,12 @@ const config: ForgeConfig = {
   outDir: forgeOutDir,
   packagerConfig: {
     asar: true,
-    extraResource: releaseManifest.requiredResources.map(
-      (resource: { path: string }) => path.resolve(resource.path),
-    ),
+    extraResource: [
+      ...releaseManifest.requiredResources.map(
+        (resource: { path: string }) => path.resolve(resource.path),
+      ),
+      path.resolve('out/runtime-notices'),
+    ],
     icon: path.resolve('assets/icon'),
     name: releaseManifest.product.name,
     executableName: releaseManifest.product.executableName,

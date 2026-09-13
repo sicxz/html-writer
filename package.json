@@ -31,10 +31,11 @@
   "main": ".webpack/main",
   "scripts": {
     "assets:brand": "node scripts/generate-brand-assets.mjs",
-    "prepackage": "npm run assets:verify",
+    "release:resources": "npm run assets:verify && node scripts/prepare-runtime-notices.mjs",
+    "prepackage": "npm run release:resources",
     "start": "electron-forge start",
     "package": "node scripts/run-forge.mjs package",
-    "premake": "npm run assets:verify",
+    "premake": "npm run release:resources",
     "make": "node scripts/run-forge.mjs make",
     "smoke:packaged": "node scripts/smoke-packaged.mjs",
     "typecheck": "tsc --noEmit",
