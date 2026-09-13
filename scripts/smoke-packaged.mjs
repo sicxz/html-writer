@@ -567,9 +567,10 @@ async function runBehaviorSmoke({
         })()`,
       ),
     );
-    const idleShell = await evaluate(
-      shellClient,
-      `(() => {
+    const idleShell = await waitFor("the idle shell layout", async () => {
+      const value = await evaluate(
+        shellClient,
+        `(() => {
         const brand = document.querySelector("#brand-mark");
         const tile = brand?.querySelector("rect");
         const glyph = brand?.querySelector("path");
@@ -580,8 +581,21 @@ async function runBehaviorSmoke({
         const empty = document.querySelector("#empty-state");
         const emptyOpen = document.querySelector("#empty-open-button");
         const rail = document.querySelector(".document-rail");
+        const surface = document.querySelector("#editor-surface");
         const emptyBounds = empty?.getBoundingClientRect();
         const railBounds = rail?.getBoundingClientRect();
+        const surfaceBounds = surface?.getBoundingClientRect();
+        const serializeBounds = (bounds) =>
+          bounds
+            ? {
+                left: bounds.left,
+                top: bounds.top,
+                right: bounds.right,
+                bottom: bounds.bottom,
+                width: bounds.width,
+                height: bounds.height,
+              }
+            : null;
         return {
           documentPresentation: document.body.dataset.document,
           brandSize: brand
@@ -613,9 +627,39 @@ async function runBehaviorSmoke({
             Boolean(railBounds) &&
             railBounds.left >= 0 &&
             railBounds.right <= window.innerWidth,
+          layoutEvidence: {
+            viewport: {
+              width: window.innerWidth,
+              height: window.innerHeight,
+              devicePixelRatio: window.devicePixelRatio,
+              visualWidth: window.visualViewport?.width ?? null,
+              visualHeight: window.visualViewport?.height ?? null,
+            },
+            emptyBounds: serializeBounds(emptyBounds),
+            surfaceBounds: serializeBounds(surfaceBounds),
+            railBounds: serializeBounds(railBounds),
+            emptyStyle:
+              empty instanceof HTMLElement
+                ? {
+                    display: getComputedStyle(empty).display,
+                    position: getComputedStyle(empty).position,
+                    transform: getComputedStyle(empty).transform,
+                  }
+                : null,
+            fonts: document.fonts.status,
+          },
         };
       })()`,
-    );
+      );
+      if (!value.emptyInBounds) {
+        throw new Error(
+          `Idle content escaped the viewport: ${JSON.stringify(
+            value.layoutEvidence,
+          )}`,
+        );
+      }
+      return value;
+    });
     assert.equal(idleShell.documentPresentation, "none");
     assert.deepEqual(idleShell.brandSize, { width: 28, height: 28 });
     assert.equal(idleShell.brandTile, "rgb(0, 0, 0)");
