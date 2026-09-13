@@ -1,14 +1,9 @@
 #!/usr/bin/env node
 
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import {
-  FuseV1Options,
-  getCurrentFuseWire,
-} from "@electron/fuses";
-import {
-  access,
   cp,
   mkdir,
   mkdtemp,
@@ -25,30 +20,26 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { execFile } from "node:child_process";
 
+import { loadReleaseManifest } from "./lib/release-manifest.mjs";
+import {
+  assertNativeTarget,
+  inspectPreparedApplication,
+  parseSmokeArguments,
+  prepareReleaseArtifact,
+  resolveReleaseArtifacts,
+  sha256File,
+} from "./lib/smoke-package.mjs";
+import {
+  createSmokeResult,
+  writeSmokeResult,
+} from "./lib/smoke-result.mjs";
+
 const execFileAsync = promisify(execFile);
 const repositoryRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
 );
 class FatalSmokeError extends Error {}
-
-function parseArguments(argv) {
-  let appPath = process.env.HTML_WRITER_APP;
-  for (let index = 0; index < argv.length; index += 1) {
-    if (argv[index] === "--app" && argv[index + 1]) {
-      appPath = argv[index + 1];
-      index += 1;
-      continue;
-    }
-    throw new Error(`Unknown smoke-test argument: ${argv[index]}`);
-  }
-  if (!appPath) {
-    throw new Error(
-      "Pass --app with an app mounted from the DMG or extracted from the package ZIP.",
-    );
-  }
-  return { appPath: path.resolve(appPath) };
-}
 
 function delay(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -101,6 +92,9 @@ async function fetchJson(url) {
 }
 
 async function isMacScreenLocked() {
+  if (process.platform !== "darwin") {
+    return false;
+  }
   const { stdout } = await execFileAsync("ioreg", ["-n", "Root", "-d1"]);
   return /"CGSSessionScreenIsLocked"\s*=\s*Yes/.test(stdout);
 }
@@ -214,135 +208,6 @@ async function evaluate(client, expression) {
   return response.result?.value;
 }
 
-async function verifyPackageContents(appPath) {
-  const packageVersion = JSON.parse(
-    await readFile(path.join(repositoryRoot, "package.json"), "utf8"),
-  ).version;
-  const executablePath = path.join(
-    appPath,
-    "Contents",
-    "MacOS",
-    "HTML Writer",
-  );
-  const archivePath = path.join(
-    appPath,
-    "Contents",
-    "Resources",
-    "app.asar",
-  );
-  const asarCliPath = path.join(
-    repositoryRoot,
-    "node_modules",
-    "@electron",
-    "asar",
-    "bin",
-    "asar.js",
-  );
-  await Promise.all([
-    access(executablePath),
-    access(archivePath),
-    access(asarCliPath),
-    access(
-      path.join(
-        appPath,
-        "Contents",
-        "Resources",
-        "templates",
-        "builtin",
-        "foundry",
-        "html-writer-template.json",
-      ),
-    ),
-    access(
-      path.join(
-        appPath,
-        "Contents",
-        "Resources",
-        "templates",
-        "builtin",
-        "plain",
-        "html-writer-template.json",
-      ),
-    ),
-  ]);
-
-  const [
-    { stdout: architectures },
-    { stdout: archiveListing },
-    { stdout: shortVersion },
-    { stdout: buildVersion },
-    fuseWire,
-  ] =
-    await Promise.all([
-      execFileAsync("lipo", ["-archs", executablePath]),
-      execFileAsync(process.execPath, [asarCliPath, "list", archivePath], {
-        maxBuffer: 10 * 1024 * 1024,
-      }),
-      execFileAsync("plutil", [
-        "-extract",
-        "CFBundleShortVersionString",
-        "raw",
-        path.join(appPath, "Contents", "Info.plist"),
-      ]),
-      execFileAsync("plutil", [
-        "-extract",
-        "CFBundleVersion",
-        "raw",
-        path.join(appPath, "Contents", "Info.plist"),
-      ]),
-      getCurrentFuseWire(appPath),
-      execFileAsync("codesign", [
-        "--verify",
-        "--deep",
-        "--strict",
-        appPath,
-      ]),
-    ]);
-  assert(
-    architectures.trim().split(/\s+/).includes("arm64"),
-    `The packaged executable is not arm64 (${architectures.trim()}).`,
-  );
-  assert.equal(
-    shortVersion.trim(),
-    packageVersion,
-    "The packaged app marketing version does not match package.json.",
-  );
-  assert.equal(
-    buildVersion.trim(),
-    packageVersion,
-    "The packaged app build version does not match package.json.",
-  );
-  const fuseState = Array.from(
-    { length: 9 },
-    (_value, index) => String.fromCharCode(fuseWire[index] ?? 0),
-  ).join("");
-  assert.equal(
-    fuseState,
-    "010011001",
-    "The packaged Electron security fuses do not match the reviewed release configuration.",
-  );
-  assert.equal(
-    fuseWire[FuseV1Options.LoadBrowserProcessSpecificV8Snapshot],
-    "0".charCodeAt(0),
-    "The browser-specific V8 snapshot fuse must stay disabled because this package uses Electron's standard snapshot.",
-  );
-
-  const entries = new Set(archiveListing.split(/\r?\n/));
-  for (const requiredEntry of [
-    "/.webpack/main/index.js",
-    "/.webpack/main/conversionWorker.js",
-    "/.webpack/renderer/main_window/index.html",
-    "/.webpack/renderer/main_window/preload.js",
-    "/.webpack/renderer/document_view/preload.js",
-  ]) {
-    assert(
-      entries.has(requiredEntry),
-      `The package is missing ${requiredEntry}.`,
-    );
-  }
-  return executablePath;
-}
-
 async function stopApplication(child) {
   if (child.exitCode !== null || child.signalCode !== null) {
     return;
@@ -356,19 +221,22 @@ async function stopApplication(child) {
   }
 }
 
-async function run() {
-  assert.equal(
-    process.platform,
-    "darwin",
-    "The packaged-app smoke test must run on macOS.",
-  );
-  const { appPath } = parseArguments(process.argv.slice(2));
-  const executablePath = await verifyPackageContents(appPath);
+async function runBehaviorSmoke({
+  executablePath,
+  launchEnvironment = process.env,
+  screenshotPath,
+  packageLabel,
+}) {
+  const temporaryBase =
+    launchEnvironment.TEMP ?? launchEnvironment.TMP ?? os.tmpdir();
+  await mkdir(temporaryBase, { recursive: true });
   const temporaryRoot = await mkdtemp(
-    path.join(os.tmpdir(), "html-writer-packaged-smoke-"),
+    path.join(temporaryBase, "html-writer-packaged-smoke-"),
   );
   const workspacePath = path.join(temporaryRoot, "workspace");
   const userDataPath = path.join(temporaryRoot, "user-data");
+  const outputPath = path.join(temporaryRoot, "outputs");
+  const dialogCapability = randomBytes(32).toString("hex");
   let child;
   let shellClient;
   let documentClient;
@@ -405,7 +273,10 @@ async function run() {
       "<!doctype html><title>Sibling must stay hidden</title><p>Sibling</p>\n",
       "utf8",
     );
-    await mkdir(userDataPath, { recursive: true });
+    await Promise.all([
+      mkdir(userDataPath, { recursive: true }),
+      mkdir(outputPath, { recursive: true }),
+    ]);
     const canonicalWorkspacePath = await realpath(workspacePath);
     const canonicalDocumentPath = await realpath(
       path.join(workspacePath, "index.html"),
@@ -428,10 +299,44 @@ async function run() {
             {
               handle: randomUUID(),
               kind: "folder",
-              name: "packaged-smoke-workspace",
+              name: "sample-workspace",
               displayPath: canonicalWorkspacePath,
               lastOpenedAt: new Date().toISOString(),
               path: canonicalWorkspacePath,
+            },
+          ],
+        },
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+    await writeFile(
+      path.join(temporaryRoot, ".html-writer-smoke-dialog-queue.json"),
+      `${JSON.stringify(
+        {
+          schemaVersion: 1,
+          capability: dialogCapability,
+          selections: [
+            {
+              kind: "save",
+              title: "Export PDF",
+              path: "outputs/index.pdf",
+            },
+            {
+              kind: "save",
+              title: "Create Markdown snapshot",
+              path: "workspace/exported.md",
+            },
+            {
+              kind: "open",
+              title: "Import Markdown",
+              paths: ["workspace/exported.md"],
+            },
+            {
+              kind: "save",
+              title: "Create HTML document",
+              path: "workspace/index.html",
             },
           ],
         },
@@ -454,8 +359,10 @@ async function run() {
       {
         cwd: repositoryRoot,
         env: {
-          ...process.env,
+          ...launchEnvironment,
           ELECTRON_ENABLE_LOGGING: "1",
+          HTML_WRITER_SMOKE_ROOT: await realpath(temporaryRoot),
+          HTML_WRITER_SMOKE_DIALOG_CAPABILITY: dialogCapability,
         },
         stdio: ["ignore", "pipe", "pipe"],
       },
@@ -787,6 +694,27 @@ async function run() {
       false,
       "A form control was included in an editable island.",
     );
+    const activeContentSecurity = await evaluate(
+      documentClient,
+      `(async () => {
+        const popup = window.open("https://example.com/popup", "_blank");
+        const permission = await navigator.permissions
+          .query({ name: "geolocation" })
+          .then((status) => status.state)
+          .catch(() => "denied");
+        return { popupBlocked: popup === null, permission };
+      })()`,
+    );
+    assert.equal(
+      activeContentSecurity.popupBlocked,
+      true,
+      "Untrusted document content opened a popup.",
+    );
+    assert.equal(
+      activeContentSecurity.permission,
+      "denied",
+      "Untrusted document content received a browser permission.",
+    );
 
     const islandsBeforeFind = await evaluate(
       documentClient,
@@ -799,7 +727,7 @@ async function run() {
       `window.dispatchEvent(
         new KeyboardEvent("keydown", {
           key: "f",
-          metaKey: true,
+          ${process.platform === "darwin" ? "metaKey" : "ctrlKey"}: true,
           bubbles: true,
         }),
       )`,
@@ -1429,7 +1357,10 @@ async function run() {
     await evaluate(
       shellClient,
       `(() => {
-        window.resizeTo(1200, 760);
+        window.resizeTo(
+          1200 + (window.outerWidth - window.innerWidth),
+          760 + (window.outerHeight - window.innerHeight),
+        );
         return true;
       })()`,
     );
@@ -1504,7 +1435,10 @@ async function run() {
     await evaluate(
       shellClient,
       `(() => {
-        window.resizeTo(${normalWindowSize.width}, ${normalWindowSize.height});
+        window.resizeTo(
+          ${normalWindowSize.width} + (window.outerWidth - window.innerWidth),
+          ${normalWindowSize.height} + (window.outerHeight - window.innerHeight),
+        );
         return true;
       })()`,
     );
@@ -1718,10 +1652,83 @@ async function run() {
         `document.documentElement.dataset.hwMode === "edit"`,
       ),
     );
+    if (screenshotPath) {
+      const documentScreenshot = await documentClient.call(
+        "Page.captureScreenshot",
+        {
+          format: "png",
+          captureBeyondViewport: false,
+          fromSurface: true,
+        },
+      );
+      assert(
+        typeof documentScreenshot.data === "string" &&
+          documentScreenshot.data.length > 1_000,
+        "DevTools did not return the isolated document screenshot.",
+      );
+      await evaluate(
+        shellClient,
+        `(() => {
+          const surface = document.querySelector("#editor-surface");
+          if (!(surface instanceof HTMLElement)) {
+            throw new Error("The editor surface is unavailable for capture.");
+          }
+          surface.style.backgroundImage = ${JSON.stringify(
+            `url(data:image/png;base64,${documentScreenshot.data})`,
+          )};
+          surface.style.backgroundSize = "100% 100%";
+          surface.style.backgroundPosition = "center";
+          surface.style.backgroundRepeat = "no-repeat";
+          const documentPath = document.querySelector("#document-path");
+          const workspacePath = document.querySelector("#workspace-path");
+          if (documentPath instanceof HTMLElement) {
+            documentPath.dataset.smokeOriginalText = documentPath.textContent ?? "";
+            documentPath.textContent = "sample/index.html";
+          }
+          if (workspacePath instanceof HTMLElement) {
+            workspacePath.dataset.smokeOriginalText = workspacePath.textContent ?? "";
+            workspacePath.textContent = "sample/index.html";
+          }
+          return true;
+        })()`,
+      );
+      const screenshot = await shellClient.call("Page.captureScreenshot", {
+        format: "png",
+        captureBeyondViewport: false,
+        fromSurface: true,
+      });
+      assert(
+        typeof screenshot.data === "string" && screenshot.data.length > 1_000,
+        "DevTools did not return a usable packaged-app screenshot.",
+      );
+      await mkdir(path.dirname(screenshotPath), { recursive: true });
+      await writeFile(screenshotPath, Buffer.from(screenshot.data, "base64"));
+      await evaluate(
+        shellClient,
+        `(() => {
+          const surface = document.querySelector("#editor-surface");
+          surface?.style.removeProperty("background-image");
+          surface?.style.removeProperty("background-size");
+          surface?.style.removeProperty("background-position");
+          surface?.style.removeProperty("background-repeat");
+          for (const selector of ["#document-path", "#workspace-path"]) {
+            const label = document.querySelector(selector);
+            if (label instanceof HTMLElement) {
+              label.textContent = label.dataset.smokeOriginalText ?? "";
+              delete label.dataset.smokeOriginalText;
+            }
+          }
+          return true;
+        })()`,
+      );
+    }
     await evaluate(
       shellClient,
       `(() => {
-        window.resizeTo(760, 560);
+        window.resizeTo(
+          760 + (window.outerWidth - window.innerWidth),
+          560 + (window.outerHeight - window.innerHeight),
+        );
         return true;
       })()`,
     );
@@ -1968,10 +1975,316 @@ async function run() {
     );
     assert.equal(templateFocusReturned, true);
 
+    await evaluate(
+      shellClient,
+      `(() => {
+        const close = document.querySelector("#close-conversion-button");
+        const desk = document.querySelector("#conversion-desk");
+        if (desk instanceof HTMLElement && !desk.hidden) {
+          close?.click();
+        }
+        window.resizeTo(
+          ${normalWindowSize.width} + (window.outerWidth - window.innerWidth),
+          ${normalWindowSize.height} + (window.outerHeight - window.innerHeight),
+        );
+        return true;
+      })()`,
+    );
+    await waitFor("the conversion desk to close", async () =>
+      evaluate(
+        shellClient,
+        `document.querySelector("#conversion-desk")?.hidden === true`,
+      ),
+    );
+
+    await evaluate(
+      shellClient,
+      `document.querySelector("#pdf-button").click()`,
+    );
+    await waitFor("the PDF export", async () =>
+      evaluate(
+        shellClient,
+        `/PDF exported to .*index\.pdf\.?$/.test(
+          document.querySelector("#status-message")?.textContent ?? "",
+        )`,
+      ),
+      40_000,
+    );
+    const pdfBytes = await readFile(path.join(outputPath, "index.pdf"));
+    assert(
+      pdfBytes.length > 1_000 && pdfBytes.subarray(0, 5).toString("ascii") === "%PDF-",
+      "PDF export did not create a valid PDF file.",
+    );
+
+    await evaluate(
+      shellClient,
+      `(() => {
+        document.querySelector("#conversion-toggle-button").click();
+        document.querySelector("#export-markdown-button").click();
+        return true;
+      })()`,
+    );
+    await waitFor("the Markdown export preview", async () =>
+      evaluate(
+        shellClient,
+        `(() => {
+          const result = document.querySelector("#conversion-result");
+          const preview = document.querySelector("#markdown-preview");
+          const commit = document.querySelector("#commit-conversion-button");
+          return result instanceof HTMLElement && !result.hidden &&
+            preview?.textContent?.includes("Found phrase alpha") &&
+            commit instanceof HTMLButtonElement && !commit.disabled;
+        })()`,
+      ),
+      40_000,
+    );
+    await evaluate(
+      shellClient,
+      `document.querySelector("#commit-conversion-button").click()`,
+    );
+    await waitFor("the confirmed Markdown destination", async () =>
+      evaluate(
+        shellClient,
+        `(() => {
+          const destination = document.querySelector("#conversion-destination");
+          const commit = document.querySelector("#commit-conversion-button");
+          return destination?.textContent?.endsWith("exported.md") &&
+            commit instanceof HTMLButtonElement && !commit.disabled;
+        })()`,
+      ),
+      40_000,
+    );
+    await evaluate(
+      shellClient,
+      `document.querySelector("#commit-conversion-button").click()`,
+    );
+    const exportedMarkdown = await waitFor(
+      "the committed Markdown snapshot",
+      async () => {
+        try {
+          const contents = await readFile(
+            path.join(workspacePath, "exported.md"),
+            "utf8",
+          );
+          return contents.includes("Found phrase alpha") ? contents : null;
+        } catch {
+          return null;
+        }
+      },
+      40_000,
+    );
+    assert.doesNotMatch(exportedMarkdown, /<script|<style|class=/i);
+    assert.match(exportedMarkdown, /^---\n[\s\S]*\n---\n/);
+
+    await evaluate(
+      shellClient,
+      `(() => {
+        const select = document.querySelector("#template-select");
+        if (!(select instanceof HTMLSelectElement)) {
+          throw new Error("The template picker is unavailable.");
+        }
+        select.value = "builtin.foundry";
+        document.querySelector("#import-markdown-button").click();
+        return true;
+      })()`,
+    );
+    await waitFor("the Markdown import preview", async () =>
+      evaluate(
+        shellClient,
+        `(() => {
+          const result = document.querySelector("#conversion-result");
+          const preview = document.querySelector("#html-preview");
+          const commit = document.querySelector("#commit-conversion-button");
+          return result instanceof HTMLElement && !result.hidden &&
+            preview instanceof HTMLIFrameElement && !preview.hidden &&
+            commit instanceof HTMLButtonElement && !commit.disabled;
+        })()`,
+      ),
+      40_000,
+    );
+    await evaluate(
+      shellClient,
+      `document.querySelector("#commit-conversion-button").click()`,
+    );
+    await waitFor("the confirmed HTML destination", async () =>
+      evaluate(
+        shellClient,
+        `(() => {
+          const destination = document.querySelector("#conversion-destination");
+          const commit = document.querySelector("#commit-conversion-button");
+          return destination?.textContent?.endsWith("index.html") &&
+            commit instanceof HTMLButtonElement && !commit.disabled;
+        })()`,
+      ),
+      40_000,
+    );
+    await evaluate(
+      shellClient,
+      `document.querySelector("#commit-conversion-button").click()`,
+    );
+    const importedHtml = await waitFor(
+      "the committed Foundry HTML document",
+      async () => {
+        try {
+          const contents = await readFile(
+            path.join(workspacePath, "index.html"),
+            "utf8",
+          );
+          return contents !== savedDocumentSource &&
+            contents.includes("Found phrase alpha")
+            ? contents
+            : null;
+        } catch {
+          return null;
+        }
+      },
+      40_000,
+    );
+    assert.match(importedHtml, /<!doctype html>/i);
+    assert.match(importedHtml, /<style>[\s\S]*font-family/i);
+    assert.doesNotMatch(importedHtml, /<script|\son[a-z]+\s*=/i);
+    const conversionBackups = await readdir(backupDirectory);
+    assert.equal(
+      conversionBackups.length,
+      2,
+      "Overwriting the HTML document during import did not create a second backup.",
+    );
+    const importedEditorReady = await waitFor(
+      "the imported HTML document to reopen as editable content",
+      async () =>
+        evaluate(
+          documentClient,
+          `(() => {
+            const islands = [...document.querySelectorAll("[data-hw-island]")];
+            return document.body.innerText.includes("Found phrase alpha") &&
+              document.documentElement.dataset.hwMode === "edit" &&
+              islands.length > 0 &&
+              islands.every((island) => island.contentEditable === "true");
+          })()`,
+        ),
+      40_000,
+    );
+    assert.equal(importedEditorReady, true);
+
+    documentClient.close();
+    shellClient.close();
+    documentClient = undefined;
+    shellClient = undefined;
+    await stopApplication(child);
+    child = undefined;
+
+    const restartPort = await reserveLoopbackPort();
+    child = spawn(
+      executablePath,
+      [
+        `--user-data-dir=${userDataPath}`,
+        `--remote-debugging-port=${restartPort}`,
+        "--remote-debugging-address=127.0.0.1",
+        `--remote-allow-origins=http://127.0.0.1:${restartPort}`,
+        "--enable-logging=stderr",
+      ],
+      {
+        cwd: repositoryRoot,
+        env: {
+          ...launchEnvironment,
+          ELECTRON_ENABLE_LOGGING: "1",
+          HTML_WRITER_SMOKE_ROOT: await realpath(temporaryRoot),
+          HTML_WRITER_SMOKE_DIALOG_CAPABILITY: dialogCapability,
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    child.stdout.on("data", rememberOutput);
+    child.stderr.on("data", rememberOutput);
+    const restartTargetsUrl = `http://127.0.0.1:${restartPort}/json/list`;
+    const restartedShellTarget = await waitFor(
+      "the restarted application shell",
+      async () => {
+        if (child.exitCode !== null || child.signalCode !== null) {
+          throw new FatalSmokeError(
+            `HTML Writer exited during restart.\n${processOutput.trim()}`,
+          );
+        }
+        const targets = await fetchJson(restartTargetsUrl);
+        return targets.find(
+          (target) =>
+            target.type === "page" &&
+            target.title === "HTML Writer" &&
+            typeof target.webSocketDebuggerUrl === "string",
+        );
+      },
+    );
+    shellClient = await CdpClient.connect(
+      restartedShellTarget.webSocketDebuggerUrl,
+    );
+    await shellClient.call("Runtime.enable");
+    await waitFor("the persisted recent file", async () =>
+      evaluate(
+        shellClient,
+        `(() => {
+          const button = [...document.querySelectorAll(
+            "#recent-list .recent-button[data-kind='file']",
+          )].find((candidate) => candidate.textContent?.includes("index.html"));
+          if (!(button instanceof HTMLButtonElement) || button.disabled) {
+            return false;
+          }
+          button.click();
+          return true;
+        })()`,
+      ),
+    );
+    await waitFor("the imported document after restart", async () =>
+      evaluate(
+        shellClient,
+        `document.querySelector("#header-document")?.textContent === "index.html" &&
+          document.querySelector("#edit-mode-button")?.getAttribute("aria-pressed") === "true"`,
+      ),
+      30_000,
+    );
+    const restartedDocumentTarget = await waitFor(
+      "the restarted isolated document view",
+      async () => {
+        const targets = await fetchJson(restartTargetsUrl);
+        return targets.find(
+          (target) =>
+            target.type === "page" &&
+            typeof target.url === "string" &&
+            target.url.startsWith("html-writer://document/") &&
+            typeof target.webSocketDebuggerUrl === "string",
+        );
+      },
+    );
+    documentClient = await CdpClient.connect(
+      restartedDocumentTarget.webSocketDebuggerUrl,
+    );
+    await documentClient.call("Runtime.enable");
+    const persistedEditor = await waitFor(
+      "editable imported content after restart",
+      async () => {
+        const value = await evaluate(
+          documentClient,
+          `(() => ({
+            text: document.body.innerText,
+            mode: document.documentElement.dataset.hwMode,
+            islands: [...document.querySelectorAll("[data-hw-island]")].length,
+            editable: [...document.querySelectorAll("[data-hw-island]")]
+              .every((island) => island.contentEditable === "true"),
+          }))()`,
+        );
+        return value.text.includes("Found phrase alpha") &&
+          value.mode === "edit" && value.islands > 0 && value.editable
+          ? value
+          : null;
+      },
+      30_000,
+    );
+    assert(persistedEditor.islands > 0);
+
     console.log(
-      `Packaged smoke passed: arm64 app launched, Preview stayed visible, ` +
+      `Packaged smoke passed for ${packageLabel}: Preview stayed visible, ` +
         `single-file mode isolated index.html, ${documentResult.islandCount} editable islands loaded, ` +
         `Find/Replace stayed source-safe, link safety held, formatting saved with a backup, ` +
+        `PDF and Markdown round-trip outputs passed, restart persistence held, ` +
         `compact panels, overlays, and dialog focus held, ` +
         `and 1 preserved ` +
         `page script remained inert.`,
@@ -1990,6 +2303,82 @@ async function run() {
     }
     await rm(temporaryRoot, { recursive: true, force: true });
   }
+}
+
+async function run() {
+  const arguments_ = parseSmokeArguments(
+    process.argv.slice(2),
+    repositoryRoot,
+  );
+  const manifest = await loadReleaseManifest(
+    path.join(repositoryRoot, "release-manifest.json"),
+  );
+  const { target, artifacts } = await resolveReleaseArtifacts(
+    manifest,
+    arguments_.targetId,
+    arguments_.artifactDirectory,
+  );
+  assertNativeTarget(target);
+  await rm(arguments_.resultPath, { force: true });
+  const packageResults = [];
+
+  for (const [index, artifact] of artifacts.entries()) {
+    const artifactRoot = await mkdtemp(
+      path.join(os.tmpdir(), `html-writer-${artifact.kind}-smoke-`),
+    );
+    let prepared;
+    let inspections;
+    try {
+      const digest = await sha256File(artifact.path);
+      assert.match(digest, /^[0-9a-f]{64}$/);
+      prepared = await prepareReleaseArtifact({
+        artifact,
+        target,
+        manifest,
+        temporaryRoot: artifactRoot,
+      });
+      inspections = await inspectPreparedApplication({
+        prepared,
+        artifact,
+        target,
+        manifest,
+      });
+      await runBehaviorSmoke({
+        executablePath: prepared.executablePath,
+        launchEnvironment: prepared.launchEnvironment,
+        screenshotPath: index === 0 ? arguments_.screenshotPath : undefined,
+        packageLabel: artifact.fileName,
+      });
+    } finally {
+      await prepared?.cleanup();
+      await rm(artifactRoot, { recursive: true, force: true });
+    }
+    assert(prepared && inspections);
+    packageResults.push({
+      fileName: artifact.fileName,
+      kind: artifact.kind,
+      smokeStatus: "passed",
+      verificationResults: [
+        "canonical-name",
+        "artifact-digest",
+        ...prepared.verificationResults,
+        ...inspections,
+        "exact-package-launch",
+        "behavior-suite",
+      ],
+    });
+  }
+
+  const signingClass = target.platform === "darwin" ? "ad-hoc" : "unsigned";
+  const result = createSmokeResult({
+    targetId: target.id,
+    signingClass,
+    packages: packageResults,
+  });
+  await writeSmokeResult(arguments_.resultPath, result);
+  console.log(
+    `Native packaged smoke passed for ${target.id}; receipt written to ${arguments_.resultPath}.`,
+  );
 }
 
 await run();

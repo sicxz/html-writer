@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  APP_USER_MODEL_ID,
+  WINDOWS_APP_USER_MODEL_ID,
   isSquirrelLifecycleLaunch,
   preparePlatformStartup,
 } from "../src/main/startup-platform";
@@ -46,7 +46,7 @@ describe("Windows startup platform adapter", () => {
     expect(setAppUserModelId).not.toHaveBeenCalled();
   });
 
-  it("sets the stable Windows identity before allowing normal startup", () => {
+  it("uses the same Windows identity that Squirrel stamps on shortcuts", () => {
     const quit = vi.fn();
     const setAppUserModelId = vi.fn();
 
@@ -59,7 +59,7 @@ describe("Windows startup platform adapter", () => {
       }),
     ).toBe(true);
     expect(setAppUserModelId).toHaveBeenCalledExactlyOnceWith(
-      APP_USER_MODEL_ID,
+      WINDOWS_APP_USER_MODEL_ID,
     );
     expect(quit).not.toHaveBeenCalled();
   });

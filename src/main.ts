@@ -6,7 +6,7 @@ import { realpath } from "node:fs/promises";
 import {
   app,
   BrowserWindow,
-  dialog,
+  dialog as nativeDialog,
   ipcMain,
   Menu,
   protocol,
@@ -89,9 +89,14 @@ import {
   windowChromeOptions,
 } from "./main/runtime-platform";
 import { preparePlatformStartup } from "./main/startup-platform";
+import { createDialogAdapter } from "./main/dialog-adapter";
 
 const squirrelStartupHandled = require("electron-squirrel-startup") as boolean;
 const runtimePlatform = desktopPlatformFromNode(process.platform);
+const dialog = createDialogAdapter({
+  native: nativeDialog,
+  isPackaged: app.isPackaged,
+});
 const shouldStartApplication = preparePlatformStartup({
   platform: process.platform,
   squirrelStartupHandled,
