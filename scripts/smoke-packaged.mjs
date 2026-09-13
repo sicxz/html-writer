@@ -25,6 +25,7 @@ import { loadReleaseManifest } from "./lib/release-manifest.mjs";
 import {
   assertNativeTarget,
   assertPackagedPreviewVisibility,
+  getPackagedSmokeWindowSizes,
   inspectPreparedApplication,
   parseSmokeArguments,
   prepareReleaseArtifact,
@@ -553,12 +554,10 @@ async function runBehaviorSmoke({
       shellClient,
       `({ width: window.innerWidth, height: window.innerHeight })`,
     );
-    assert(
-      normalWindowSize.width >= 1200 && normalWindowSize.height >= 760,
-      `The launch window was unexpectedly small (${JSON.stringify(
-        normalWindowSize,
-      )}).`,
-    );
+    const {
+      dialog: dialogWindowSize,
+      minimum: minimumWindowSize,
+    } = getPackagedSmokeWindowSizes(normalWindowSize);
     await waitFor("the recent workspace control", async () =>
       evaluate(
         shellClient,
@@ -1599,8 +1598,8 @@ async function runBehaviorSmoke({
       shellClient,
       `(() => {
         window.resizeTo(
-          1200 + (window.outerWidth - window.innerWidth),
-          760 + (window.outerHeight - window.innerHeight),
+          ${dialogWindowSize.width} + (window.outerWidth - window.innerWidth),
+          ${dialogWindowSize.height} + (window.outerHeight - window.innerHeight),
         );
         return true;
       })()`,
@@ -1610,8 +1609,8 @@ async function runBehaviorSmoke({
         shellClient,
         `({
           ready:
-            window.innerWidth === 1200 &&
-            window.innerHeight === 760 &&
+            window.innerWidth === ${dialogWindowSize.width} &&
+            window.innerHeight === ${dialogWindowSize.height} &&
             document.querySelector("#link-dialog")?.open === true,
           width: window.innerWidth,
           height: window.innerHeight,
@@ -1967,8 +1966,8 @@ async function runBehaviorSmoke({
       shellClient,
       `(() => {
         window.resizeTo(
-          760 + (window.outerWidth - window.innerWidth),
-          560 + (window.outerHeight - window.innerHeight),
+          ${minimumWindowSize.width} + (window.outerWidth - window.innerWidth),
+          ${minimumWindowSize.height} + (window.outerHeight - window.innerHeight),
         );
         return true;
       })()`,
@@ -1978,7 +1977,10 @@ async function runBehaviorSmoke({
         shellClient,
         `({ width: window.innerWidth, height: window.innerHeight })`,
       );
-      return value.width === 760 && value.height === 560 ? value : null;
+      return value.width === minimumWindowSize.width &&
+        value.height === minimumWindowSize.height
+        ? value
+        : null;
     });
     const narrowChrome = await evaluate(
       shellClient,

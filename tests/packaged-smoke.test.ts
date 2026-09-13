@@ -13,6 +13,7 @@ import * as smokeResultModule from "../scripts/lib/smoke-result.mjs";
 const {
   assertPackagedPreviewVisibility,
   createMacDmgMountLifecycle,
+  getPackagedSmokeWindowSizes,
   getRemainingSquirrelUninstallArtifacts,
   getSquirrelUninstallArtifacts,
   parseSmokeArguments,
@@ -228,6 +229,64 @@ describe("packaged preview visibility gate", () => {
         documentVisibility: "hidden",
       }),
     ).toEqual({ fullyVisible: false, waivedForLockedMac: true });
+  });
+});
+
+describe("packaged smoke window sizing", () => {
+  it("uses the preferred dialog size when the host display can fit it", () => {
+    expect(
+      getPackagedSmokeWindowSizes({ width: 1440, height: 847 }),
+    ).toEqual({
+      dialog: { width: 1200, height: 760 },
+      minimum: { width: 760, height: 560 },
+    });
+  });
+
+  it("constrains the dialog exercise to the host's available launch bounds", () => {
+    expect(
+      getPackagedSmokeWindowSizes({ width: 1024, height: 684 }),
+    ).toEqual({
+      dialog: { width: 1024, height: 684 },
+      minimum: { width: 760, height: 560 },
+    });
+  });
+
+  it("constrains each dialog dimension independently", () => {
+    expect(
+      getPackagedSmokeWindowSizes({ width: 1024, height: 847 }).dialog,
+    ).toEqual({ width: 1024, height: 760 });
+    expect(
+      getPackagedSmokeWindowSizes({ width: 1440, height: 684 }).dialog,
+    ).toEqual({ width: 1200, height: 684 });
+  });
+
+  it("accepts the exact supported minimum window", () => {
+    expect(
+      getPackagedSmokeWindowSizes({ width: 760, height: 560 }),
+    ).toEqual({
+      dialog: { width: 760, height: 560 },
+      minimum: { width: 760, height: 560 },
+    });
+  });
+
+  it("rejects a host that cannot fit the supported minimum window", () => {
+    expect(() =>
+      getPackagedSmokeWindowSizes({ width: 759, height: 560 }),
+    ).toThrow(/unexpectedly small/i);
+    expect(() =>
+      getPackagedSmokeWindowSizes({ width: 760, height: 559 }),
+    ).toThrow(/unexpectedly small/i);
+
+    for (const invalidSize of [
+      { width: 760.5, height: 560 },
+      { width: 760, height: Number.POSITIVE_INFINITY },
+      { width: 760 },
+      undefined,
+    ]) {
+      expect(() => getPackagedSmokeWindowSizes(invalidSize)).toThrow(
+        /unexpectedly small/i,
+      );
+    }
   });
 });
 

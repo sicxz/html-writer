@@ -27,6 +27,14 @@ const MAC_HDIUTIL_TIMEOUTS = Object.freeze({
   attach: 120_000,
   detach: 30_000,
 });
+const PREFERRED_DIALOG_WINDOW_SIZE = Object.freeze({
+  width: 1200,
+  height: 760,
+});
+const MINIMUM_SUPPORTED_WINDOW_SIZE = Object.freeze({
+  width: 760,
+  height: 560,
+});
 const repositoryRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
@@ -138,6 +146,34 @@ export function assertPackagedPreviewVisibility({
   return {
     fullyVisible,
     waivedForLockedMac: !fullyVisible && lockedMacWaiver,
+  };
+}
+
+export function getPackagedSmokeWindowSizes(launchWindowSize) {
+  const validLaunchSize =
+    Number.isInteger(launchWindowSize?.width) &&
+    Number.isInteger(launchWindowSize?.height);
+  assert(
+    validLaunchSize &&
+      launchWindowSize.width >= MINIMUM_SUPPORTED_WINDOW_SIZE.width &&
+      launchWindowSize.height >= MINIMUM_SUPPORTED_WINDOW_SIZE.height,
+    `The launch window was unexpectedly small (${JSON.stringify(
+      launchWindowSize,
+    )}).`,
+  );
+
+  return {
+    dialog: {
+      width: Math.min(
+        PREFERRED_DIALOG_WINDOW_SIZE.width,
+        launchWindowSize.width,
+      ),
+      height: Math.min(
+        PREFERRED_DIALOG_WINDOW_SIZE.height,
+        launchWindowSize.height,
+      ),
+    },
+    minimum: { ...MINIMUM_SUPPORTED_WINDOW_SIZE },
   };
 }
 
