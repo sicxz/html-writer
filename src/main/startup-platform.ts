@@ -3,7 +3,7 @@
 // MakerSquirrel `name` and release-manifest executable name; packaged smoke
 // reads the installed shortcut and rejects drift.
 export const WINDOWS_APP_USER_MODEL_ID =
-  "com.squirrel.HTMLWriter.HTML Writer";
+  "com.squirrel.HTMLWriter.HTMLWriter";
 
 const SQUIRREL_LIFECYCLE_ARGUMENTS = new Set([
   "--squirrel-install",

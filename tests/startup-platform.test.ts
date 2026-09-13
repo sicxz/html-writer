@@ -61,6 +61,9 @@ describe("Windows startup platform adapter", () => {
     expect(setAppUserModelId).toHaveBeenCalledExactlyOnceWith(
       WINDOWS_APP_USER_MODEL_ID,
     );
+    expect(WINDOWS_APP_USER_MODEL_ID).toBe(
+      "com.squirrel.HTMLWriter.HTMLWriter",
+    );
     expect(quit).not.toHaveBeenCalled();
   });
 

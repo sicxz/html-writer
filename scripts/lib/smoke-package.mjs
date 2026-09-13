@@ -1,14 +1,21 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, existsSync } from "node:fs";
+import {
+  createReadStream,
+  existsSync,
+  lstatSync,
+  readdirSync,
+} from "node:fs";
 import {
   access,
+  lstat,
   mkdir,
   readFile,
   readdir,
   realpath,
   rm,
+  rmdir,
 } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,6 +42,11 @@ const MINIMUM_SUPPORTED_WINDOW_SIZE = Object.freeze({
   width: 760,
   height: 560,
 });
+const SQUIRREL_MAKER_NAME = "HTMLWriter";
+const SQUIRREL_UNINSTALL_REGISTRY_PATH =
+  "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\HTMLWriter";
+const WINDOWS_POWERSHELL_UTF8_BOOTSTRAP =
+  "$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)";
 const repositoryRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
@@ -124,7 +136,10 @@ export function createWindowsPowerShellInvocation(
       "-NoProfile",
       "-NonInteractive",
       "-EncodedCommand",
-      Buffer.from(command, "utf16le").toString("base64"),
+      Buffer.from(
+        `${WINDOWS_POWERSHELL_UTF8_BOOTSTRAP}; ${command}`,
+        "utf16le",
+      ).toString("base64"),
     ],
     options: {
       env: { ...childEnvironment, ...environmentOverrides },
@@ -143,6 +158,141 @@ async function runWindowsPowerShell(command, environmentOverrides) {
     invocation.arguments,
     invocation.options,
   );
+}
+
+export function parseWindowsShellState(output) {
+  let value;
+  try {
+    value = JSON.parse(output.trim());
+  } catch (error) {
+    throw new Error("Windows PowerShell returned invalid shell state JSON.", {
+      cause: error,
+    });
+  }
+  assert(
+    value !== null && typeof value === "object" && !Array.isArray(value),
+    "Windows shell state must be an object.",
+  );
+  for (const property of ["startMenuRoot", "desktopRoot"]) {
+    assert(
+      typeof value[property] === "string" &&
+        path.win32.isAbsolute(value[property]) &&
+        !value[property].includes("\0"),
+      `${property} must be an absolute Windows path.`,
+    );
+  }
+  assert.equal(
+    typeof value.uninstallRegistrationPresent,
+    "boolean",
+    "Windows shell state must classify the Squirrel uninstall registration.",
+  );
+  assert.equal(
+    typeof value.topLevelUninstallKeyPresent,
+    "boolean",
+    "Windows shell state must classify the top-level uninstall key.",
+  );
+  assert.equal(
+    typeof value.topLevelUninstallKeyEmpty,
+    "boolean",
+    "Windows shell state must classify the top-level uninstall key contents.",
+  );
+  return {
+    startMenuRoot: value.startMenuRoot,
+    desktopRoot: value.desktopRoot,
+    uninstallRegistrationPresent: value.uninstallRegistrationPresent,
+    topLevelUninstallKeyPresent: value.topLevelUninstallKeyPresent,
+    topLevelUninstallKeyEmpty: value.topLevelUninstallKeyEmpty,
+  };
+}
+
+export async function resolveWindowsShellState(
+  executePowerShell = runWindowsPowerShell,
+) {
+  const command = [
+    "$ErrorActionPreference = 'Stop'",
+    `$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('${SQUIRREL_UNINSTALL_REGISTRY_PATH}')`,
+    "try { $registered = $null -ne $key } finally { if ($null -ne $key) { $key.Dispose() } }",
+    "$topLevelKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Uninstall')",
+    "try { $topLevelPresent = $null -ne $topLevelKey; $topLevelEmpty = $topLevelPresent -and $topLevelKey.SubKeyCount -eq 0 -and $topLevelKey.ValueCount -eq 0 } finally { if ($null -ne $topLevelKey) { $topLevelKey.Dispose() } }",
+    "[ordered]@{ startMenuRoot = [Environment]::GetFolderPath([Environment+SpecialFolder]::StartMenu); desktopRoot = [Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory); uninstallRegistrationPresent = $registered; topLevelUninstallKeyPresent = $topLevelPresent; topLevelUninstallKeyEmpty = $topLevelEmpty } | ConvertTo-Json -Compress",
+  ].join("; ");
+  const result = await executePowerShell(command);
+  return parseWindowsShellState(result.stdout);
+}
+
+export function getSquirrelShortcutPaths(
+  shellState,
+  productName,
+  companyName,
+) {
+  assert(
+    typeof productName === "string" && productName.length > 0,
+    "A Squirrel shortcut product name is required.",
+  );
+  assert(
+    typeof companyName === "string" && companyName.length > 0,
+    "A Squirrel shortcut company name is required.",
+  );
+  return [
+    {
+      label: "Start Menu shortcut",
+      path: path.win32.join(
+        shellState.startMenuRoot,
+        "Programs",
+        companyName,
+        `${productName}.lnk`,
+      ),
+    },
+    {
+      label: "Desktop shortcut",
+      path: path.win32.join(shellState.desktopRoot, `${productName}.lnk`),
+    },
+  ];
+}
+
+export function getSquirrelAppUserModelId(makerName, executableName) {
+  assert.match(makerName, /^[A-Za-z0-9._-]+$/, "Invalid Squirrel maker name.");
+  const executableBaseName = path.win32
+    .basename(executableName)
+    .replace(/\.exe$/i, "")
+    .replaceAll(" ", "");
+  assert(executableBaseName.length > 0, "Invalid Squirrel executable name.");
+  return `com.squirrel.${makerName}.${executableBaseName}`;
+}
+
+export function windowsPathIsInside(rootPath, candidatePath) {
+  if (
+    typeof rootPath !== "string" ||
+    typeof candidatePath !== "string" ||
+    rootPath.includes("\0") ||
+    candidatePath.includes("\0") ||
+    !path.win32.isAbsolute(rootPath) ||
+    !path.win32.isAbsolute(candidatePath)
+  ) {
+    return false;
+  }
+  const relativePath = path.win32.relative(rootPath, candidatePath);
+  return (
+    relativePath === "" ||
+    (relativePath !== ".." &&
+      !relativePath.startsWith(`..${path.win32.sep}`) &&
+      !path.win32.isAbsolute(relativePath))
+  );
+}
+
+async function readSquirrelCompanyName() {
+  const packageMetadata = JSON.parse(
+    await readFile(path.join(repositoryRoot, "package.json"), "utf8"),
+  );
+  const companyName =
+    typeof packageMetadata.author === "string"
+      ? packageMetadata.author
+      : packageMetadata.author?.name;
+  assert(
+    typeof companyName === "string" && companyName.length > 0,
+    "package.json author must define the Windows shortcut company name.",
+  );
+  return companyName;
 }
 
 export function readPortableExecutableArchitecture(executable) {
@@ -290,29 +440,189 @@ async function findNamedEntry(root, expectedName, kind, maxDepth = 5) {
   return visit(root, maxDepth);
 }
 
+export async function findInstalledWindowsApplicationExecutable(
+  installRoot,
+  executableName,
+) {
+  const entries = await readdir(installRoot, { withFileTypes: true });
+  const candidates = [];
+  for (const entry of entries) {
+    if (
+      !entry.name.startsWith("app-") ||
+      !entry.isDirectory() ||
+      entry.isSymbolicLink()
+    ) {
+      continue;
+    }
+    const applicationRoot = path.join(installRoot, entry.name);
+    const executablePath = path.join(applicationRoot, executableName);
+    try {
+      const executable = await lstat(executablePath);
+      const archive = await lstat(
+        path.join(applicationRoot, "resources", "app.asar"),
+      );
+      if (
+        executable.isFile() &&
+        !executable.isSymbolicLink() &&
+        archive.isFile() &&
+        !archive.isSymbolicLink()
+      ) {
+        candidates.push(executablePath);
+      }
+    } catch (error) {
+      if (error?.code !== "ENOENT") {
+        throw error;
+      }
+    }
+  }
+  assert.equal(
+    candidates.length,
+    1,
+    `Expected exactly one versioned installed application executable, found ${candidates.length}: ${candidates.join(", ")}`,
+  );
+  return candidates[0];
+}
+
+async function inspectSquirrelShortcut(shortcut) {
+  try {
+    const details = await lstat(shortcut.path);
+    return {
+      ...shortcut,
+      exists: true,
+      regularFile: details.isFile() && !details.isSymbolicLink(),
+    };
+  } catch (error) {
+    if (error?.code === "ENOENT") {
+      return { ...shortcut, exists: false, regularFile: false };
+    }
+    throw error;
+  }
+}
+
+async function waitForSquirrelShortcuts(
+  expectedShortcuts,
+  timeoutMilliseconds = 15_000,
+) {
+  const deadline = Date.now() + timeoutMilliseconds;
+  let states = [];
+  while (Date.now() < deadline) {
+    states = await Promise.all(expectedShortcuts.map(inspectSquirrelShortcut));
+    const unsafe = states.find(
+      (shortcut) => shortcut.exists && !shortcut.regularFile,
+    );
+    if (unsafe) {
+      throw new Error(
+        `Squirrel created ${unsafe.label} as something other than a regular file: ${unsafe.path}`,
+      );
+    }
+    if (states.every((shortcut) => shortcut.regularFile)) {
+      return expectedShortcuts;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+  throw new Error(
+    `Squirrel did not create both exact Windows shell shortcuts. ` +
+      states
+        .map(({ label, path: shortcutPath, exists, regularFile }) =>
+          `${label} ${shortcutPath} exists=${exists} regularFile=${regularFile}`,
+        )
+        .join("; "),
+  );
+}
+
+export async function waitForSquirrelUpdateExecutable(
+  localAppData,
+  {
+    timeoutMilliseconds = 15_000,
+    pollMilliseconds = 150,
+    inspectPath = lstat,
+    pause = (milliseconds) =>
+      new Promise((resolve) => setTimeout(resolve, milliseconds)),
+  } = {},
+) {
+  const expectedPath = path.win32.join(
+    localAppData,
+    SQUIRREL_MAKER_NAME,
+    "Update.exe",
+  );
+  const deadline = Date.now() + timeoutMilliseconds;
+  do {
+    try {
+      const details = await inspectPath(expectedPath);
+      assert(
+        details.isFile() && !details.isSymbolicLink(),
+        `The installed Squirrel updater is not a regular file: ${expectedPath}`,
+      );
+      return expectedPath;
+    } catch (error) {
+      if (error?.code !== "ENOENT") {
+        throw error;
+      }
+    }
+    if (Date.now() >= deadline) {
+      return undefined;
+    }
+    await pause(pollMilliseconds);
+  } while (true);
+}
+
 export function getSquirrelUninstallArtifacts({
   executablePath,
-  shortcutPath,
+  shortcutPaths,
   updateExecutable,
 }) {
   const installRoot = path.dirname(updateExecutable);
   return [
-    { label: "application executable", path: executablePath },
-    { label: "Start Menu shortcut", path: shortcutPath },
+    ...(executablePath
+      ? [{ label: "application executable", path: executablePath }]
+      : []),
+    ...shortcutPaths,
     { label: "Squirrel Update.exe", path: updateExecutable },
     {
       label: "Squirrel package cache",
       path: path.join(installRoot, "packages"),
     },
-    { label: "isolated install root", path: installRoot },
+    {
+      allowedRemainingEntries: [".dead"],
+      label: "isolated install root contents",
+      path: installRoot,
+    },
   ];
+}
+
+function squirrelArtifactRemains(artifact) {
+  if (!existsSync(artifact.path)) {
+    return false;
+  }
+  if (!artifact.allowedRemainingEntries) {
+    return true;
+  }
+  try {
+    const root = lstatSync(artifact.path);
+    if (!root.isDirectory() || root.isSymbolicLink()) {
+      return true;
+    }
+    const allowed = new Set(artifact.allowedRemainingEntries);
+    const entries = readdirSync(artifact.path, { withFileTypes: true });
+    return (
+      entries.length !== allowed.size ||
+      entries.some(
+        (entry) =>
+          !allowed.has(entry.name) ||
+          !entry.isFile() ||
+          entry.isSymbolicLink(),
+      )
+    );
+  } catch {
+    return true;
+  }
 }
 
 export function getRemainingSquirrelUninstallArtifacts(
   artifacts,
-  pathExists = existsSync,
+  artifactRemains = squirrelArtifactRemains,
 ) {
-  return artifacts.filter((artifact) => pathExists(artifact.path));
+  return artifacts.filter(artifactRemains);
 }
 
 async function waitForRemoval(artifacts, timeoutMilliseconds = 30_000) {
@@ -329,6 +639,288 @@ async function waitForRemoval(artifacts, timeoutMilliseconds = 30_000) {
       .map((artifact) => `${artifact.label}: ${artifact.path}`)
       .join(", ")}`,
   );
+}
+
+export async function runCleanupSteps(steps) {
+  const errors = [];
+  for (const step of steps) {
+    try {
+      await step();
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  if (errors.length === 1) {
+    throw errors[0];
+  }
+  if (errors.length > 1) {
+    throw new AggregateError(errors, "Multiple cleanup steps failed.");
+  }
+}
+
+export async function runWithFallbackPreservingFailure(
+  primaryOperation,
+  fallbackOperation,
+) {
+  try {
+    return await primaryOperation();
+  } catch (primaryError) {
+    try {
+      await fallbackOperation();
+    } catch (fallbackError) {
+      throw new AggregateError(
+        [primaryError, fallbackError],
+        "The primary cleanup and its ownership-checked fallback both failed.",
+      );
+    }
+    throw primaryError;
+  }
+}
+
+export function createAtMostOnceAsync(operation) {
+  let operationPromise;
+  return () => {
+    operationPromise ??= Promise.resolve().then(operation);
+    return operationPromise;
+  };
+}
+
+async function assertCleanSquirrelPreinstallState(
+  shellState,
+  expectedShortcuts,
+  installRoot,
+) {
+  const shortcutStates = await Promise.all(
+    expectedShortcuts.map(inspectSquirrelShortcut),
+  );
+  const installRootState = await inspectSquirrelShortcut({
+    label: "isolated install root",
+    path: installRoot,
+  });
+  const collisions = [
+    ...shortcutStates.filter((shortcut) => shortcut.exists),
+    ...(installRootState.exists ? [installRootState] : []),
+  ];
+  if (shellState.uninstallRegistrationPresent || collisions.length > 0) {
+    const details = [
+      ...(shellState.uninstallRegistrationPresent
+        ? [`HKCU\\${SQUIRREL_UNINSTALL_REGISTRY_PATH}`]
+        : []),
+      ...collisions.map(({ path: collisionPath }) => collisionPath),
+    ];
+    throw new Error(
+      `Packaged smoke will not overwrite an existing HTML Writer installation: ${details.join(", ")}`,
+    );
+  }
+}
+
+async function waitForSquirrelExternalStateRemoval(
+  expectedShortcuts,
+  timeoutMilliseconds = 30_000,
+) {
+  const deadline = Date.now() + timeoutMilliseconds;
+  let shellState;
+  let shortcutStates = [];
+  while (Date.now() < deadline) {
+    shellState = await resolveWindowsShellState();
+    shortcutStates = await Promise.all(
+      expectedShortcuts.map(inspectSquirrelShortcut),
+    );
+    if (
+      !shellState.uninstallRegistrationPresent &&
+      shortcutStates.every((shortcut) => !shortcut.exists)
+    ) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+  throw new Error(
+    `The Squirrel uninstall left Windows shell state behind: ` +
+      JSON.stringify({
+        uninstallRegistrationPresent:
+          shellState?.uninstallRegistrationPresent ?? "unknown",
+        shortcutStates,
+      }),
+  );
+}
+
+async function removeDirectoryIfNewAndEmpty(directory, existedBefore) {
+  if (existedBefore) {
+    return;
+  }
+  try {
+    await rmdir(directory);
+  } catch (error) {
+    if (error?.code === "ENOENT") {
+      return;
+    }
+    if (error?.code === "ENOTEMPTY") {
+      throw new Error(
+        `A shell directory created during packaged smoke is not empty and was left untouched: ${directory}`,
+        { cause: error },
+      );
+    }
+    throw error;
+  }
+}
+
+async function removeNewEmptyTopLevelUninstallKey(existedBefore) {
+  if (existedBefore) {
+    return;
+  }
+  const command = [
+    "$ErrorActionPreference = 'Stop'",
+    "$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Uninstall')",
+    "try { $empty = $null -ne $key -and $key.SubKeyCount -eq 0 -and $key.ValueCount -eq 0 } finally { if ($null -ne $key) { $key.Dispose() } }",
+    "if ($empty) { [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey('Uninstall', $false) }",
+  ].join("; ");
+  await runWindowsPowerShell(command);
+  const shellState = await resolveWindowsShellState();
+  if (shellState.topLevelUninstallKeyPresent) {
+    throw new Error(
+      `HKCU\\Uninstall was absent before packaged smoke but remains ${
+        shellState.topLevelUninstallKeyEmpty ? "empty" : "non-empty"
+      }; it was left untouched unless safe empty-key deletion succeeded.`,
+    );
+  }
+}
+
+async function readSquirrelShortcutAppUserModelId(shortcutPath) {
+  const command = [
+    "$ErrorActionPreference = 'Stop'",
+    "$shortcut = Get-Item -LiteralPath $env:HTML_WRITER_SHORTCUT_PATH",
+    "$shell = New-Object -ComObject Shell.Application",
+    "$item = $shell.Namespace($shortcut.Directory.FullName).ParseName($shortcut.Name)",
+    "$item.ExtendedProperty('System.AppUserModel.ID')",
+  ].join("; ");
+  return (
+    await runWindowsPowerShell(command, {
+      HTML_WRITER_SHORTCUT_PATH: shortcutPath,
+    })
+  ).stdout.trim();
+}
+
+async function readSquirrelShortcutTarget(shortcutPath) {
+  const command = [
+    "$ErrorActionPreference = 'Stop'",
+    "$shell = New-Object -ComObject WScript.Shell",
+    "$shell.CreateShortcut($env:HTML_WRITER_SHORTCUT_PATH).TargetPath",
+  ].join("; ");
+  return (
+    await runWindowsPowerShell(command, {
+      HTML_WRITER_SHORTCUT_PATH: shortcutPath,
+    })
+  ).stdout.trim();
+}
+
+async function removeOwnedSquirrelShortcut(shortcut, installRoot) {
+  const state = await inspectSquirrelShortcut(shortcut);
+  if (!state.exists) {
+    return;
+  }
+  assert(
+    state.regularFile,
+    `Refusing to remove a non-file ${shortcut.label}: ${shortcut.path}`,
+  );
+  const targetPath = await readSquirrelShortcutTarget(shortcut.path);
+  assert(
+    windowsPathIsInside(installRoot, targetPath),
+    `Refusing to remove ${shortcut.label} because its target is outside the isolated install: ${targetPath}`,
+  );
+  await rm(shortcut.path, { force: true });
+}
+
+async function removeOwnedSquirrelRegistration(installRoot) {
+  const command = [
+    "$ErrorActionPreference = 'Stop'",
+    `$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('${SQUIRREL_UNINSTALL_REGISTRY_PATH}')`,
+    "if ($null -eq $key) { return }",
+    "try { $actual = [IO.Path]::GetFullPath([string]$key.GetValue('InstallLocation')).TrimEnd([char[]]'\\/') } finally { $key.Dispose() }",
+    "$expected = [IO.Path]::GetFullPath($env:HTML_WRITER_INSTALL_ROOT).TrimEnd([char[]]'\\/')",
+    "if (-not [StringComparer]::OrdinalIgnoreCase.Equals($actual, $expected)) { throw \"Refusing to remove an uninstall registration owned by $actual\" }",
+    `[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey('${SQUIRREL_UNINSTALL_REGISTRY_PATH}', $false)`,
+  ].join("; ");
+  await runWindowsPowerShell(command, {
+    HTML_WRITER_INSTALL_ROOT: installRoot,
+  });
+}
+
+async function removeOwnedSquirrelStateAfterUninstallFailure({
+  expectedShortcuts,
+  installRoot,
+  localAppData,
+}) {
+  assert(
+    windowsPathIsInside(localAppData, installRoot),
+    "The isolated Squirrel install root escaped its temporary local app data.",
+  );
+  await runCleanupSteps([
+    ...expectedShortcuts.map(
+      (shortcut) => () => removeOwnedSquirrelShortcut(shortcut, installRoot),
+    ),
+    () => removeOwnedSquirrelRegistration(installRoot),
+    () =>
+      rm(installRoot, {
+        force: true,
+        maxRetries: 10,
+        recursive: true,
+        retryDelay: 200,
+      }),
+  ]);
+}
+
+async function collectSquirrelFailureDiagnostics({
+  localAppData,
+  expectedShortcuts,
+  shellState,
+}) {
+  let observedShellState = shellState;
+  try {
+    observedShellState = await resolveWindowsShellState();
+  } catch {
+    // Preserve the original preparation failure even if diagnostics cannot refresh.
+  }
+  const shortcutState = await Promise.all(
+    expectedShortcuts.map(async (shortcut) => {
+      try {
+        return await inspectSquirrelShortcut(shortcut);
+      } catch (error) {
+        return { ...shortcut, inspectionError: String(error) };
+      }
+    }),
+  );
+  const setupLogPath = path.join(
+    localAppData,
+    "SquirrelTemp",
+    "SquirrelSetup.log",
+  );
+  let setupLogTail = "unavailable";
+  try {
+    const setupLog = await readFile(setupLogPath, "utf8");
+    setupLogTail = setupLog.slice(-12_000);
+  } catch {
+    // The installer may fail before creating its setup log.
+  }
+  return [
+    "Squirrel diagnostics:",
+    JSON.stringify(
+      {
+        localAppData,
+        uninstallRegistrationPresent:
+          observedShellState.uninstallRegistrationPresent,
+        topLevelUninstallKeyPresent:
+          observedShellState.topLevelUninstallKeyPresent,
+        topLevelUninstallKeyEmpty:
+          observedShellState.topLevelUninstallKeyEmpty,
+        shortcutState,
+        setupLogPath,
+      },
+      null,
+      2,
+    ),
+    "Squirrel setup log tail:",
+    setupLogTail,
+  ].join("\n");
 }
 
 export function createMacDmgMountLifecycle({ mountPoint, executeFile }) {
@@ -483,6 +1075,22 @@ async function prepareWindowsPortable({ artifact, manifest, temporaryRoot }) {
 }
 
 async function prepareWindowsInstaller({ artifact, manifest, temporaryRoot }) {
+  const shellState = await resolveWindowsShellState();
+  const companyName = await readSquirrelCompanyName();
+  const expectedShortcuts = getSquirrelShortcutPaths(
+    shellState,
+    manifest.product.name,
+    companyName,
+  );
+  const startMenuCompanyDirectory = path.dirname(expectedShortcuts[0].path);
+  const companyDirectoryExistedBefore = await lstat(startMenuCompanyDirectory)
+    .then(() => true)
+    .catch((error) => {
+      if (error?.code === "ENOENT") {
+        return false;
+      }
+      throw error;
+    });
   const profile = path.join(temporaryRoot, "profile");
   const localAppData = path.join(profile, "AppData", "Local");
   const roamingAppData = path.join(profile, "AppData", "Roaming");
@@ -492,6 +1100,12 @@ async function prepareWindowsInstaller({ artifact, manifest, temporaryRoot }) {
     mkdir(roamingAppData, { recursive: true }),
     mkdir(temp, { recursive: true }),
   ]);
+  const installRoot = path.join(localAppData, SQUIRREL_MAKER_NAME);
+  await assertCleanSquirrelPreinstallState(
+    shellState,
+    expectedShortcuts,
+    installRoot,
+  );
   const environment = {
     ...process.env,
     USERPROFILE: profile,
@@ -505,76 +1119,162 @@ async function prepareWindowsInstaller({ artifact, manifest, temporaryRoot }) {
     "NotSigned",
     "The preview Squirrel installer must be classified as unsigned.",
   );
-  await execFileAsync(artifact.path, ["--silent"], {
-    env: environment,
-    timeout: 120_000,
-  });
-  const executablePath = await findNamedEntry(
-    localAppData,
-    `${manifest.product.executableName}.exe`,
-    "file",
-    6,
-  );
-  assert(executablePath, "Squirrel did not install the application executable.");
-  const shortcut = await findNamedEntry(
-    path.join(roamingAppData, "Microsoft", "Windows", "Start Menu"),
-    `${manifest.product.name}.lnk`,
-    "file",
-    6,
-  ).catch(() => undefined);
-  assert(shortcut, "Squirrel did not create the HTML Writer Start Menu shortcut.");
-  const expectedAppUserModelId = `com.squirrel.HTMLWriter.${manifest.product.executableName}`;
-  const shortcutIdentityCommand = [
-    "$ErrorActionPreference = 'Stop'",
-    "$shortcut = Get-Item -LiteralPath $env:HTML_WRITER_SHORTCUT_PATH",
-    "$shell = New-Object -ComObject Shell.Application",
-    "$item = $shell.Namespace($shortcut.Directory.FullName).ParseName($shortcut.Name)",
-    "$item.ExtendedProperty('System.AppUserModel.ID')",
-  ].join("; ");
-  const shortcutAppUserModelId = (
-    await runWindowsPowerShell(shortcutIdentityCommand, {
-      HTML_WRITER_SHORTCUT_PATH: shortcut,
-    })
-  ).stdout.trim();
-  assert.equal(
-    shortcutAppUserModelId,
-    expectedAppUserModelId,
-    "The installed shortcut AUMID drifted from the runtime Squirrel identity.",
-  );
-  const updateExecutable = await findNamedEntry(
-    localAppData,
-    "Update.exe",
-    "file",
-    5,
-  );
-  assert(updateExecutable, "Squirrel did not install its update/uninstall executable.");
-  const uninstallArtifacts = getSquirrelUninstallArtifacts({
-    executablePath,
-    shortcutPath: shortcut,
-    updateExecutable,
-  });
-  await access(uninstallArtifacts[3].path).catch(() => {
-    throw new Error("Squirrel did not install its package cache.");
-  });
+  let installAttempted = false;
+  let executablePath;
+  let shortcutPaths = [];
+  let updateExecutable;
   const verificationResults = [
     "squirrel-installed",
     "installer-signature-class",
     "start-menu-shortcut",
+    "desktop-shortcut",
     "squirrel-aumid",
   ];
-  return {
-    executablePath,
-    launchEnvironment: environment,
-    verificationResults,
-    cleanup: async () => {
-      await execFileAsync(updateExecutable, ["--uninstall", "-s"], {
-        env: environment,
-        timeout: 120_000,
-      });
-      await waitForRemoval(uninstallArtifacts);
+
+  // Cleanup is deliberately at-most-once, including failures. Retrying a
+  // partly completed uninstall without a fresh ownership snapshot is unsafe.
+  const cleanup = createAtMostOnceAsync(async () => {
+    updateExecutable ??= await waitForSquirrelUpdateExecutable(localAppData);
+
+    if (!updateExecutable) {
+      const currentShellState = await resolveWindowsShellState();
+      const currentShortcutStates = await Promise.all(
+        expectedShortcuts.map(inspectSquirrelShortcut),
+      );
+      await runCleanupSteps([
+        async () => {
+          assert(
+            currentShortcutStates.every((shortcut) => !shortcut.exists) &&
+              !currentShellState.uninstallRegistrationPresent,
+            "Squirrel changed Windows shell state without installing Update.exe; automatic cleanup cannot proceed safely.",
+          );
+        },
+        () =>
+          removeDirectoryIfNewAndEmpty(
+            startMenuCompanyDirectory,
+            companyDirectoryExistedBefore,
+          ),
+        () =>
+          removeNewEmptyTopLevelUninstallKey(
+            shellState.topLevelUninstallKeyPresent,
+          ),
+      ]);
+      return;
+    }
+
+    const uninstallArtifacts = getSquirrelUninstallArtifacts({
+      executablePath,
+      shortcutPaths: expectedShortcuts,
+      updateExecutable,
+    });
+    await runCleanupSteps([
+      () =>
+        runWithFallbackPreservingFailure(
+          async () => {
+            await execFileAsync(updateExecutable, ["--uninstall", "-s"], {
+              env: environment,
+              timeout: 120_000,
+            });
+            await waitForRemoval(uninstallArtifacts);
+            await waitForSquirrelExternalStateRemoval(expectedShortcuts);
+          },
+          () =>
+            removeOwnedSquirrelStateAfterUninstallFailure({
+              expectedShortcuts,
+              installRoot,
+              localAppData,
+            }),
+        ),
+      () => waitForRemoval(uninstallArtifacts),
+      () => waitForSquirrelExternalStateRemoval(expectedShortcuts),
+      () =>
+        removeDirectoryIfNewAndEmpty(
+          startMenuCompanyDirectory,
+          companyDirectoryExistedBefore,
+        ),
+      () =>
+        removeNewEmptyTopLevelUninstallKey(
+          shellState.topLevelUninstallKeyPresent,
+        ),
+    ]);
+    if (!verificationResults.includes("squirrel-uninstalled")) {
       verificationResults.push("squirrel-uninstalled");
-    },
-  };
+    }
+  });
+
+  try {
+    installAttempted = true;
+    await execFileAsync(artifact.path, ["--silent"], {
+      env: environment,
+      timeout: 120_000,
+    });
+    updateExecutable = await waitForSquirrelUpdateExecutable(localAppData);
+    assert(
+      updateExecutable,
+      "Squirrel did not install its update/uninstall executable.",
+    );
+    executablePath = await findInstalledWindowsApplicationExecutable(
+      installRoot,
+      `${manifest.product.executableName}.exe`,
+    );
+    shortcutPaths = await waitForSquirrelShortcuts(expectedShortcuts);
+    const expectedAppUserModelId = getSquirrelAppUserModelId(
+      SQUIRREL_MAKER_NAME,
+      `${manifest.product.executableName}.exe`,
+    );
+    for (const shortcut of shortcutPaths) {
+      assert.equal(
+        await readSquirrelShortcutAppUserModelId(shortcut.path),
+        expectedAppUserModelId,
+        `The ${shortcut.label} AUMID drifted from the runtime Squirrel identity.`,
+      );
+    }
+    const installedShellState = await resolveWindowsShellState();
+    assert(
+      installedShellState.uninstallRegistrationPresent,
+      "Squirrel did not register HTML Writer for uninstall.",
+    );
+    const uninstallArtifacts = getSquirrelUninstallArtifacts({
+      executablePath,
+      shortcutPaths,
+      updateExecutable,
+    });
+    const packageCache = uninstallArtifacts.find(
+      (candidate) => candidate.label === "Squirrel package cache",
+    );
+    assert(packageCache, "The Squirrel package-cache proof is unavailable.");
+    await access(packageCache.path).catch(() => {
+      throw new Error("Squirrel did not install its package cache.");
+    });
+    return {
+      executablePath,
+      launchEnvironment: environment,
+      verificationResults,
+      cleanup,
+    };
+  } catch (preparationError) {
+    if (!installAttempted) {
+      throw preparationError;
+    }
+    const diagnostics = await collectSquirrelFailureDiagnostics({
+      localAppData,
+      expectedShortcuts,
+      shellState,
+    });
+    const diagnosedError = new Error(
+      `${preparationError instanceof Error ? preparationError.message : String(preparationError)}\n${diagnostics}`,
+      { cause: preparationError },
+    );
+    try {
+      await cleanup();
+    } catch (cleanupError) {
+      throw new AggregateError(
+        [diagnosedError, cleanupError],
+        "The Windows installer failed and its partial installation could not be cleaned up.",
+      );
+    }
+    throw diagnosedError;
+  }
 }
 
 export async function prepareReleaseArtifact(options) {

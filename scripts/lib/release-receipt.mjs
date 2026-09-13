@@ -29,6 +29,7 @@ export const REQUIRED_SQUIRREL_PACKAGE_VERIFICATIONS = Object.freeze([
   "installer-signature-class",
   "squirrel-installed",
   "start-menu-shortcut",
+  "desktop-shortcut",
   "squirrel-aumid",
   "squirrel-uninstalled",
 ]);

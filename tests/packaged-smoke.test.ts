@@ -1,8 +1,8 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 // Packaged-smoke helpers are plain Node ESM so CI runs the tested code.
 // @ts-expect-error Repository scripts intentionally have no declaration bundle.
@@ -12,15 +12,25 @@ import * as smokeResultModule from "../scripts/lib/smoke-result.mjs";
 
 const {
   assertPackagedPreviewVisibility,
+  createAtMostOnceAsync,
   createMacDmgMountLifecycle,
   createWindowsPowerShellInvocation,
+  findInstalledWindowsApplicationExecutable,
+  getSquirrelAppUserModelId,
+  getSquirrelShortcutPaths,
   getPackagedSmokeWindowSizes,
   getRemainingSquirrelUninstallArtifacts,
   getSquirrelUninstallArtifacts,
   lipoOutputMatchesTargetArchitecture,
+  parseWindowsShellState,
   parseSmokeArguments,
   prepareReleaseArtifact,
   readPortableExecutableArchitecture,
+  resolveWindowsShellState,
+  runCleanupSteps,
+  runWithFallbackPreservingFailure,
+  waitForSquirrelUpdateExecutable,
+  windowsPathIsInside,
 } = smokePackageModule;
 const {
   REQUIRED_SMOKE_BEHAVIORS,
@@ -128,9 +138,12 @@ describe("packaged smoke command contract", () => {
       expect.any(String),
     ]);
     expect(invocation.arguments.join(" ")).not.toContain(executablePath);
-    expect(
-      Buffer.from(invocation.arguments.at(-1), "base64").toString("utf16le"),
-    ).toBe(script);
+    const decodedCommand = Buffer.from(
+      invocation.arguments.at(-1),
+      "base64",
+    ).toString("utf16le");
+    expect(decodedCommand).toContain("UTF8Encoding");
+    expect(decodedCommand.endsWith(script)).toBe(true);
     expect(invocation.options.env.HTML_WRITER_EXECUTABLE_PATH).toBe(
       executablePath,
     );
@@ -142,6 +155,106 @@ describe("packaged smoke command contract", () => {
       ),
     ).toEqual([]);
     expect(invocation.options.windowsHide).toBe(true);
+  });
+
+  it("parses the real Windows shell folders independently of synthetic app data", () => {
+    const shellState = parseWindowsShellState(
+      JSON.stringify({
+        startMenuRoot:
+          "C:\\Users\\Runner Admin\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu",
+        desktopRoot: "C:\\Users\\Runner Admin\\Desktop",
+        uninstallRegistrationPresent: false,
+        topLevelUninstallKeyPresent: true,
+        topLevelUninstallKeyEmpty: false,
+      }),
+    );
+
+    expect(shellState).toEqual({
+      startMenuRoot:
+        "C:\\Users\\Runner Admin\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu",
+      desktopRoot: "C:\\Users\\Runner Admin\\Desktop",
+      uninstallRegistrationPresent: false,
+      topLevelUninstallKeyPresent: true,
+      topLevelUninstallKeyEmpty: false,
+    });
+    expect(() =>
+      parseWindowsShellState(
+        '{"startMenuRoot":"relative","desktopRoot":"","uninstallRegistrationPresent":false,"topLevelUninstallKeyPresent":false,"topLevelUninstallKeyEmpty":false}',
+      ),
+    ).toThrow(/absolute Windows path/i);
+    expect(() => parseWindowsShellState("not json")).toThrow(
+      /shell state/i,
+    );
+  });
+
+  it("resolves shell folders and registry state through module-free PowerShell", async () => {
+    let invokedCommand = "";
+    const state = await resolveWindowsShellState(async (command: string) => {
+      invokedCommand = command;
+      return {
+        stdout: JSON.stringify({
+          startMenuRoot: "C:\\Users\\Renée\\Start Menu",
+          desktopRoot: "C:\\Users\\Renée\\Desktop",
+          uninstallRegistrationPresent: true,
+          topLevelUninstallKeyPresent: true,
+          topLevelUninstallKeyEmpty: false,
+        }),
+      };
+    });
+
+    expect(invokedCommand).toContain("[Environment]::GetFolderPath");
+    expect(invokedCommand).toContain(
+      "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\HTMLWriter",
+    );
+    expect(state.desktopRoot).toBe("C:\\Users\\Renée\\Desktop");
+    expect(state.uninstallRegistrationPresent).toBe(true);
+  });
+
+  it("derives both Squirrel shortcut paths and its space-free identity", () => {
+    expect(
+      getSquirrelShortcutPaths(
+        {
+          startMenuRoot:
+            "C:\\Users\\Runner Admin\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu",
+          desktopRoot: "C:\\Users\\Runner Admin\\Desktop",
+          uninstallRegistrationPresent: false,
+          topLevelUninstallKeyPresent: false,
+          topLevelUninstallKeyEmpty: false,
+        },
+        "HTML Writer",
+        "Travis Masingale",
+      ),
+    ).toEqual([
+      {
+        label: "Start Menu shortcut",
+        path: "C:\\Users\\Runner Admin\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Travis Masingale\\HTML Writer.lnk",
+      },
+      {
+        label: "Desktop shortcut",
+        path: "C:\\Users\\Runner Admin\\Desktop\\HTML Writer.lnk",
+      },
+    ]);
+    expect(
+      getSquirrelAppUserModelId("HTMLWriter", "HTML Writer.exe"),
+    ).toBe("com.squirrel.HTMLWriter.HTMLWriter");
+    expect(
+      windowsPathIsInside(
+        "C:\\isolated\\HTMLWriter",
+        "c:\\isolated\\HTMLWriter\\app-0.2.0-beta.1\\HTML Writer.exe",
+      ),
+    ).toBe(true);
+    expect(
+      windowsPathIsInside(
+        "C:\\isolated\\HTMLWriter",
+        "C:\\isolated\\HTMLWriter-old\\HTML Writer.exe",
+      ),
+    ).toBe(false);
+    expect(
+      windowsPathIsInside(
+        "C:\\isolated\\HTMLWriter",
+        "D:\\isolated\\HTMLWriter\\HTML Writer.exe",
+      ),
+    ).toBe(false);
   });
 });
 
@@ -423,46 +536,183 @@ describe("macOS DMG lifecycle", () => {
 });
 
 describe("Squirrel uninstall proof", () => {
-  it("tracks every owned install artifact without checking unrelated parents", () => {
+  it("selects the versioned Electron executable instead of Squirrel stubs", async () => {
+    const temporaryDirectory = await mkdtemp(
+      path.join(os.tmpdir(), "html-writer-installed-app-"),
+    );
+    temporaryDirectories.push(temporaryDirectory);
+    const installRoot = path.join(temporaryDirectory, "HTMLWriter");
+    const applicationRoot = path.join(installRoot, "app-0.2.0-beta1");
+    await mkdir(path.join(applicationRoot, "resources"), { recursive: true });
+    await Promise.all([
+      writeFile(path.join(installRoot, "HTML Writer.exe"), "stub", "utf8"),
+      writeFile(
+        path.join(applicationRoot, "HTML Writer.exe"),
+        "electron",
+        "utf8",
+      ),
+      writeFile(
+        path.join(applicationRoot, "resources", "app.asar"),
+        "asar",
+        "utf8",
+      ),
+    ]);
+
+    await expect(
+      findInstalledWindowsApplicationExecutable(
+        installRoot,
+        "HTML Writer.exe",
+      ),
+    ).resolves.toBe(path.join(applicationRoot, "HTML Writer.exe"));
+  });
+
+  it("runs an ownership-checked fallback but preserves the uninstall failure", async () => {
+    const uninstallError = new Error("Squirrel uninstall failed");
+    const fallback = vi.fn(async () => undefined);
+
+    await expect(
+      runWithFallbackPreservingFailure(
+        async () => {
+          throw uninstallError;
+        },
+        fallback,
+      ),
+    ).rejects.toBe(uninstallError);
+    expect(fallback).toHaveBeenCalledOnce();
+
+    const fallbackError = new Error("ownership check failed");
+    await expect(
+      runWithFallbackPreservingFailure(
+        async () => {
+          throw uninstallError;
+        },
+        async () => {
+          throw fallbackError;
+        },
+      ),
+    ).rejects.toMatchObject({ errors: [uninstallError, fallbackError] });
+  });
+
+  it("runs cleanup at most once, including concurrent calls", async () => {
+    let calls = 0;
+    const cleanup = createAtMostOnceAsync(async () => {
+      calls += 1;
+      return "clean";
+    });
+
+    await expect(Promise.all([cleanup(), cleanup(), cleanup()])).resolves.toEqual(
+      ["clean", "clean", "clean"],
+    );
+    await expect(cleanup()).resolves.toBe("clean");
+    expect(calls).toBe(1);
+  });
+
+  it("reconciles a delayed Update.exe after a failed installer process", async () => {
+    let attempts = 0;
+    const inspectedPaths: string[] = [];
+    const updateExecutable = await waitForSquirrelUpdateExecutable(
+      "C:\\isolated-local-app-data",
+      {
+        timeoutMilliseconds: 100,
+        pollMilliseconds: 0,
+        inspectPath: async (candidate: string) => {
+          inspectedPaths.push(candidate);
+          attempts += 1;
+          if (attempts < 3) {
+            throw Object.assign(new Error("not installed yet"), {
+              code: "ENOENT",
+            });
+          }
+          return {
+            isFile: () => true,
+            isSymbolicLink: () => false,
+          };
+        },
+        pause: async () => undefined,
+      },
+    );
+
+    expect(updateExecutable).toBe(
+      "C:\\isolated-local-app-data\\HTMLWriter\\Update.exe",
+    );
+    expect(attempts).toBe(3);
+    expect(new Set(inspectedPaths)).toEqual(
+      new Set([
+        "C:\\isolated-local-app-data\\HTMLWriter\\Update.exe",
+      ]),
+    );
+    expect(inspectedPaths).not.toContain(
+      "C:\\isolated-local-app-data\\SquirrelTemp\\Update.exe",
+    );
+  });
+
+  it("runs every cleanup step and preserves all failures", async () => {
+    const operations: string[] = [];
+    const first = new Error("uninstall failed");
+    const second = new Error("registry cleanup failed");
+
+    await expect(
+      runCleanupSteps([
+        async () => {
+          operations.push("uninstall");
+          throw first;
+        },
+        async () => {
+          operations.push("shortcuts");
+        },
+        async () => {
+          operations.push("registry");
+          throw second;
+        },
+      ]),
+    ).rejects.toMatchObject({ errors: [first, second] });
+    expect(operations).toEqual(["uninstall", "shortcuts", "registry"]);
+  });
+
+  it("tracks both shell shortcuts and every owned install artifact", () => {
     const installRoot = path.join("profile", "AppData", "Local", "HTMLWriter");
     const executablePath = path.join(
       installRoot,
       "app-0.2.0-beta.1",
       "HTML Writer.exe",
     );
-    const shortcutPath = path.join(
-      "profile",
-      "AppData",
-      "Roaming",
-      "Microsoft",
-      "Windows",
-      "Start Menu",
-      "Programs",
-      "HTML Writer.lnk",
-    );
+    const shortcutPaths = [
+      {
+        label: "Start Menu shortcut",
+        path: path.join("real-profile", "Start Menu", "HTML Writer.lnk"),
+      },
+      {
+        label: "Desktop shortcut",
+        path: path.join("real-profile", "Desktop", "HTML Writer.lnk"),
+      },
+    ];
     const updateExecutable = path.join(installRoot, "Update.exe");
     const artifacts = getSquirrelUninstallArtifacts({
       executablePath,
-      shortcutPath,
+      shortcutPaths,
       updateExecutable,
     });
 
     expect(artifacts).toEqual([
       { label: "application executable", path: executablePath },
-      { label: "Start Menu shortcut", path: shortcutPath },
+      ...shortcutPaths,
       { label: "Squirrel Update.exe", path: updateExecutable },
       {
         label: "Squirrel package cache",
         path: path.join(installRoot, "packages"),
       },
-      { label: "isolated install root", path: installRoot },
+      {
+        allowedRemainingEntries: [".dead"],
+        label: "isolated install root contents",
+        path: installRoot,
+      },
     ]);
 
     const unrelatedParent = path.dirname(installRoot);
     expect(
       getRemainingSquirrelUninstallArtifacts(
         artifacts,
-        (candidate: string) => candidate === unrelatedParent,
+        (candidate: { path: string }) => candidate.path === unrelatedParent,
       ),
     ).toEqual([]);
 
@@ -470,9 +720,81 @@ describe("Squirrel uninstall proof", () => {
       expect(
         getRemainingSquirrelUninstallArtifacts(
           artifacts,
-          (candidate: string) => candidate === artifact.path,
+          (candidate: { path: string }) => candidate.path === artifact.path,
         ),
       ).toEqual([artifact]);
     }
+  });
+
+  it("accepts an absent root or exactly Squirrel's regular .dead tombstone", async () => {
+    const temporaryDirectory = await mkdtemp(
+      path.join(os.tmpdir(), "html-writer-squirrel-state-"),
+    );
+    temporaryDirectories.push(temporaryDirectory);
+    const installRoot = path.join(temporaryDirectory, "HTMLWriter");
+    await mkdir(installRoot);
+    const artifacts = [
+      {
+        allowedRemainingEntries: [".dead"],
+        label: "isolated install root contents",
+        path: installRoot,
+      },
+    ];
+
+    expect(getRemainingSquirrelUninstallArtifacts(artifacts)).toEqual(
+      artifacts,
+    );
+    await writeFile(path.join(installRoot, ".dead"), "", "utf8");
+    expect(getRemainingSquirrelUninstallArtifacts(artifacts)).toEqual([]);
+    await mkdir(path.join(installRoot, "app-0.2.0-beta.1"));
+    expect(getRemainingSquirrelUninstallArtifacts(artifacts)).toEqual(
+      artifacts,
+    );
+    await rm(installRoot, { recursive: true });
+    expect(getRemainingSquirrelUninstallArtifacts(artifacts)).toEqual([]);
+  });
+
+  it("can prove cleanup after a partial install without a discovered app executable", () => {
+    const updateExecutable = path.join(
+      "profile",
+      "AppData",
+      "Local",
+      "HTMLWriter",
+      "Update.exe",
+    );
+    const artifacts = getSquirrelUninstallArtifacts({
+      executablePath: undefined,
+      shortcutPaths: [],
+      updateExecutable,
+    });
+
+    expect(artifacts.some((artifact: { path?: string }) => !artifact.path)).toBe(
+      false,
+    );
+    expect(artifacts.map((artifact: { label: string }) => artifact.label)).toEqual([
+      "Squirrel Update.exe",
+      "Squirrel package cache",
+      "isolated install root contents",
+    ]);
+  });
+
+  it("rejects a .dead directory instead of treating it as a tombstone", async () => {
+    const temporaryDirectory = await mkdtemp(
+      path.join(os.tmpdir(), "html-writer-squirrel-dead-directory-"),
+    );
+    temporaryDirectories.push(temporaryDirectory);
+    const installRoot = path.join(temporaryDirectory, "HTMLWriter");
+    await mkdir(path.join(installRoot, ".dead"), { recursive: true });
+    const artifacts = [
+      {
+        allowedRemainingEntries: [".dead"],
+        label: "isolated install root contents",
+        path: installRoot,
+      },
+    ];
+
+    expect(getRemainingSquirrelUninstallArtifacts(artifacts)).toEqual(
+      artifacts,
+    );
   });
 });
