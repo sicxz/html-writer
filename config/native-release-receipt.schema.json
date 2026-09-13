@@ -1,7 +1,191 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/sicxz/html-writer/blob/main/config/native-release-receipt.schema.json",
+  "$id": "https://raw.githubusercontent.com/sicxz/html-writer/main/config/native-release-receipt.schema.json",
   "title": "HTML Writer native release receipt",
+  "$defs": {
+    "behaviorId": {
+      "enum": [
+        "package-inspection",
+        "direct-file-isolation",
+        "preview",
+        "edit",
+        "find-replace",
+        "formatting",
+        "save",
+        "backup",
+        "script-blocking",
+        "popup-blocking",
+        "permission-blocking",
+        "unsafe-link-blocking",
+        "pdf-export",
+        "markdown-export",
+        "markdown-import",
+        "restart-persistence"
+      ]
+    },
+    "artifactBase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "fileName",
+        "sha256",
+        "sizeBytes",
+        "signingClass",
+        "smokeStatus",
+        "verificationResults"
+      ],
+      "properties": {
+        "kind": { "enum": ["dmg", "zip", "squirrel"] },
+        "fileName": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]+$"
+        },
+        "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "sizeBytes": { "type": "integer", "minimum": 1 },
+        "signingClass": { "enum": ["ad-hoc", "unsigned"] },
+        "smokeStatus": { "const": "passed" },
+        "verificationResults": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "dmgArtifact": {
+      "allOf": [
+        { "$ref": "#/$defs/artifactBase" },
+        {
+          "properties": {
+            "kind": { "const": "dmg" },
+            "signingClass": { "const": "ad-hoc" },
+            "verificationResults": {
+              "minItems": 14,
+              "maxItems": 14,
+              "items": {
+                "enum": [
+                  "artifact-digest",
+                  "canonical-name",
+                  "architecture",
+                  "version",
+                  "application-id",
+                  "resources",
+                  "licenses",
+                  "runtime-notices",
+                  "fuses",
+                  "signature-class",
+                  "dmg-checksum",
+                  "dmg-mounted-readonly",
+                  "exact-package-launch",
+                  "behavior-suite"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "macZipArtifact": {
+      "allOf": [
+        { "$ref": "#/$defs/artifactBase" },
+        {
+          "properties": {
+            "kind": { "const": "zip" },
+            "signingClass": { "const": "ad-hoc" },
+            "verificationResults": {
+              "minItems": 14,
+              "maxItems": 14,
+              "items": {
+                "enum": [
+                  "artifact-digest",
+                  "canonical-name",
+                  "architecture",
+                  "version",
+                  "application-id",
+                  "resources",
+                  "licenses",
+                  "runtime-notices",
+                  "fuses",
+                  "signature-class",
+                  "archive-metadata",
+                  "zip-extraction",
+                  "exact-package-launch",
+                  "behavior-suite"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "windowsZipArtifact": {
+      "allOf": [
+        { "$ref": "#/$defs/artifactBase" },
+        {
+          "properties": {
+            "kind": { "const": "zip" },
+            "signingClass": { "const": "unsigned" },
+            "verificationResults": {
+              "minItems": 13,
+              "maxItems": 13,
+              "items": {
+                "enum": [
+                  "artifact-digest",
+                  "canonical-name",
+                  "architecture",
+                  "version",
+                  "resources",
+                  "licenses",
+                  "runtime-notices",
+                  "fuses",
+                  "signature-class",
+                  "archive-metadata",
+                  "zip-extraction",
+                  "exact-package-launch",
+                  "behavior-suite"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "squirrelArtifact": {
+      "allOf": [
+        { "$ref": "#/$defs/artifactBase" },
+        {
+          "properties": {
+            "kind": { "const": "squirrel" },
+            "signingClass": { "const": "unsigned" },
+            "verificationResults": {
+              "minItems": 16,
+              "maxItems": 16,
+              "items": {
+                "enum": [
+                  "artifact-digest",
+                  "canonical-name",
+                  "architecture",
+                  "version",
+                  "resources",
+                  "licenses",
+                  "runtime-notices",
+                  "fuses",
+                  "signature-class",
+                  "installer-signature-class",
+                  "squirrel-installed",
+                  "start-menu-shortcut",
+                  "squirrel-aumid",
+                  "squirrel-uninstalled",
+                  "exact-package-launch",
+                  "behavior-suite"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -39,15 +223,41 @@
       }
     },
     "target": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["id", "platform", "arch", "signingClass"],
-      "properties": {
-        "id": { "enum": ["darwin-arm64", "darwin-x64", "win32-x64"] },
-        "platform": { "enum": ["darwin", "win32"] },
-        "arch": { "enum": ["arm64", "x64"] },
-        "signingClass": { "enum": ["ad-hoc", "unsigned"] }
-      }
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "platform", "arch", "signingClass"],
+          "properties": {
+            "id": { "const": "darwin-arm64" },
+            "platform": { "const": "darwin" },
+            "arch": { "const": "arm64" },
+            "signingClass": { "const": "ad-hoc" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "platform", "arch", "signingClass"],
+          "properties": {
+            "id": { "const": "darwin-x64" },
+            "platform": { "const": "darwin" },
+            "arch": { "const": "x64" },
+            "signingClass": { "const": "ad-hoc" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "platform", "arch", "signingClass"],
+          "properties": {
+            "id": { "const": "win32-x64" },
+            "platform": { "const": "win32" },
+            "arch": { "const": "x64" },
+            "signingClass": { "const": "unsigned" }
+          }
+        }
+      ]
     },
     "build": {
       "type": "object",
@@ -68,7 +278,10 @@
         "runnerOs": { "type": "string", "minLength": 1 },
         "nodeVersion": { "type": "string", "minLength": 1 },
         "electronVersion": { "type": "string", "minLength": 1 },
-        "electronForgeVersion": { "type": "string", "minLength": 1 }
+        "electronForgeVersion": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?$"
+        }
       }
     },
     "smoke": {
@@ -80,8 +293,9 @@
         "completedBehaviors": {
           "type": "array",
           "minItems": 16,
+          "maxItems": 16,
           "uniqueItems": true,
-          "items": { "type": "string", "minLength": 1 }
+          "items": { "$ref": "#/$defs/behaviorId" }
         }
       }
     },
@@ -90,33 +304,62 @@
       "minItems": 2,
       "maxItems": 2,
       "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "kind",
-          "fileName",
-          "sha256",
-          "sizeBytes",
-          "signingClass",
-          "smokeStatus",
-          "verificationResults"
-        ],
+        "oneOf": [
+          { "$ref": "#/$defs/dmgArtifact" },
+          { "$ref": "#/$defs/macZipArtifact" },
+          { "$ref": "#/$defs/windowsZipArtifact" },
+          { "$ref": "#/$defs/squirrelArtifact" }
+        ]
+      }
+    },
+    "createdAt": { "type": "string", "format": "date-time" }
+  },
+  "allOf": [
+    {
+      "if": {
         "properties": {
-          "kind": { "enum": ["dmg", "zip", "squirrel"] },
-          "fileName": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]+$" },
-          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
-          "sizeBytes": { "type": "integer", "minimum": 1 },
-          "signingClass": { "enum": ["ad-hoc", "unsigned"] },
-          "smokeStatus": { "const": "passed" },
-          "verificationResults": {
-            "type": "array",
-            "minItems": 11,
-            "uniqueItems": true,
-            "items": { "type": "string", "minLength": 1 }
+          "target": {
+            "properties": {
+              "id": { "enum": ["darwin-arm64", "darwin-x64"] }
+            },
+            "required": ["id"]
+          }
+        },
+        "required": ["target"]
+      },
+      "then": {
+        "properties": {
+          "artifacts": {
+            "prefixItems": [
+              { "$ref": "#/$defs/dmgArtifact" },
+              { "$ref": "#/$defs/macZipArtifact" }
+            ],
+            "items": false
           }
         }
       }
     },
-    "createdAt": { "type": "string", "format": "date-time" }
-  }
+    {
+      "if": {
+        "properties": {
+          "target": {
+            "properties": { "id": { "const": "win32-x64" } },
+            "required": ["id"]
+          }
+        },
+        "required": ["target"]
+      },
+      "then": {
+        "properties": {
+          "artifacts": {
+            "prefixItems": [
+              { "$ref": "#/$defs/squirrelArtifact" },
+              { "$ref": "#/$defs/windowsZipArtifact" }
+            ],
+            "items": false
+          }
+        }
+      }
+    }
+  ]
 }

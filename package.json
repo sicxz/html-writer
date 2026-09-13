@@ -45,7 +45,7 @@
     "audit:production": "npm audit --omit=dev --audit-level=high",
     "audit:build": "node scripts/audit-build.mjs",
     "assets:verify": "node scripts/verify-brand-assets.mjs",
-    "release:preflight": "node scripts/release-preflight.mjs"
+    "release:preflight": "npm run release:resources && node scripts/release-preflight.mjs"
   },
   "engines": {
     "node": ">=22.12.0"
@@ -78,6 +78,8 @@
     "@electron-forge/shared-types": "^7.11.2",
     "@electron/fuses": "^1.8.0",
     "@types/node": "^22.17.0",
+    "ajv": "8.20.0",
+    "ajv-formats": "2.1.1",
     "css-loader": "^7.1.2",
     "electron": "44.3.0",
     "style-loader": "^4.0.0",

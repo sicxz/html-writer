@@ -22,6 +22,11 @@ import { verifyReleaseZip } from "./artifact-finalizer.mjs";
 
 const execFileAsync = promisify(execFile);
 const EXPECTED_FUSE_WIRE = "010011001";
+const MAC_HDIUTIL_TIMEOUTS = Object.freeze({
+  verify: 120_000,
+  attach: 120_000,
+  detach: 30_000,
+});
 const repositoryRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
@@ -116,6 +121,26 @@ export async function sha256File(filePath) {
   return digest.digest("hex");
 }
 
+export function assertPackagedPreviewVisibility({
+  platform,
+  screenLocked,
+  shellVisibility,
+  documentVisibility,
+}) {
+  const fullyVisible =
+    shellVisibility === "visible" && documentVisibility === "visible";
+  const lockedMacWaiver = platform === "darwin" && screenLocked === true;
+  assert(
+    fullyVisible || lockedMacWaiver,
+    `The packaged application was not fully visible after the foreground retry ` +
+      `(shell: ${shellVisibility}, document: ${documentVisibility}).`,
+  );
+  return {
+    fullyVisible,
+    waivedForLockedMac: !fullyVisible && lockedMacWaiver,
+  };
+}
+
 export async function resolveReleaseArtifacts(manifest, targetId, artifactDirectory) {
   const target = getReleaseTarget(manifest, targetId);
   const resolved = [];
@@ -155,18 +180,87 @@ async function findNamedEntry(root, expectedName, kind, maxDepth = 5) {
   return visit(root, maxDepth);
 }
 
-async function waitForRemoval(paths, timeoutMilliseconds = 30_000) {
+export function getSquirrelUninstallArtifacts({
+  executablePath,
+  shortcutPath,
+  updateExecutable,
+}) {
+  const installRoot = path.dirname(updateExecutable);
+  return [
+    { label: "application executable", path: executablePath },
+    { label: "Start Menu shortcut", path: shortcutPath },
+    { label: "Squirrel Update.exe", path: updateExecutable },
+    {
+      label: "Squirrel package cache",
+      path: path.join(installRoot, "packages"),
+    },
+    { label: "isolated install root", path: installRoot },
+  ];
+}
+
+export function getRemainingSquirrelUninstallArtifacts(
+  artifacts,
+  pathExists = existsSync,
+) {
+  return artifacts.filter((artifact) => pathExists(artifact.path));
+}
+
+async function waitForRemoval(artifacts, timeoutMilliseconds = 30_000) {
   const deadline = Date.now() + timeoutMilliseconds;
   while (Date.now() < deadline) {
-    if (paths.every((candidate) => !existsSync(candidate))) {
+    if (getRemainingSquirrelUninstallArtifacts(artifacts).length === 0) {
       return;
     }
     await new Promise((resolve) => setTimeout(resolve, 150));
   }
-  const remaining = paths.filter(existsSync);
+  const remaining = getRemainingSquirrelUninstallArtifacts(artifacts);
   throw new Error(
-    `The Squirrel uninstall left installed state behind: ${remaining.join(", ")}`,
+    `The Squirrel uninstall left installed state behind: ${remaining
+      .map((artifact) => `${artifact.label}: ${artifact.path}`)
+      .join(", ")}`,
   );
+}
+
+export function createMacDmgMountLifecycle({ mountPoint, executeFile }) {
+  let detachRequired = false;
+  let cleanupPromise;
+
+  return {
+    verify(artifactPath) {
+      return executeFile(
+        "/usr/bin/hdiutil",
+        ["verify", artifactPath],
+        { timeout: MAC_HDIUTIL_TIMEOUTS.verify },
+      );
+    },
+    async attach(artifactPath) {
+      // A timed-out or failed attach can still leave a mount behind.
+      detachRequired = true;
+      await executeFile(
+        "/usr/bin/hdiutil",
+        [
+          "attach",
+          artifactPath,
+          "-readonly",
+          "-nobrowse",
+          "-mountpoint",
+          mountPoint,
+        ],
+        { timeout: MAC_HDIUTIL_TIMEOUTS.attach },
+      );
+    },
+    cleanup() {
+      if (!detachRequired) {
+        return Promise.resolve();
+      }
+      cleanupPromise ??= executeFile(
+        "/usr/bin/hdiutil",
+        ["detach", mountPoint, "-force"],
+        { timeout: MAC_HDIUTIL_TIMEOUTS.detach },
+      ).then(() => undefined);
+      return cleanupPromise;
+    },
+  };
 }
 
 async function extractZip(artifactPath, destination) {
@@ -200,7 +294,14 @@ async function extractZip(artifactPath, destination) {
   throw new Error(`ZIP smoke is unsupported on ${process.platform}.`);
 }
 
-async function prepareMacArtifact({ artifact, manifest, temporaryRoot }) {
+async function prepareMacArtifact({
+  artifact,
+  manifest,
+  temporaryRoot,
+  executeFile = execFileAsync,
+  makeDirectory = mkdir,
+  ensureAccess = access,
+}) {
   if (artifact.kind === "zip") {
     const extracted = path.join(temporaryRoot, "zip");
     await extractZip(artifact.path, extracted);
@@ -226,31 +327,38 @@ async function prepareMacArtifact({ artifact, manifest, temporaryRoot }) {
     throw new Error(`Unsupported macOS artifact kind ${artifact.kind}.`);
   }
   const mountPoint = path.join(temporaryRoot, "dmg");
-  await mkdir(mountPoint, { recursive: true });
-  await execFileAsync("/usr/bin/hdiutil", ["verify", artifact.path]);
-  await execFileAsync("/usr/bin/hdiutil", [
-    "attach",
-    artifact.path,
-    "-readonly",
-    "-nobrowse",
-    "-mountpoint",
+  await makeDirectory(mountPoint, { recursive: true });
+  const mountLifecycle = createMacDmgMountLifecycle({
     mountPoint,
-  ]);
-  const appPath = path.join(mountPoint, `${manifest.product.name}.app`);
-  await access(appPath);
-  return {
-    appPath,
-    executablePath: path.join(
+    executeFile,
+  });
+  try {
+    await mountLifecycle.verify(artifact.path);
+    await mountLifecycle.attach(artifact.path);
+    const appPath = path.join(mountPoint, `${manifest.product.name}.app`);
+    await ensureAccess(appPath);
+    return {
       appPath,
-      "Contents",
-      "MacOS",
-      manifest.product.executableName,
-    ),
-    verificationResults: ["dmg-checksum", "dmg-mounted-readonly"],
-    cleanup: async () => {
-      await execFileAsync("/usr/bin/hdiutil", ["detach", mountPoint, "-force"]);
-    },
-  };
+      executablePath: path.join(
+        appPath,
+        "Contents",
+        "MacOS",
+        manifest.product.executableName,
+      ),
+      verificationResults: ["dmg-checksum", "dmg-mounted-readonly"],
+      cleanup: mountLifecycle.cleanup,
+    };
+  } catch (preparationError) {
+    try {
+      await mountLifecycle.cleanup();
+    } catch (cleanupError) {
+      throw new AggregateError(
+        [preparationError, cleanupError],
+        "The macOS DMG could not be prepared or detached cleanly.",
+      );
+    }
+    throw preparationError;
+  }
 }
 
 async function prepareWindowsPortable({ artifact, manifest, temporaryRoot }) {
@@ -340,6 +448,14 @@ async function prepareWindowsInstaller({ artifact, manifest, temporaryRoot }) {
     5,
   );
   assert(updateExecutable, "Squirrel did not install its update/uninstall executable.");
+  const uninstallArtifacts = getSquirrelUninstallArtifacts({
+    executablePath,
+    shortcutPath: shortcut,
+    updateExecutable,
+  });
+  await access(uninstallArtifacts[3].path).catch(() => {
+    throw new Error("Squirrel did not install its package cache.");
+  });
   const verificationResults = [
     "squirrel-installed",
     "installer-signature-class",
@@ -355,7 +471,7 @@ async function prepareWindowsInstaller({ artifact, manifest, temporaryRoot }) {
         env: environment,
         timeout: 120_000,
       });
-      await waitForRemoval([executablePath, shortcut]);
+      await waitForRemoval(uninstallArtifacts);
       verificationResults.push("squirrel-uninstalled");
     },
   };

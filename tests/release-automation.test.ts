@@ -10,6 +10,8 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
+import Ajv2020 from "ajv/dist/2020.js";
+import addFormats from "ajv-formats";
 import { afterEach, describe, expect, it } from "vitest";
 
 // Release helpers are Node ESM so workflows and tests exercise the same code.
@@ -51,6 +53,7 @@ const {
   expectedReleaseBundleNames,
   generateCycloneDxSbom,
   generateDependencyInventory,
+  validateAggregateReceipt,
   validateDraftReleaseState,
   verifyReleaseBundle,
 } = releaseBundleModule;
@@ -58,11 +61,12 @@ const { validateReleaseCandidate } = releaseCandidateModule;
 const { loadReleaseManifest } = releaseManifestModule;
 const {
   createNativeReleaseReceipt,
+  hashFile,
   nativeReceiptFileName,
-  REQUIRED_PACKAGE_VERIFICATIONS,
-  REQUIRED_SQUIRREL_PACKAGE_VERIFICATIONS,
   REQUIRED_SMOKE_BEHAVIORS,
+  requiredPackageVerificationResults,
   validatePackagedSmokeResult,
+  validateNativeReleaseReceipt,
 } = releaseReceiptModule;
 const { parseCliOptions } = cliOptionsModule;
 const execFileAsync = promisify(execFile);
@@ -80,6 +84,24 @@ async function temporaryDirectory() {
   return directory;
 }
 
+async function receiptSchemaValidators() {
+  const [nativeSchema, aggregateSchema] = await Promise.all(
+    [
+      "config/native-release-receipt.schema.json",
+      "config/release-bundle-receipt.schema.json",
+    ].map(async (filePath) =>
+      JSON.parse(await readFile(path.resolve(filePath), "utf8")),
+    ),
+  );
+  const ajv = new Ajv2020({ allErrors: true, strict: false });
+  addFormats(ajv);
+  ajv.addSchema(nativeSchema);
+  return {
+    native: ajv.getSchema(nativeSchema.$id)!,
+    aggregate: ajv.compile(aggregateSchema),
+  };
+}
+
 function smokeResult(target: TargetSpecification) {
   return {
     schemaVersion: 1,
@@ -92,13 +114,10 @@ function smokeResult(target: TargetSpecification) {
     packages: target.artifacts.map((artifact) => ({
       fileName: artifact.fileName,
       kind: artifact.kind,
+      sha256: "a".repeat(64),
+      sizeBytes: 1,
       smokeStatus: "passed",
-      verificationResults: [
-        ...REQUIRED_PACKAGE_VERIFICATIONS,
-        ...(artifact.kind === "squirrel"
-          ? REQUIRED_SQUIRREL_PACKAGE_VERIFICATIONS
-          : []),
-      ],
+      verificationResults: requiredPackageVerificationResults(target, artifact),
     })),
   };
 }
@@ -116,12 +135,19 @@ async function createNativeInputs(
         `artifact ${targetIndex}-${artifactIndex}-${artifact.fileName}`,
       );
     }
+    const packagedSmoke = smokeResult(target);
+    for (const packageResult of packagedSmoke.packages) {
+      Object.assign(
+        packageResult,
+        await hashFile(path.join(targetRoot, packageResult.fileName)),
+      );
+    }
     const receipt = await createNativeReleaseReceipt({
       manifest,
       targetId: target.id,
       commit,
       artifactDirectory: targetRoot,
-      smokeResult: smokeResult(target),
+      smokeResult: packagedSmoke,
       build: {
         repository,
         workflowRunId: "12345",
@@ -129,7 +155,7 @@ async function createNativeInputs(
         runnerOs: target.platform === "darwin" ? "macOS" : "Windows",
         nodeVersion: "v22.23.1",
         electronVersion: "44.3.0",
-        electronForgeVersion: "^7.11.2",
+        electronForgeVersion: "7.11.2",
       },
       createdAt,
     });
@@ -265,6 +291,47 @@ describe("native release receipts", () => {
       validatePackagedSmokeResult(identityMissing, manifest, windows!.id),
     ).toThrow(/squirrel-aumid/i);
   });
+
+  it("rejects an artifact changed after its smoke evidence was recorded", async () => {
+    const manifest = (await loadReleaseManifest()) as ReleaseManifest;
+    const target = manifest.targets[0];
+    expect(target).toBeDefined();
+    const root = await temporaryDirectory();
+    for (const artifact of target!.artifacts) {
+      await writeFile(path.join(root, artifact.fileName), "original bytes");
+    }
+    const packagedSmoke = smokeResult(target!);
+    for (const packageResult of packagedSmoke.packages) {
+      Object.assign(
+        packageResult,
+        await hashFile(path.join(root, packageResult.fileName)),
+      );
+    }
+    await writeFile(
+      path.join(root, target!.artifacts[0]!.fileName),
+      "tampered bytes",
+    );
+
+    await expect(
+      createNativeReleaseReceipt({
+        manifest,
+        targetId: target!.id,
+        commit,
+        artifactDirectory: root,
+        smokeResult: packagedSmoke,
+        build: {
+          repository,
+          workflowRunId: "12345",
+          workflowRunAttempt: 1,
+          runnerOs: "macOS",
+          nodeVersion: "v22.23.1",
+          electronVersion: "44.3.0",
+          electronForgeVersion: "7.11.2",
+        },
+        createdAt,
+      }),
+    ).rejects.toThrow(/changed after packaged smoke.*digest mismatch/i);
+  });
 });
 
 describe("release bundle", () => {
@@ -303,6 +370,73 @@ describe("release bundle", () => {
     expect(verification.aggregateReceipt.targets).toHaveLength(3);
     expect(verification.aggregateReceipt.artifacts).toHaveLength(6);
     expect(verification.aggregateReceipt.state).toBe("assembled-candidate");
+    const schemas = await receiptSchemaValidators();
+    expect(
+      schemas.aggregate(verification.aggregateReceipt),
+      JSON.stringify(schemas.aggregate.errors),
+    ).toBe(true);
+    for (const nativeReceipt of verification.aggregateReceipt.targets) {
+      expect(
+        schemas.native(nativeReceipt),
+        JSON.stringify(schemas.native.errors),
+      ).toBe(true);
+    }
+
+    const emptyTargets = structuredClone(verification.aggregateReceipt);
+    emptyTargets.targets = [{}, {}, {}];
+    expect(schemas.aggregate(emptyTargets)).toBe(false);
+    expect(() =>
+      validateAggregateReceipt(emptyTargets, manifest, { commit, repository }),
+    ).toThrow(/native release receipt|target/i);
+
+    const duplicateTarget = structuredClone(verification.aggregateReceipt);
+    duplicateTarget.targets[1] = structuredClone(duplicateTarget.targets[0]);
+    expect(schemas.aggregate(duplicateTarget)).toBe(false);
+    expect(() =>
+      validateAggregateReceipt(duplicateTarget, manifest, {
+        commit,
+        repository,
+      }),
+    ).toThrow(/duplicated/i);
+
+    const nativeReceipt = verification.aggregateReceipt.targets[0];
+    const invalidNativeReceipts = [
+      {
+        label: "mismatched target tuple",
+        mutate: (value: typeof nativeReceipt) => {
+          value.target.platform = "win32";
+        },
+      },
+      {
+        label: "unknown smoke behavior",
+        mutate: (value: typeof nativeReceipt) => {
+          value.smoke.completedBehaviors[0] = "invented-behavior";
+        },
+      },
+      {
+        label: "missing artifact verification",
+        mutate: (value: typeof nativeReceipt) => {
+          value.artifacts[0].verificationResults.pop();
+        },
+      },
+      {
+        label: "Forge dependency range",
+        mutate: (value: typeof nativeReceipt) => {
+          value.build.electronForgeVersion = "^7.11.2";
+        },
+      },
+    ];
+    for (const fixture of invalidNativeReceipts) {
+      const invalid = structuredClone(nativeReceipt);
+      fixture.mutate(invalid);
+      expect(schemas.native(invalid), fixture.label).toBe(false);
+      expect(() =>
+        validateNativeReleaseReceipt(invalid, manifest, {
+          commit,
+          targetId: invalid.target.id,
+        }),
+      ).toThrow();
+    }
     const checksums = await readFile(
       path.join(output, "SHA256SUMS.txt"),
       "utf8",

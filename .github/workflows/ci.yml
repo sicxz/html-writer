@@ -43,10 +43,8 @@ jobs:
       - name: Audit the build graph against bounded exceptions
         run: npm run audit:build
 
-      - name: Verify release metadata and brand assets
-        run: |
-          npm run assets:verify
-          npm run release:preflight
+      - name: Verify release metadata, assets, and runtime notices
+        run: npm run release:preflight
 
       - name: Typecheck and test
         run: npm run check
@@ -84,7 +82,7 @@ jobs:
         run: npm ci
 
       - name: Verify the native target contract
-        run: node scripts/release-preflight.mjs --target "${{ matrix.target }}"
+        run: npm run release:preflight -- --target "${{ matrix.target }}"
 
       - name: Build the exact native packages
         run: npm run make -- --target="${{ matrix.target }}"

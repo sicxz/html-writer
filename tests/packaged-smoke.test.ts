@@ -10,8 +10,15 @@ import * as smokePackageModule from "../scripts/lib/smoke-package.mjs";
 // @ts-expect-error Repository scripts intentionally have no declaration bundle.
 import * as smokeResultModule from "../scripts/lib/smoke-result.mjs";
 
-const { parseSmokeArguments, readPortableExecutableArchitecture } =
-  smokePackageModule;
+const {
+  assertPackagedPreviewVisibility,
+  createMacDmgMountLifecycle,
+  getRemainingSquirrelUninstallArtifacts,
+  getSquirrelUninstallArtifacts,
+  parseSmokeArguments,
+  prepareReleaseArtifact,
+  readPortableExecutableArchitecture,
+} = smokePackageModule;
 const {
   REQUIRED_SMOKE_BEHAVIORS,
   createSmokeResult,
@@ -85,12 +92,16 @@ describe("smoke result contract", () => {
         {
           fileName: "HTML-Writer-0.2.0-beta.1-macOS-arm64.dmg",
           kind: "dmg",
+          sha256: "a".repeat(64),
+          sizeBytes: 100,
           smokeStatus: "passed",
           verificationResults: ["canonical-name", "behavior-suite"],
         },
         {
           fileName: "HTML-Writer-0.2.0-beta.1-macOS-arm64.zip",
           kind: "zip",
+          sha256: "b".repeat(64),
+          sizeBytes: 200,
           smokeStatus: "passed",
           verificationResults: ["canonical-name", "behavior-suite"],
         },
@@ -114,12 +125,16 @@ describe("smoke result contract", () => {
         {
           fileName: "setup.exe",
           kind: "squirrel",
+          sha256: "c".repeat(64),
+          sizeBytes: 300,
           smokeStatus: "passed",
           verificationResults: ["behavior-suite"],
         },
         {
           fileName: "portable.zip",
           kind: "zip",
+          sha256: "d".repeat(64),
+          sizeBytes: 400,
           smokeStatus: "passed",
           verificationResults: ["behavior-suite"],
         },
@@ -137,6 +152,24 @@ describe("smoke result contract", () => {
         packages: [base.packages[0], base.packages[0]],
       }),
     ).toThrow(/duplicate package kind/i);
+    expect(() =>
+      validateSmokeResult({
+        ...base,
+        packages: [
+          { ...base.packages[0], sha256: "not-a-digest" },
+          base.packages[1],
+        ],
+      }),
+    ).toThrow(/SHA-256/i);
+    expect(() =>
+      validateSmokeResult({
+        ...base,
+        packages: [
+          base.packages[0],
+          { ...base.packages[1], sizeBytes: 0 },
+        ],
+      }),
+    ).toThrow(/byte size/i);
   });
 
   it("writes no test files outside its temporary root", async () => {
@@ -146,5 +179,180 @@ describe("smoke result contract", () => {
     temporaryDirectories.push(directory);
     await writeFile(path.join(directory, "marker"), "ok");
     expect(directory.startsWith(os.tmpdir())).toBe(true);
+  });
+});
+
+describe("packaged preview visibility gate", () => {
+  it("requires both app surfaces to be visible on unlocked hosts", () => {
+    expect(
+      assertPackagedPreviewVisibility({
+        platform: "win32",
+        screenLocked: false,
+        shellVisibility: "visible",
+        documentVisibility: "visible",
+      }),
+    ).toEqual({ fullyVisible: true, waivedForLockedMac: false });
+
+    for (const evidence of [
+      {
+        platform: "win32",
+        screenLocked: false,
+        shellVisibility: "hidden",
+        documentVisibility: "hidden",
+      },
+      {
+        platform: "darwin",
+        screenLocked: false,
+        shellVisibility: "hidden",
+        documentVisibility: "hidden",
+      },
+      {
+        platform: "darwin",
+        screenLocked: false,
+        shellVisibility: "visible",
+        documentVisibility: "hidden",
+      },
+    ]) {
+      expect(() => assertPackagedPreviewVisibility(evidence)).toThrow(
+        /not fully visible/i,
+      );
+    }
+  });
+
+  it("allows geometry-only evidence only on a positively locked Mac", () => {
+    expect(
+      assertPackagedPreviewVisibility({
+        platform: "darwin",
+        screenLocked: true,
+        shellVisibility: "hidden",
+        documentVisibility: "hidden",
+      }),
+    ).toEqual({ fullyVisible: false, waivedForLockedMac: true });
+  });
+});
+
+describe("macOS DMG lifecycle", () => {
+  it("bounds every hdiutil operation and detaches only once", async () => {
+    const calls: Array<{
+      executable: string;
+      arguments_: string[];
+      options: { timeout?: number };
+    }> = [];
+    const executeFile = async (
+      executable: string,
+      arguments_: string[],
+      options: { timeout?: number },
+    ) => {
+      calls.push({ executable, arguments_, options });
+      return { stdout: "", stderr: "" };
+    };
+    const lifecycle = createMacDmgMountLifecycle({
+      mountPoint: "/tmp/html-writer-mounted-dmg",
+      executeFile,
+    });
+
+    await lifecycle.verify("/tmp/HTML Writer.dmg");
+    await lifecycle.attach("/tmp/HTML Writer.dmg");
+    await lifecycle.cleanup();
+    await lifecycle.cleanup();
+
+    expect(calls.map((call) => call.arguments_[0])).toEqual([
+      "verify",
+      "attach",
+      "detach",
+    ]);
+    for (const call of calls) {
+      expect(call.executable).toBe("/usr/bin/hdiutil");
+      expect(call.options.timeout).toBeGreaterThan(0);
+    }
+  });
+
+  it("detaches an owned mount when app discovery fails during preparation", async () => {
+    const operations: string[] = [];
+    const executeFile = async (
+      _executable: string,
+      arguments_: string[],
+      _options: { timeout?: number },
+    ) => {
+      const [operation] = arguments_;
+      if (!operation) {
+        throw new Error("Missing hdiutil operation.");
+      }
+      operations.push(operation);
+      return { stdout: "", stderr: "" };
+    };
+
+    await expect(
+      prepareReleaseArtifact({
+        artifact: { kind: "dmg", path: "/tmp/HTML Writer.dmg" },
+        target: { id: "darwin-arm64", platform: "darwin", arch: "arm64" },
+        manifest: {
+          product: { name: "HTML Writer", executableName: "HTML Writer" },
+        },
+        temporaryRoot: "/tmp/html-writer-smoke",
+        executeFile,
+        makeDirectory: async () => undefined,
+        ensureAccess: async () => {
+          throw new Error("mounted app is unavailable");
+        },
+      }),
+    ).rejects.toThrow(/mounted app is unavailable/i);
+
+    expect(operations).toEqual(["verify", "attach", "detach"]);
+  });
+});
+
+describe("Squirrel uninstall proof", () => {
+  it("tracks every owned install artifact without checking unrelated parents", () => {
+    const installRoot = path.join("profile", "AppData", "Local", "HTMLWriter");
+    const executablePath = path.join(
+      installRoot,
+      "app-0.2.0-beta.1",
+      "HTML Writer.exe",
+    );
+    const shortcutPath = path.join(
+      "profile",
+      "AppData",
+      "Roaming",
+      "Microsoft",
+      "Windows",
+      "Start Menu",
+      "Programs",
+      "HTML Writer.lnk",
+    );
+    const updateExecutable = path.join(installRoot, "Update.exe");
+    const artifacts = getSquirrelUninstallArtifacts({
+      executablePath,
+      shortcutPath,
+      updateExecutable,
+    });
+
+    expect(artifacts).toEqual([
+      { label: "application executable", path: executablePath },
+      { label: "Start Menu shortcut", path: shortcutPath },
+      { label: "Squirrel Update.exe", path: updateExecutable },
+      {
+        label: "Squirrel package cache",
+        path: path.join(installRoot, "packages"),
+      },
+      { label: "isolated install root", path: installRoot },
+    ]);
+
+    const unrelatedParent = path.dirname(installRoot);
+    expect(
+      getRemainingSquirrelUninstallArtifacts(
+        artifacts,
+        (candidate: string) => candidate === unrelatedParent,
+      ),
+    ).toEqual([]);
+
+    for (const artifact of artifacts) {
+      expect(
+        getRemainingSquirrelUninstallArtifacts(
+          artifacts,
+          (candidate: string) => candidate === artifact.path,
+        ),
+      ).toEqual([artifact]);
+    }
   });
 });

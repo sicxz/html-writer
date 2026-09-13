@@ -308,7 +308,7 @@ function findUniqueFile(paths, fileName) {
   return matches[0];
 }
 
-function validateAggregateReceipt(receipt, manifest, options = {}) {
+export function validateAggregateReceipt(receipt, manifest, options = {}) {
   assert(isObject(receipt), "aggregate receipt must be an object.");
   assert(receipt.$schema === RELEASE_BUNDLE_RECEIPT_SCHEMA, "aggregate receipt schema is not canonical.");
   assert(receipt.schemaVersion === 1, "aggregate receipt schemaVersion must be 1.");

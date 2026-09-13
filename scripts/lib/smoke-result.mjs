@@ -31,6 +31,8 @@ const supportedTargets = new Map([
   ["win32-x64", { signingClass: "unsigned", kinds: ["squirrel", "zip"] }],
 ]);
 
+const digestPattern = /^[a-f0-9]{64}$/;
+
 function assert(condition, message) {
   if (!condition) {
     throw new Error(`Invalid packaged smoke result: ${message}`);
@@ -69,6 +71,10 @@ export function validateSmokeResult(value) {
     missingBehaviors.length === 0,
     `missing completed behavior evidence: ${missingBehaviors.join(", ")}.`,
   );
+  assert(
+    value.completedBehaviors.length === COMPLETED_SMOKE_BEHAVIORS.length,
+    "completedBehaviors contains an unexpected behavior ID.",
+  );
   assert(Array.isArray(value.packages), "packages must be an array.");
   assert(
     value.packages.length === target.kinds.length,
@@ -84,6 +90,14 @@ export function validateSmokeResult(value) {
     assert(target.kinds.includes(entry.kind), `unexpected package kind ${entry.kind}.`);
     assert(!kinds.has(entry.kind), `duplicate package kind ${entry.kind}.`);
     kinds.add(entry.kind);
+    assert(
+      digestPattern.test(entry.sha256),
+      `package ${entry.fileName} needs a lowercase SHA-256 digest.`,
+    );
+    assert(
+      Number.isSafeInteger(entry.sizeBytes) && entry.sizeBytes > 0,
+      `package ${entry.fileName} needs a positive byte size.`,
+    );
     assert(entry.smokeStatus === "passed", "every package smokeStatus must be passed.");
     assert(
       Array.isArray(entry.verificationResults) &&

@@ -5,6 +5,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import {
   cp,
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
@@ -23,6 +24,7 @@ import { execFile } from "node:child_process";
 import { loadReleaseManifest } from "./lib/release-manifest.mjs";
 import {
   assertNativeTarget,
+  assertPackagedPreviewVisibility,
   inspectPreparedApplication,
   parseSmokeArguments,
   prepareReleaseArtifact,
@@ -236,6 +238,39 @@ async function runBehaviorSmoke({
   const workspacePath = path.join(temporaryRoot, "workspace");
   const userDataPath = path.join(temporaryRoot, "user-data");
   const outputPath = path.join(temporaryRoot, "outputs");
+  const dialogQueuePath = path.join(
+    temporaryRoot,
+    ".html-writer-smoke-dialog-queue.json",
+  );
+  const templateSourcePath = path.join(
+    temporaryRoot,
+    "template-sources",
+    "packaged-smoke.css",
+  );
+  const customTemplateName = "Packaged Smoke Template";
+  const customTemplateWrapper = "smoke-template-content";
+  const installedTemplateId = "local.installed-smoke";
+  const installedTemplateName = "Installed Smoke Template";
+  const installedTemplateSourcePath = path.join(
+    temporaryRoot,
+    "template-packs",
+    installedTemplateId,
+  );
+  const unicodeDocumentName = "café-文書.html";
+  const unicodeDocumentPath = path.join(
+    workspacePath,
+    "résumé-日本語",
+    unicodeDocumentName,
+  );
+  const longDocumentName = "long-path-document.html";
+  let windowsLongPathEvidence = {
+    status: process.platform === "win32" ? "pending" : "not-applicable",
+    reason:
+      process.platform === "win32"
+        ? undefined
+        : `host platform is ${process.platform}`,
+    absoluteLength: 0,
+  };
   const dialogCapability = randomBytes(32).toString("hex");
   let child;
   let shellClient;
@@ -276,7 +311,113 @@ async function runBehaviorSmoke({
     await Promise.all([
       mkdir(userDataPath, { recursive: true }),
       mkdir(outputPath, { recursive: true }),
+      mkdir(path.dirname(templateSourcePath), { recursive: true }),
+      mkdir(path.dirname(installedTemplateSourcePath), { recursive: true }),
+      mkdir(path.dirname(unicodeDocumentPath), { recursive: true }),
     ]);
+    await cp(
+      path.join(repositoryRoot, "src", "templates", "builtin", "plain"),
+      installedTemplateSourcePath,
+      { recursive: true },
+    );
+    const installedTemplateStylePath = path.join(
+      installedTemplateSourcePath,
+      "styles",
+      "document.css",
+    );
+    const installedTemplateStyle = await readFile(
+      installedTemplateStylePath,
+      "utf8",
+    );
+    await Promise.all([
+      writeFile(
+        templateSourcePath,
+        [
+          "main.smoke-template-content {",
+          "  --html-writer-smoke-template: active;",
+          "  border-top: 3px solid rgb(12, 34, 56);",
+          "}",
+          "",
+        ].join("\n"),
+        "utf8",
+      ),
+      writeFile(
+        path.join(installedTemplateSourcePath, "html-writer-template.json"),
+        `${JSON.stringify(
+          {
+            schemaVersion: 1,
+            id: installedTemplateId,
+            name: installedTemplateName,
+            version: "1.0.0",
+            entry: "document.html",
+            preview: "preview.png",
+            styles: ["styles/document.css", "styles/print.css"],
+          },
+          null,
+          2,
+        )}\n`,
+        "utf8",
+      ),
+      writeFile(
+        installedTemplateStylePath,
+        `${installedTemplateStyle}\n.plain-document { --html-writer-installed-template: active; }\n`,
+        "utf8",
+      ),
+      writeFile(
+        unicodeDocumentPath,
+        [
+          "<!doctype html>",
+          '<html lang="ja">',
+          "<head><meta charset=\"utf-8\"><title>Unicode path smoke</title></head>",
+          "<body><main><h1>Unicode path ✓</h1><p>Résumé 日本語 🚀</p></main></body>",
+          "</html>",
+          "",
+        ].join("\n"),
+        "utf8",
+      ),
+    ]);
+
+    if (process.platform === "win32") {
+      const longSegments = [];
+      let longDocumentPath = path.join(workspacePath, longDocumentName);
+      while (longDocumentPath.length <= 280) {
+        longSegments.push(
+          `segment-${String(longSegments.length + 1).padStart(2, "0")}-${"x".repeat(48)}`,
+        );
+        longDocumentPath = path.join(
+          workspacePath,
+          ...longSegments,
+          longDocumentName,
+        );
+      }
+      try {
+        await mkdir(path.dirname(longDocumentPath), { recursive: true });
+        await writeFile(
+          longDocumentPath,
+          "<!doctype html><meta charset=\"utf-8\"><title>Long path smoke</title><main><h1>Windows long path opened</h1></main>\n",
+          "utf8",
+        );
+        assert.match(
+          await readFile(longDocumentPath, "utf8"),
+          /Windows long path opened/,
+        );
+        windowsLongPathEvidence = {
+          status: "covered",
+          reason: undefined,
+          absoluteLength: longDocumentPath.length,
+        };
+      } catch (error) {
+        const detail =
+          error instanceof Error
+            ? `${error.code ?? error.name}: ${error.message}`
+            : String(error);
+        throw new Error(
+          `Windows long-path coverage is required, but the host rejected the ` +
+            `${longDocumentPath.length}-character confined temporary path (${detail}).`,
+          { cause: error },
+        );
+      }
+    }
     const canonicalWorkspacePath = await realpath(workspacePath);
     const canonicalDocumentPath = await realpath(
       path.join(workspacePath, "index.html"),
@@ -312,12 +453,22 @@ async function runBehaviorSmoke({
       "utf8",
     );
     await writeFile(
-      path.join(temporaryRoot, ".html-writer-smoke-dialog-queue.json"),
+      dialogQueuePath,
       `${JSON.stringify(
         {
           schemaVersion: 1,
           capability: dialogCapability,
           selections: [
+            {
+              kind: "open",
+              title: "Install HTML Writer template",
+              paths: ["template-packs/local.installed-smoke"],
+            },
+            {
+              kind: "open",
+              title: "Create Template from CSS",
+              paths: ["template-sources/packaged-smoke.css"],
+            },
             {
               kind: "save",
               title: "Export PDF",
@@ -558,6 +709,39 @@ async function runBehaviorSmoke({
       "builtin.foundry",
       "builtin.plain",
     ]);
+    await evaluate(
+      shellClient,
+      `document.querySelector("#install-template-button").click()`,
+    );
+    const installedTemplateState = await waitFor(
+      "the installed custom template to be selected",
+      async () => {
+        const value = await evaluate(
+          shellClient,
+          `(() => {
+            const select = document.querySelector("#template-select");
+            const option = [...(select?.options ?? [])].find(
+              (candidate) => candidate.value === ${JSON.stringify(installedTemplateId)},
+            );
+            const status = document.querySelector("#status-message")?.textContent ?? "";
+            return {
+              ready:
+                select instanceof HTMLSelectElement &&
+                option instanceof HTMLOptionElement &&
+                option.textContent?.includes(${JSON.stringify(installedTemplateName)}) &&
+                select.value === option.value &&
+                status.includes(${JSON.stringify(`Installed template ${installedTemplateName}.`)}),
+              id: option?.value,
+              templateCount: select?.options.length ?? 0,
+            };
+          })()`,
+        );
+        return value.ready ? value : null;
+      },
+      40_000,
+    );
+    assert.equal(installedTemplateState.id, installedTemplateId);
+    assert.equal(installedTemplateState.templateCount, 3);
     const normalChrome = await evaluate(
       shellClient,
       `(() => {
@@ -872,6 +1056,10 @@ async function runBehaviorSmoke({
               previewPressed,
               toolbarHidden,
               visibility: document.visibilityState,
+              viewport: {
+                width: window.innerWidth,
+                height: window.innerHeight,
+              },
               editorSurface: bounds
                 ? {
                     x: Math.round(bounds.x),
@@ -951,27 +1139,54 @@ async function runBehaviorSmoke({
       "Preview rendered no visible document text.",
     );
     let screenLocked = await isMacScreenLocked();
-    if (previewViewport.visibility !== "visible" && !screenLocked) {
+    let shellVisibility = shellPreviewState.visibility;
+    if (
+      (previewViewport.visibility !== "visible" ||
+        shellVisibility !== "visible") &&
+      !screenLocked
+    ) {
       await shellClient.call("Page.bringToFront");
-      previewViewport = await waitFor(
-        "the foreground Preview document view",
+      await documentClient.call("Page.bringToFront");
+      const foreground = await waitFor(
+        "the foreground application shell and Preview document view",
         async () => {
-          const value = await evaluate(
-            documentClient,
-            `({
-              width: window.innerWidth,
-              height: window.innerHeight,
-              visibility: document.visibilityState,
-              visibleText: document.body.innerText.trim().length,
-            })`,
-          );
-          return value.visibility === "visible" ? value : null;
+          const [documentState, currentShellVisibility] = await Promise.all([
+            evaluate(
+              documentClient,
+              `({
+                width: window.innerWidth,
+                height: window.innerHeight,
+                visibility: document.visibilityState,
+                visibleText: document.body.innerText.trim().length,
+              })`,
+            ),
+            evaluate(shellClient, "document.visibilityState"),
+          ]);
+          return documentState.visibility === "visible" &&
+            currentShellVisibility === "visible"
+            ? { documentState, shellVisibility: currentShellVisibility }
+            : null;
         },
         5_000,
-      ).catch(() => previewViewport);
+      ).catch(() => undefined);
+      if (foreground) {
+        previewViewport = foreground.documentState;
+        shellVisibility = foreground.shellVisibility;
+      } else {
+        shellVisibility = await evaluate(
+          shellClient,
+          "document.visibilityState",
+        );
+      }
       screenLocked = await isMacScreenLocked();
     }
-    if (previewViewport.visibility === "visible") {
+    const visibilityEvidence = assertPackagedPreviewVisibility({
+      platform: process.platform,
+      screenLocked,
+      shellVisibility,
+      documentVisibility: previewViewport.visibility,
+    });
+    if (visibilityEvidence.fullyVisible) {
       previewViewport = await waitFor(
         "the Preview document viewport to match its shell canvas",
         async () => {
@@ -995,30 +1210,56 @@ async function runBehaviorSmoke({
       );
     } else {
       assert(
-        screenLocked || shellPreviewState.visibility !== "visible",
-        "The application shell was visible while its Preview document view was hidden.",
+        shellPreviewState.editorSurface.x >= 0 &&
+          shellPreviewState.editorSurface.y >= 0 &&
+          shellPreviewState.editorSurface.x +
+              shellPreviewState.editorSurface.width <=
+            shellPreviewState.viewport.width + 1 &&
+          shellPreviewState.editorSurface.y +
+              shellPreviewState.editorSurface.height <=
+            shellPreviewState.viewport.height + 1,
+        `The locked-screen Preview canvas escaped the shell viewport: ${JSON.stringify(
+          shellPreviewState,
+        )}`,
+      );
+      assert(
+        previewViewport.width >= 400 &&
+          previewViewport.height >= 300 &&
+          previewViewport.height <= shellPreviewState.viewport.height + 1 &&
+          Math.abs(
+            previewViewport.width - shellPreviewState.editorSurface.width,
+          ) <= 1,
+        `The locked-screen Preview document was collapsed or detached from its shell canvas: ${JSON.stringify(
+          {
+            document: previewViewport,
+            shell: shellPreviewState.editorSurface,
+            shellViewport: shellPreviewState.viewport,
+          },
+        )}`,
       );
       console.warn(
-        `Waiving only the Preview visibility check because macOS ` +
-          `reported the packaged document view as ${previewViewport.visibility}` +
-          `${screenLocked ? " while the screen was locked" : ""}. ` +
-          `Document geometry and Preview DOM state were still verified.`,
+        `Waiving only the Preview visibility check because macOS reported ` +
+          `the shell as ${shellVisibility} and document view as ` +
+          `${previewViewport.visibility} while the screen was locked. ` +
+          `The contained shell canvas and non-collapsed Preview DOM were still verified.`,
       );
     }
-    assert(
-      previewViewport.width >= 400 &&
-        previewViewport.height >= 300 &&
-        Math.abs(
-          previewViewport.width - shellPreviewState.editorSurface.width,
-        ) <= 1 &&
-        Math.abs(
-          previewViewport.height - shellPreviewState.editorSurface.height,
-        ) <= 1,
-      `Preview document geometry did not match its shell canvas: ${JSON.stringify({
-        document: previewViewport,
-        shell: shellPreviewState.editorSurface,
-      })}`,
-    );
+    if (visibilityEvidence.fullyVisible) {
+      assert(
+        previewViewport.width >= 400 &&
+          previewViewport.height >= 300 &&
+          Math.abs(
+            previewViewport.width - shellPreviewState.editorSurface.width,
+          ) <= 1 &&
+          Math.abs(
+            previewViewport.height - shellPreviewState.editorSurface.height,
+          ) <= 1,
+        `Preview document geometry did not match its shell canvas: ${JSON.stringify({
+          document: previewViewport,
+          shell: shellPreviewState.editorSurface,
+        })}`,
+      );
+    }
 
     await evaluate(
       shellClient,
@@ -1963,17 +2204,58 @@ async function runBehaviorSmoke({
     assert.equal(templateDialogState.open, true);
     await evaluate(
       shellClient,
-      `document.querySelector("#template-dialog [data-dialog-cancel]").click()`,
+      `(() => {
+        const form = document.querySelector("#template-form");
+        const name = document.querySelector("#template-name-input");
+        const wrapper = document.querySelector("#template-wrapper-input");
+        if (!(form instanceof HTMLFormElement) ||
+            !(name instanceof HTMLInputElement) ||
+            !(wrapper instanceof HTMLInputElement)) {
+          throw new Error("The Create Template from CSS form is unavailable.");
+        }
+        name.value = ${JSON.stringify(customTemplateName)};
+        wrapper.value = ${JSON.stringify(customTemplateWrapper)};
+        name.dispatchEvent(new InputEvent("input", { bubbles: true }));
+        wrapper.dispatchEvent(new InputEvent("input", { bubbles: true }));
+        form.requestSubmit();
+        return true;
+      })()`,
     );
-    const templateFocusReturned = await waitFor(
-      "template focus to return to its trigger",
-      async () =>
-        evaluate(
+    const customTemplateId = await waitFor(
+      "the custom CSS template to be created and selected",
+      async () => {
+        const value = await evaluate(
           shellClient,
-          `document.activeElement === document.querySelector("#create-template-button")`,
-        ),
+          `(() => {
+            const dialog = document.querySelector("#template-dialog");
+            const select = document.querySelector("#template-select");
+            const option = [...(select?.options ?? [])].find(
+              (candidate) =>
+                candidate.value === "local.packaged-smoke-template" &&
+                candidate.textContent?.includes(${JSON.stringify(customTemplateName)}),
+            );
+            const status = document.querySelector("#status-message")?.textContent ?? "";
+            return {
+              ready:
+                dialog instanceof HTMLDialogElement &&
+                !dialog.open &&
+                select instanceof HTMLSelectElement &&
+                option instanceof HTMLOptionElement &&
+                select.value === option.value &&
+                status.includes(${JSON.stringify(`Created template ${customTemplateName}.`)}) &&
+                document.activeElement ===
+                  document.querySelector("#create-template-button"),
+              id: option?.value,
+              templateCount: select?.options.length ?? 0,
+            };
+          })()`,
+        );
+        return value.ready ? value : null;
+      },
+      40_000,
     );
-    assert.equal(templateFocusReturned, true);
+    assert.equal(customTemplateId.id, "local.packaged-smoke-template");
+    assert.equal(customTemplateId.templateCount, 4);
 
     await evaluate(
       shellClient,
@@ -2083,7 +2365,10 @@ async function runBehaviorSmoke({
         if (!(select instanceof HTMLSelectElement)) {
           throw new Error("The template picker is unavailable.");
         }
-        select.value = "builtin.foundry";
+        select.value = ${JSON.stringify(installedTemplateId)};
+        if (select.value !== ${JSON.stringify(installedTemplateId)}) {
+          throw new Error("The installed packaged-smoke template is unavailable.");
+        }
         document.querySelector("#import-markdown-button").click();
         return true;
       })()`,
@@ -2123,7 +2408,7 @@ async function runBehaviorSmoke({
       `document.querySelector("#commit-conversion-button").click()`,
     );
     const importedHtml = await waitFor(
-      "the committed Foundry HTML document",
+      "the committed installed-template HTML document",
       async () => {
         try {
           const contents = await readFile(
@@ -2141,7 +2426,8 @@ async function runBehaviorSmoke({
       40_000,
     );
     assert.match(importedHtml, /<!doctype html>/i);
-    assert.match(importedHtml, /<style>[\s\S]*font-family/i);
+    assert.match(importedHtml, /--html-writer-installed-template:\s*active/i);
+    assert.match(importedHtml, /class="plain-document"/i);
     assert.doesNotMatch(importedHtml, /<script|\son[a-z]+\s*=/i);
     const conversionBackups = await readdir(backupDirectory);
     assert.equal(
@@ -2172,6 +2458,26 @@ async function runBehaviorSmoke({
     shellClient = undefined;
     await stopApplication(child);
     child = undefined;
+
+    await writeFile(
+      dialogQueuePath,
+      `${JSON.stringify(
+        {
+          schemaVersion: 1,
+          capability: dialogCapability,
+          selections: [
+            {
+              kind: "save",
+              title: "Save HTML document as",
+              path: "outputs/workspace-escape.html",
+            },
+          ],
+        },
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
 
     const restartPort = await reserveLoopbackPort();
     child = spawn(
@@ -2218,6 +2524,38 @@ async function runBehaviorSmoke({
       restartedShellTarget.webSocketDebuggerUrl,
     );
     await shellClient.call("Runtime.enable");
+    const persistedTemplates = await waitFor(
+      "the installed and CSS-created templates after restart",
+      async () => {
+        const value = await evaluate(
+          shellClient,
+          `(() => {
+            const select = document.querySelector("#template-select");
+            const options = [...(select?.options ?? [])].map((option) => ({
+              id: option.value,
+              label: option.textContent ?? "",
+            }));
+            return options.some(
+              (option) =>
+                option.id === ${JSON.stringify(installedTemplateId)} &&
+                option.label.includes(${JSON.stringify(installedTemplateName)}),
+            ) && options.some(
+              (option) =>
+                option.id === "local.packaged-smoke-template" &&
+                option.label.includes(${JSON.stringify(customTemplateName)}),
+            )
+              ? options
+              : null;
+          })()`,
+        );
+        return value;
+      },
+      30_000,
+    );
+    assert(
+      persistedTemplates.length >= 4,
+      "Custom templates did not persist alongside the built-in packs.",
+    );
     await waitFor("the persisted recent file", async () =>
       evaluate(
         shellClient,
@@ -2280,11 +2618,193 @@ async function runBehaviorSmoke({
     );
     assert(persistedEditor.islands > 0);
 
+    await evaluate(
+      shellClient,
+      `(() => {
+        const button = document.querySelector(
+          "#recent-list .recent-button[data-kind='folder']",
+        );
+        if (!(button instanceof HTMLButtonElement) || button.disabled) {
+          throw new Error("The recent folder workspace is unavailable.");
+        }
+        button.click();
+        return true;
+      })()`,
+    );
+    await waitFor(
+      "the folder workspace with its Unicode and long-path fixtures",
+      async () => {
+        const value = await evaluate(
+          shellClient,
+          `(() => {
+            const names = [...document.querySelectorAll(
+              "#document-list .document-name",
+            )].map((element) => element.textContent);
+            return {
+              ready:
+                document.querySelector("#workspace-kind-label")?.textContent ===
+                  "Workspace" &&
+                names.includes(${JSON.stringify(unicodeDocumentName)}) &&
+                (${windowsLongPathEvidence.status === "covered"} === false ||
+                  names.includes(${JSON.stringify(longDocumentName)})),
+              names,
+            };
+          })()`,
+        );
+        return value.ready ? value : null;
+      },
+      30_000,
+    );
+
+    await evaluate(
+      shellClient,
+      `(() => {
+        const button = [...document.querySelectorAll(
+          "#document-list .document-button",
+        )].find(
+          (candidate) =>
+            candidate.querySelector(".document-name")?.textContent ===
+              ${JSON.stringify(unicodeDocumentName)},
+        );
+        if (!(button instanceof HTMLButtonElement)) {
+          throw new Error("The Unicode document is unavailable.");
+        }
+        button.click();
+        return true;
+      })()`,
+    );
+    await waitFor(
+      "the Unicode-path document to open",
+      async () => {
+        const [shellState, documentState] = await Promise.all([
+          evaluate(
+            shellClient,
+            `({
+              name: document.querySelector("#header-document")?.textContent,
+              relativePath: document.querySelector("#document-path")?.textContent,
+              mode: document.querySelector("#edit-mode-button")?.getAttribute("aria-pressed"),
+            })`,
+          ),
+          evaluate(
+            documentClient,
+            `({
+              text: document.body.innerText,
+              mode: document.documentElement.dataset.hwMode,
+              islands: document.querySelectorAll("[data-hw-island]").length,
+              editable: [...document.querySelectorAll("[data-hw-island]")]
+                .every((island) => island.contentEditable === "true"),
+            })`,
+          ),
+        ]);
+        return shellState.name === unicodeDocumentName &&
+          shellState.relativePath.includes(unicodeDocumentName) &&
+          shellState.mode === "true" &&
+          documentState.text.includes("Résumé 日本語 🚀") &&
+          documentState.mode === "edit" &&
+          documentState.islands > 0 &&
+          documentState.editable
+          ? { shellState, documentState }
+          : null;
+      },
+      30_000,
+    );
+
+    let activeFixtureName = unicodeDocumentName;
+    if (windowsLongPathEvidence.status === "covered") {
+      await evaluate(
+        shellClient,
+        `(() => {
+          const button = [...document.querySelectorAll(
+            "#document-list .document-button",
+          )].find(
+            (candidate) =>
+              candidate.querySelector(".document-name")?.textContent ===
+                ${JSON.stringify(longDocumentName)},
+          );
+          if (!(button instanceof HTMLButtonElement)) {
+            throw new Error("The Windows long-path document is unavailable.");
+          }
+          button.click();
+          return true;
+        })()`,
+      );
+      await waitFor(
+        "the Windows long-path document to open",
+        async () => {
+          const [shellName, documentState] = await Promise.all([
+            evaluate(
+              shellClient,
+              `document.querySelector("#header-document")?.textContent`,
+            ),
+            evaluate(
+              documentClient,
+              `({
+                text: document.body.innerText,
+                mode: document.documentElement.dataset.hwMode,
+                islands: document.querySelectorAll("[data-hw-island]").length,
+                editable: [...document.querySelectorAll("[data-hw-island]")]
+                  .every((island) => island.contentEditable === "true"),
+              })`,
+            ),
+          ]);
+          return shellName === longDocumentName &&
+            documentState.text.includes("Windows long path opened") &&
+            documentState.mode === "edit" &&
+            documentState.islands > 0 &&
+            documentState.editable
+            ? documentState
+            : null;
+        },
+        30_000,
+      );
+      activeFixtureName = longDocumentName;
+    } else if (process.platform === "win32") {
+      assert.equal(
+        windowsLongPathEvidence.status,
+        "covered",
+        "Windows long-path coverage is required for every Windows package.",
+      );
+    }
+
+    const escapeOutcome = await evaluate(
+      shellClient,
+      `window.htmlWriter.saveDocumentAs()`,
+    );
+    assert.equal(escapeOutcome.status, "failed");
+    assert.match(
+      escapeOutcome.message ?? "",
+      /Save As must stay inside the active workspace/i,
+    );
+    await assert.rejects(
+      lstat(path.join(outputPath, "workspace-escape.html")),
+      (error) => error?.code === "ENOENT",
+      "The rejected workspace escape unexpectedly created a file.",
+    );
+    await waitFor("the editor to resume after rejecting Save As", async () =>
+      evaluate(
+        shellClient,
+        `document.querySelector("#header-document")?.textContent ===
+          ${JSON.stringify(activeFixtureName)} &&
+          document.querySelector("#edit-mode-button")?.getAttribute("aria-pressed") === "true"`,
+      ),
+    );
+
+    const windowsLongPathSummary =
+      windowsLongPathEvidence.status === "covered"
+        ? `${windowsLongPathEvidence.absoluteLength}-character Windows path opened, `
+        : "";
+    const previewVisibilitySummary = visibilityEvidence.fullyVisible
+      ? "Preview stayed visible"
+      : "Preview passed the locked-screen visibility policy";
+
     console.log(
-      `Packaged smoke passed for ${packageLabel}: Preview stayed visible, ` +
+      `Packaged smoke passed for ${packageLabel}: ${previewVisibilitySummary}, ` +
         `single-file mode isolated index.html, ${documentResult.islandCount} editable islands loaded, ` +
         `Find/Replace stayed source-safe, link safety held, formatting saved with a backup, ` +
         `PDF and Markdown round-trip outputs passed, restart persistence held, ` +
+        `installed and CSS-created templates persisted, the installed template rendered ` +
+        `converted HTML, and the Unicode path passed, ${windowsLongPathSummary}` +
+        `workspace escape was rejected, ` +
         `compact panels, overlays, and dialog focus held, ` +
         `and 1 preserved ` +
         `page script remained inert.`,
@@ -2328,9 +2848,16 @@ async function run() {
     );
     let prepared;
     let inspections;
+    let artifactFacts;
     try {
-      const digest = await sha256File(artifact.path);
-      assert.match(digest, /^[0-9a-f]{64}$/);
+      const details = await lstat(artifact.path);
+      assert(
+        details.isFile() && !details.isSymbolicLink() && details.size > 0,
+        `Release artifact is not a non-empty regular file: ${artifact.path}`,
+      );
+      const sha256 = await sha256File(artifact.path);
+      assert.match(sha256, /^[0-9a-f]{64}$/);
+      artifactFacts = { sha256, sizeBytes: details.size };
       prepared = await prepareReleaseArtifact({
         artifact,
         target,
@@ -2353,10 +2880,11 @@ async function run() {
       await prepared?.cleanup();
       await rm(artifactRoot, { recursive: true, force: true });
     }
-    assert(prepared && inspections);
+    assert(prepared && inspections && artifactFacts);
     packageResults.push({
       fileName: artifact.fileName,
       kind: artifact.kind,
+      ...artifactFacts,
       smokeStatus: "passed",
       verificationResults: [
         "canonical-name",

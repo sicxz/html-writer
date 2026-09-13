@@ -181,4 +181,115 @@ describe("application menu platform contract", () => {
       label: "Return to Edit",
     });
   });
+
+  it.each([
+    {
+      label: "no document",
+      document: undefined,
+      expected: {
+        save: false,
+        saveAs: false,
+        exportPdf: false,
+        format: false,
+        find: false,
+        replace: false,
+        preview: false,
+      },
+    },
+    {
+      label: "read-only document",
+      document: {
+        dirty: false,
+        mode: "edit" as const,
+        readOnly: true,
+        state: "saved" as const,
+      },
+      expected: {
+        save: false,
+        saveAs: true,
+        exportPdf: true,
+        format: false,
+        find: true,
+        replace: false,
+        preview: false,
+      },
+    },
+    {
+      label: "missing document",
+      document: {
+        dirty: false,
+        mode: "edit" as const,
+        readOnly: false,
+        state: "missing" as const,
+      },
+      expected: {
+        save: false,
+        saveAs: false,
+        exportPdf: false,
+        format: false,
+        find: false,
+        replace: false,
+        preview: false,
+      },
+    },
+    {
+      label: "save in progress",
+      document: {
+        dirty: true,
+        mode: "edit" as const,
+        readOnly: false,
+        state: "saving" as const,
+      },
+      expected: {
+        save: false,
+        saveAs: false,
+        exportPdf: true,
+        format: true,
+        find: true,
+        replace: false,
+        preview: true,
+      },
+    },
+    {
+      label: "external conflict",
+      document: {
+        dirty: true,
+        mode: "edit" as const,
+        readOnly: false,
+        state: "conflict" as const,
+      },
+      expected: {
+        save: false,
+        saveAs: true,
+        exportPdf: true,
+        format: true,
+        find: true,
+        replace: true,
+        preview: true,
+      },
+    },
+  ])("keeps menu commands safe for $label", ({ document, expected }) => {
+    const state = deriveApplicationMenuState(document, {
+      active: true,
+      canUndo: true,
+      canRedo: true,
+    });
+
+    expect({
+      save: state.enabled["file-save"],
+      saveAs: state.enabled["file-save-as"],
+      exportPdf: state.enabled["file-export"],
+      format:
+        state.enabled["edit-bold"] &&
+        state.enabled["edit-italic"] &&
+        state.enabled["edit-underline"] &&
+        state.enabled["edit-link"],
+      find:
+        state.enabled["edit-find"] &&
+        state.enabled["edit-find-next"] &&
+        state.enabled["edit-find-previous"],
+      replace: state.enabled["edit-replace"],
+      preview: state.enabled["view-preview"],
+    }).toEqual(expected);
+  });
 });

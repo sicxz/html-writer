@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/sicxz/html-writer/blob/main/config/release-bundle-receipt.schema.json",
+  "$id": "https://raw.githubusercontent.com/sicxz/html-writer/main/config/release-bundle-receipt.schema.json",
   "title": "HTML Writer aggregate release receipt",
   "type": "object",
   "additionalProperties": false,
@@ -47,7 +47,51 @@
       "type": "array",
       "minItems": 3,
       "maxItems": 3,
-      "items": { "type": "object" }
+      "uniqueItems": true,
+      "items": {
+        "$ref": "https://raw.githubusercontent.com/sicxz/html-writer/main/config/native-release-receipt.schema.json"
+      },
+      "allOf": [
+        {
+          "contains": {
+            "properties": {
+              "target": {
+                "properties": { "id": { "const": "darwin-arm64" } },
+                "required": ["id"]
+              }
+            },
+            "required": ["target"]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "target": {
+                "properties": { "id": { "const": "darwin-x64" } },
+                "required": ["id"]
+              }
+            },
+            "required": ["target"]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "target": {
+                "properties": { "id": { "const": "win32-x64" } },
+                "required": ["id"]
+              }
+            },
+            "required": ["target"]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        }
+      ]
     },
     "artifacts": {
       "type": "array",

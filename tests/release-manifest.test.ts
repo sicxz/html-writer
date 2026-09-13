@@ -1,4 +1,12 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -17,10 +25,15 @@ const {
   canonicalArtifactName,
   loadReleaseManifest,
   validateReleaseManifest,
+  verifyRequiredResources,
 } = releaseManifestModule;
 const { containsForbiddenArchivePath, finalizeReleaseArtifacts, verifyReleaseZip } =
   artifactFinalizerModule;
-const { runReleasePreflight, validateChangelogVersion } = releasePreflightModule;
+const {
+  getInstalledElectronForgeVersion,
+  runReleasePreflight,
+  validateChangelogVersion,
+} = releasePreflightModule;
 
 const temporaryDirectories: string[] = [];
 
@@ -75,19 +88,110 @@ describe("release manifest", () => {
     ).toThrow(/does not define artifact kind dmg/i);
   });
 
-  it("rejects traversal and duplicate public artifact names", async () => {
-    const traversalManifest = structuredClone(await loadReleaseManifest());
-    traversalManifest.requiredResources[0].path = "../LICENSE";
-    expect(() => validateReleaseManifest(traversalManifest)).toThrow(
-      /relative path/i,
-    );
-
+  it("rejects duplicate public artifact names", async () => {
     const duplicateManifest = structuredClone(await loadReleaseManifest());
     duplicateManifest.targets[1].artifacts[0].fileName =
       duplicateManifest.targets[0].artifacts[0].fileName;
     expect(() => validateReleaseManifest(duplicateManifest)).toThrow(
       /canonical name|duplicated/i,
     );
+  });
+
+  it.each([
+    ["an empty root path", ""],
+    ["the repository root", "."],
+    ["a nested dot segment", "src/./templates"],
+    ["a trailing parent segment", "src/.."],
+    ["a leading parent segment", "../LICENSE"],
+    ["a POSIX absolute path", "/tmp/LICENSE"],
+    ["a Windows drive path with backslashes", "C:\\repo\\LICENSE"],
+    ["a Windows drive path with slashes", "C:/repo/LICENSE"],
+    ["a Windows drive-relative path", "C:LICENSE"],
+    ["a UNC path", "\\\\server\\share\\LICENSE"],
+    ["a Windows device path", "\\\\?\\C:\\repo\\LICENSE"],
+    ["a Windows local-device path", "\\\\.\\PhysicalDrive0"],
+  ])("rejects %s as a required resource path", async (_label, unsafePath) => {
+    const manifest = structuredClone(await loadReleaseManifest());
+    manifest.requiredResources[0].path = unsafePath;
+
+    expect(() => validateReleaseManifest(manifest)).toThrow(/relative path/i);
+  });
+});
+
+describe("required packaged resources", () => {
+  it("accepts regular files and directories at valid nested relative paths", async () => {
+    const temporaryRoot = await makeTemporaryDirectory();
+    const repository = path.join(temporaryRoot, "repository");
+    await mkdir(path.join(repository, "nested", "templates"), {
+      recursive: true,
+    });
+    await writeFile(
+      path.join(repository, "nested", "templates", "document.html"),
+      "document",
+    );
+
+    await expect(
+      verifyRequiredResources(
+        {
+          requiredResources: [
+            { path: "nested/templates", kind: "directory" },
+            { path: "nested/templates/document.html", kind: "file" },
+          ],
+        },
+        repository,
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it("rejects a required resource that is itself a symbolic link", async () => {
+    const temporaryRoot = await makeTemporaryDirectory();
+    const repository = path.join(temporaryRoot, "repository");
+    const realDirectory = path.join(repository, "real-templates");
+    const linkedDirectory = path.join(repository, "linked-templates");
+    await mkdir(realDirectory, { recursive: true });
+    await symlink(
+      realDirectory,
+      linkedDirectory,
+      process.platform === "win32" ? "junction" : "dir",
+    );
+
+    await expect(
+      verifyRequiredResources(
+        {
+          requiredResources: [
+            { path: "linked-templates", kind: "directory" },
+          ],
+        },
+        repository,
+      ),
+    ).rejects.toThrow(/symbolic link/i);
+  });
+
+  it("rejects a resource that escapes through a symbolic-link parent", async () => {
+    const temporaryRoot = await makeTemporaryDirectory();
+    const repository = path.join(temporaryRoot, "repository");
+    const outside = path.join(temporaryRoot, "outside");
+    await Promise.all([
+      mkdir(repository, { recursive: true }),
+      mkdir(outside, { recursive: true }),
+    ]);
+    await writeFile(path.join(outside, "NOTICE.md"), "outside");
+    await symlink(
+      outside,
+      path.join(repository, "linked-outside"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+
+    await expect(
+      verifyRequiredResources(
+        {
+          requiredResources: [
+            { path: "linked-outside/NOTICE.md", kind: "file" },
+          ],
+        },
+        repository,
+      ),
+    ).rejects.toThrow(/outside.*repository|repository.*root/i);
   });
 });
 
@@ -161,6 +265,23 @@ describe("release artifact finalizer", () => {
 });
 
 describe("release preflight", () => {
+  it("uses only an exact installed Electron Forge version", () => {
+    const lockDocument = {
+      packages: {
+        "node_modules/@electron-forge/cli": { version: "7.11.2" },
+      },
+    };
+    expect(getInstalledElectronForgeVersion(lockDocument)).toBe("7.11.2");
+
+    for (const version of [undefined, "", "^7.11.2", "7.11", "01.2.3"]) {
+      lockDocument.packages["node_modules/@electron-forge/cli"].version =
+        version as string;
+      expect(() => getInstalledElectronForgeVersion(lockDocument)).toThrow(
+        /exact installed @electron-forge\/cli version/i,
+      );
+    }
+  });
+
   it("requires one exact release-version changelog heading", () => {
     expect(
       validateChangelogVersion(
@@ -194,6 +315,7 @@ describe("release preflight", () => {
   it("passes the repository changelog through full preflight", async () => {
     await expect(runReleasePreflight()).resolves.toMatchObject({
       version: "0.2.0-beta.1",
+      electronForge: "7.11.2",
       changelogLine: expect.any(Number),
     });
   });

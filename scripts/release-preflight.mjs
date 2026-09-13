@@ -13,6 +13,20 @@ import {
 import { verifyBrandAssets } from "./verify-brand-assets.mjs";
 import { parseCliOptions } from "./lib/cli-options.mjs";
 
+const exactVersionPattern =
+  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
+export function getInstalledElectronForgeVersion(lockDocument) {
+  const version =
+    lockDocument?.packages?.["node_modules/@electron-forge/cli"]?.version;
+  if (typeof version !== "string" || !exactVersionPattern.test(version)) {
+    throw new Error(
+      "package-lock.json must contain an exact installed @electron-forge/cli version.",
+    );
+  }
+  return version;
+}
+
 function escapeRegularExpression(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -96,13 +110,15 @@ export async function runReleasePreflight({
   await verifyRequiredResources(manifest, root);
   await verifyBrandAssets({ manifest, root });
 
+  const electronForgeVersion = getInstalledElectronForgeVersion(lockDocument);
+
   return {
     version: manifest.product.version,
     tag: tag ?? null,
     targetId: targetId ?? null,
     node: process.version,
     electron: packageDocument.devDependencies?.electron ?? null,
-    electronForge: packageDocument.devDependencies?.["@electron-forge/cli"] ?? null,
+    electronForge: electronForgeVersion,
     vitest: packageDocument.devDependencies?.vitest ?? null,
     changelogLine: changelogVersion.line,
   };

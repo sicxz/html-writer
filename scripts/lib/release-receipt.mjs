@@ -33,9 +33,37 @@ export const REQUIRED_SQUIRREL_PACKAGE_VERIFICATIONS = Object.freeze([
   "squirrel-uninstalled",
 ]);
 
+const REQUIRED_ARCHIVE_PACKAGE_VERIFICATIONS = Object.freeze([
+  "archive-metadata",
+  "zip-extraction",
+]);
+
+const REQUIRED_DMG_PACKAGE_VERIFICATIONS = Object.freeze([
+  "application-id",
+  "dmg-checksum",
+  "dmg-mounted-readonly",
+]);
+
+export function requiredPackageVerificationResults(target, artifact) {
+  const kindSpecific =
+    artifact.kind === "dmg"
+      ? REQUIRED_DMG_PACKAGE_VERIFICATIONS
+      : artifact.kind === "squirrel"
+        ? REQUIRED_SQUIRREL_PACKAGE_VERIFICATIONS
+        : artifact.kind === "zip"
+          ? [
+              ...REQUIRED_ARCHIVE_PACKAGE_VERIFICATIONS,
+              ...(target.platform === "darwin" ? ["application-id"] : []),
+            ]
+          : [];
+  return [...REQUIRED_PACKAGE_VERIFICATIONS, ...kindSpecific];
+}
+
 const shaPattern = /^[a-f0-9]{40,64}$/;
 const digestPattern = /^[a-f0-9]{64}$/;
 const positiveIntegerString = /^[1-9][0-9]*$/;
+const exactVersionPattern =
+  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 function assert(condition, message) {
   if (!condition) {
@@ -102,6 +130,10 @@ export function validatePackagedSmokeResult(smokeResult, manifest, targetId) {
   for (const behavior of REQUIRED_SMOKE_BEHAVIORS) {
     assert(behaviors.includes(behavior), `packaged smoke omitted ${behavior}.`);
   }
+  assert(
+    behaviors.length === REQUIRED_SMOKE_BEHAVIORS.length,
+    "packaged smoke contains an unexpected completed behavior.",
+  );
 
   assert(
     Array.isArray(smokeResult.packages) &&
@@ -126,6 +158,15 @@ export function validatePackagedSmokeResult(smokeResult, manifest, targetId) {
       `packaged smoke kind does not match ${artifact.fileName}.`,
     );
     assert(
+      digestPattern.test(packageResult.sha256),
+      `packaged smoke digest is invalid for ${artifact.fileName}.`,
+    );
+    assert(
+      Number.isSafeInteger(packageResult.sizeBytes) &&
+        packageResult.sizeBytes > 0,
+      `packaged smoke size is invalid for ${artifact.fileName}.`,
+    );
+    assert(
       packageResult.smokeStatus === "passed",
       `packaged smoke did not pass ${artifact.fileName}.`,
     );
@@ -133,14 +174,14 @@ export function validatePackagedSmokeResult(smokeResult, manifest, targetId) {
       packageResult.verificationResults,
       `${artifact.fileName} verificationResults`,
     );
-    for (const result of REQUIRED_PACKAGE_VERIFICATIONS) {
+    const expectedResults = requiredPackageVerificationResults(target, artifact);
+    for (const result of expectedResults) {
       assert(results.includes(result), `${artifact.fileName} omitted ${result}.`);
     }
-    if (artifact.kind === "squirrel") {
-      for (const result of REQUIRED_SQUIRREL_PACKAGE_VERIFICATIONS) {
-        assert(results.includes(result), `${artifact.fileName} omitted ${result}.`);
-      }
-    }
+    assert(
+      results.length === expectedResults.length,
+      `${artifact.fileName} contains an unexpected verification result.`,
+    );
   }
   return smokeResult;
 }
@@ -176,6 +217,10 @@ export function validateNativeReleaseReceipt(receipt, manifest, options = {}) {
   for (const key of ["runnerOs", "nodeVersion", "electronVersion", "electronForgeVersion"]) {
     assert(typeof receipt.build[key] === "string" && receipt.build[key].length > 0, `build ${key} is required.`);
   }
+  assert(
+    exactVersionPattern.test(receipt.build.electronForgeVersion),
+    "build electronForgeVersion must be an exact version.",
+  );
 
   assert(isObject(receipt.smoke), "smoke must be an object.");
   assert(receipt.smoke.status === "passed", "smoke status must be passed.");
@@ -183,6 +228,10 @@ export function validateNativeReleaseReceipt(receipt, manifest, options = {}) {
   for (const behavior of REQUIRED_SMOKE_BEHAVIORS) {
     assert(completedBehaviors.includes(behavior), `smoke omitted ${behavior}.`);
   }
+  assert(
+    completedBehaviors.length === REQUIRED_SMOKE_BEHAVIORS.length,
+    "smoke contains an unexpected completed behavior.",
+  );
 
   assert(Array.isArray(receipt.artifacts) && receipt.artifacts.length === target.artifacts.length, "artifacts must match the target manifest.");
   const artifactReceipts = new Map();
@@ -203,14 +252,17 @@ export function validateNativeReleaseReceipt(receipt, manifest, options = {}) {
     const artifactReceipt = artifactReceipts.get(artifact.fileName);
     assert(artifactReceipt, `artifact receipt omitted ${artifact.fileName}.`);
     assert(artifactReceipt.kind === artifact.kind, `${artifact.fileName} has the wrong kind.`);
-    if (artifact.kind === "squirrel") {
-      for (const result of REQUIRED_SQUIRREL_PACKAGE_VERIFICATIONS) {
-        assert(
-          artifactReceipt.verificationResults.includes(result),
-          `${artifact.fileName} omitted ${result}.`,
-        );
-      }
+    const expectedResults = requiredPackageVerificationResults(target, artifact);
+    for (const result of expectedResults) {
+      assert(
+        artifactReceipt.verificationResults.includes(result),
+        `${artifact.fileName} omitted ${result}.`,
+      );
     }
+    assert(
+      artifactReceipt.verificationResults.length === expectedResults.length,
+      `${artifact.fileName} contains an unexpected verification result.`,
+    );
   }
   assert(!Number.isNaN(Date.parse(receipt.createdAt)), "createdAt must be an ISO date-time.");
   return receipt;
@@ -237,6 +289,14 @@ export async function createNativeReleaseReceipt({
     const facts = await hashFile(filePath);
     const smokePackage = smokeResult.packages.find(
       (candidate) => candidate.fileName === artifact.fileName,
+    );
+    assert(
+      smokePackage.sha256 === facts.sha256,
+      `${artifact.fileName} changed after packaged smoke (digest mismatch).`,
+    );
+    assert(
+      smokePackage.sizeBytes === facts.sizeBytes,
+      `${artifact.fileName} changed after packaged smoke (size mismatch).`,
     );
     artifacts.push({
       kind: artifact.kind,

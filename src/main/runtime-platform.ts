@@ -357,7 +357,8 @@ export function deriveApplicationMenuState(
       "edit-find-next": hasDocument && document.state !== "missing",
       "edit-find-previous": hasDocument && document.state !== "missing",
       "edit-replace": editable && document.state !== "saving",
-      "view-preview": hasDocument && !document.readOnly,
+      "view-preview":
+        hasDocument && !document.readOnly && document.state !== "missing",
     },
     preview: {
       checked: document?.mode === "preview",

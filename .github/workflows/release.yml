@@ -46,7 +46,7 @@ jobs:
 
       - name: Verify tag, manifest, lockfile, assets, tests, and audits
         run: |
-          node scripts/release-preflight.mjs --tag "${GITHUB_REF_NAME}"
+          npm run release:preflight -- --tag "${GITHUB_REF_NAME}"
           npm run audit:production
           npm run audit:build
           npm run check
@@ -113,7 +113,7 @@ jobs:
 
       - name: Verify the target and build the packages
         run: |
-          node scripts/release-preflight.mjs --tag "${{ github.ref_name }}" --target "${{ matrix.target }}"
+          npm run release:preflight -- --tag "${{ github.ref_name }}" --target "${{ matrix.target }}"
           npm run make -- --target="${{ matrix.target }}"
 
       - name: Smoke both exact upload candidates

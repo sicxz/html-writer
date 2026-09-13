@@ -1,4 +1,4 @@
-import { readFile, stat } from "node:fs/promises";
+import { lstat, readFile, realpath } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,16 +32,31 @@ function isObject(value) {
 }
 
 export function isSafeRelativePath(value) {
-  if (typeof value !== "string" || value.length === 0 || path.isAbsolute(value)) {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.includes("\0") ||
+    value.includes("\\") ||
+    value.startsWith("/") ||
+    /^[A-Za-z]:/.test(value)
+  ) {
     return false;
   }
-  const normalized = value.replaceAll("\\", "/");
+  return value.split("/").every(
+    (segment) =>
+      segment.length > 0 &&
+      segment !== "." &&
+      segment !== "..",
+  );
+}
+
+function isStrictlyBelow(rootPath, candidatePath) {
+  const relativePath = path.relative(rootPath, candidatePath);
   return (
-    !normalized.startsWith("./") &&
-    !normalized.startsWith("../") &&
-    !normalized.includes("/../") &&
-    normalized !== ".." &&
-    !normalized.includes("\0")
+    relativePath.length > 0 &&
+    relativePath !== ".." &&
+    !relativePath.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relativePath)
   );
 }
 
@@ -172,13 +187,36 @@ export function canonicalArtifactName(manifest, targetId, kind) {
 }
 
 export async function verifyRequiredResources(manifest, root = repositoryRoot) {
+  const canonicalRoot = await realpath(root);
   for (const resource of manifest.requiredResources) {
-    const resourcePath = path.join(root, resource.path);
+    if (!isSafeRelativePath(resource.path)) {
+      throw new Error(
+        `Required packaged resource has an unsafe relative path: ${resource.path}`,
+      );
+    }
+    const resourcePath = path.resolve(canonicalRoot, resource.path);
     let details;
     try {
-      details = await stat(resourcePath);
-    } catch {
+      details = await lstat(resourcePath);
+    } catch (error) {
+      if (
+        error?.code !== "ENOENT" &&
+        error?.code !== "ENOTDIR"
+      ) {
+        throw error;
+      }
       throw new Error(`Required packaged resource is missing: ${resource.path}`);
+    }
+    if (details.isSymbolicLink()) {
+      throw new Error(
+        `Required packaged resource cannot be a symbolic link: ${resource.path}`,
+      );
+    }
+    const canonicalResourcePath = await realpath(resourcePath);
+    if (!isStrictlyBelow(canonicalRoot, canonicalResourcePath)) {
+      throw new Error(
+        `Required packaged resource is outside the repository root: ${resource.path}`,
+      );
     }
     const valid = resource.kind === "file" ? details.isFile() : details.isDirectory();
     if (!valid) {

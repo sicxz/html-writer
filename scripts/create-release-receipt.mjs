@@ -13,6 +13,7 @@ import {
   repositoryRoot,
 } from "./lib/release-manifest.mjs";
 import { parseCliOptions } from "./lib/cli-options.mjs";
+import { getInstalledElectronForgeVersion } from "./release-preflight.mjs";
 
 const NATIVE_RECEIPT_OPTIONS = Object.freeze([
   "--target",
@@ -57,9 +58,12 @@ export async function runCreateReleaseReceipt(options) {
     }
   }
   const manifest = await loadReleaseManifest();
-  const packageDocument = JSON.parse(
-    await readFile(path.join(repositoryRoot, "package.json"), "utf8"),
-  );
+  const [packageDocument, lockDocument] = await Promise.all([
+    readFile(path.join(repositoryRoot, "package.json"), "utf8").then(JSON.parse),
+    readFile(path.join(repositoryRoot, "package-lock.json"), "utf8").then(
+      JSON.parse,
+    ),
+  ]);
   const smokeResult = JSON.parse(
     await readFile(path.resolve(options.smoke), "utf8"),
   );
@@ -76,8 +80,7 @@ export async function runCreateReleaseReceipt(options) {
       runnerOs: options["runner-os"],
       nodeVersion: process.version,
       electronVersion: packageDocument.devDependencies.electron,
-      electronForgeVersion:
-        packageDocument.devDependencies["@electron-forge/cli"],
+      electronForgeVersion: getInstalledElectronForgeVersion(lockDocument),
     },
   });
   const outputPath =
