@@ -73,7 +73,7 @@ Do not turn off SmartScreen system-wide. Microsoft documents unsigned-download b
 
 If a release does not provide a matching checksum, do not override an operating-system warning for that file.
 
-Uninstall the Setup version through **Settings > Apps > Installed apps**. To remove the portable version, quit the app and delete its extracted folder. Either method leaves your documents, `.html-writer-backups`, recent-path preferences, and custom templates in place; review [PRIVACY.md](PRIVACY.md#removing-local-data) before removing those separately.
+Quit HTML Writer, then uninstall the Setup version through **Settings > Apps > Installed apps**. To remove the portable version, quit the app and delete its extracted folder. Squirrel may retain a small `%LOCALAPPDATA%\HTMLWriter` directory containing its `Update.exe` and `.dead` uninstall tombstone. The release smoke test permits that known residue only after confirming that the application payload, package cache, shortcuts, and uninstall registration were removed. Either method leaves your documents, `.html-writer-backups`, recent-path preferences, and custom templates in place; review [PRIVACY.md](PRIVACY.md#removing-local-data) before removing those separately.
 
 ## A short tour
 

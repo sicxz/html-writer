@@ -52,6 +52,11 @@ tools. Recent paths and custom templates can be removed by deleting HTML
 Writer's application-data directory after quitting the app. HTML Writer does
 not currently provide an in-app clear-all-data command.
 
+On Windows, uninstalling the Setup build may leave Squirrel's small
+`%LOCALAPPDATA%\HTMLWriter` directory containing `Update.exe` and a `.dead`
+tombstone. After HTML Writer and its installer have exited, you can remove that
+directory with your normal filesystem tools if it remains.
+
 Privacy-sensitive bugs should be reported privately using
 [SECURITY.md](SECURITY.md). Update this document whenever storage, networking,
 telemetry, update behavior, or external services change.

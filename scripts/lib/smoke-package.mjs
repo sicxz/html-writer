@@ -615,20 +615,24 @@ export function getSquirrelUninstallArtifacts({
   updateExecutable,
 }) {
   const installRoot = path.dirname(updateExecutable);
+  const updateExecutableName = path.basename(updateExecutable);
   return [
     ...(executablePath
       ? [{ label: "application executable", path: executablePath }]
       : []),
     ...shortcutPaths,
-    { label: "Squirrel Update.exe", path: updateExecutable },
     {
       label: "Squirrel package cache",
       path: path.join(installRoot, "packages"),
     },
     {
-      allowedRemainingEntries: [".dead"],
+      // Squirrel recreates .dead after FullUninstall and cannot delete the
+      // Update.exe executable while that process performs the uninstall. No
+      // application payload, package cache, shortcut, or registration may remain.
+      allowedRemainingEntries: [".dead", updateExecutableName],
       label: "isolated install root contents",
       path: installRoot,
+      requiredRemainingEntries: [".dead"],
     },
   ];
 }
@@ -647,15 +651,24 @@ function squirrelArtifactRemains(artifact) {
     }
     const allowed = new Set(artifact.allowedRemainingEntries);
     const entries = readdirSync(artifact.path, { withFileTypes: true });
-    return (
-      entries.length !== allowed.size ||
+    const required = new Set(
+      artifact.requiredRemainingEntries ?? artifact.allowedRemainingEntries,
+    );
+    if ([...required].some((name) => !allowed.has(name))) {
+      return true;
+    }
+    if (
       entries.some(
         (entry) =>
           !allowed.has(entry.name) ||
           !entry.isFile() ||
           entry.isSymbolicLink(),
       )
-    );
+    ) {
+      return true;
+    }
+    const remainingNames = new Set(entries.map((entry) => entry.name));
+    return [...required].some((name) => !remainingNames.has(name));
   } catch {
     return true;
   }

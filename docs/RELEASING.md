@@ -19,15 +19,16 @@ See GitHub's documentation for [Node.js CI](https://docs.github.com/en/actions/t
 
 Complete and record these settings before creating any release tag:
 
-1. Make the repository public. GitHub artifact attestations for this project depend on public-repository support.
-2. Protect `main`. Require pull requests, resolved conversations, and every `HTML Writer CI` job: quality plus `darwin-arm64`, `darwin-x64`, and `win32-x64` native package jobs. Block force pushes and deletion.
-3. Add a `v*` tag ruleset. Restrict tag creation to the release owner and block tag updates and deletion. Do not grant GitHub Actions permission to create or move tags.
-4. Create a protected environment named `release-preview`. Add a required maintainer reviewer, prevent self-review when the account plan supports it, and restrict deployment to protected tags.
-5. Leave the repository's default workflow token permission read-only. Permit individual workflows to request a narrow permission in YAML.
-6. Enable immutable releases, private vulnerability reporting, dependency graph, Dependabot alerts, and secret scanning wherever the account supports them.
-7. Set Actions to allow only approved actions and reusable workflows, including the exact pinned GitHub-owned actions used here.
+1. While the repository is private, audit every reachable ref and hosted surface for confidential material and verify redistribution rights for every bundled visual asset. Resolve the Code of Conduct reporting channel. Save the sanitized evidence and GO/NO-GO decision locally at `.private-release-receipts/v0.2.0-beta.1/public-readiness.md`; this ignored receipt must never be committed or contain secrets.
+2. Make the repository public. GitHub artifact attestations for this project depend on public-repository support.
+3. Protect `main`. Require pull requests, resolved conversations, and every `HTML Writer CI` job: quality plus `darwin-arm64`, `darwin-x64`, and `win32-x64` native package jobs. Block force pushes and deletion.
+4. Add a `v*` tag ruleset. Restrict tag creation to the release owner and block tag updates and deletion. Do not grant GitHub Actions permission to create or move tags.
+5. Create a protected environment named `release-preview`. Add a required maintainer reviewer, prevent self-review when the account plan supports it, and restrict deployment to protected tags.
+6. Leave the repository's default workflow token permission read-only. Permit individual workflows to request a narrow permission in YAML.
+7. Enable immutable releases, private vulnerability reporting, dependency graph, Dependabot alerts, and secret scanning wherever the account supports them.
+8. Set Actions to allow only approved actions and reusable workflows, including the exact pinned GitHub-owned actions used here.
 
-Save a settings receipt with the repository, branch-rule, tag-rule, environment, Actions-permission, and immutable-release API responses. Recheck it immediately before tagging. Account-tier limitations must be written down; they are not silently treated as passing controls.
+Keep the repository, branch-rule, tag-rule, environment, Actions-permission, and immutable-release API responses with the same ignored readiness receipt. Store only sanitized responses, or their hashes, beside it. Recheck the receipt immediately before tagging. Account-tier limitations must be written down; they are not silently treated as passing controls.
 
 ## Release metadata contract
 
@@ -75,7 +76,7 @@ The preview is ad-hoc signed, not Developer ID signed or notarized. Release note
 
 ### Windows x64
 
-The job installs the exact Squirrel `Setup.exe` into an isolated runner profile, locates and launches the installed executable, verifies the Start Menu shortcut and its App User Model ID, completes the behavior suite, and uninstalls cleanly. The shortcut identity must equal the runtime identity `com.squirrel.HTMLWriter.HTML Writer`; a mismatch blocks the installer.
+The job installs the exact Squirrel `Setup.exe` into an isolated runner profile, locates and launches the installed executable, verifies the Start Menu shortcut and its App User Model ID, completes the behavior suite, and exercises the real uninstaller. It requires removal of the application payload, package cache, shortcuts, and uninstall registration. The accepted Squirrel 2.0.1 terminal state is an absent install root or a root containing the required `.dead` tombstone and, optionally, the `Update.exe` executable that performed the uninstall; any other install-root entry blocks the release. The shortcut identity must equal the runtime identity `com.squirrel.HTMLWriter.HTML Writer`; a mismatch also blocks the installer.
 
 The job independently extracts and launches the exact portable ZIP and repeats package and behavior proof there. Passing the installer does not imply that the portable package passed, or vice versa.
 
@@ -96,7 +97,7 @@ The preview is unsigned. SmartScreen may warn. Never advise users to disable Sma
    npm run release:preflight
    ```
 
-4. Compare the live repository settings with the recorded settings receipt. Stop if `main`, `v*`, `release-preview`, workflow-token, or immutable-release protections have weakened.
+4. Compare the live repository settings with the ignored readiness receipt. Update its comparison timestamp and sanitized evidence hashes. Stop if `main`, `v*`, `release-preview`, workflow-token, or immutable-release protections have weakened.
 5. Create the protected annotated tag at the reviewed merge commit and push only that explicit tag:
 
    ```sh
@@ -159,7 +160,7 @@ Perform an anonymous audit in a logged-out browser:
 4. Confirm immutable release enforcement is active and the published release cannot be edited or deleted.
 5. On clean native systems, check the first-launch Gatekeeper and SmartScreen experience without globally disabling protection.
 
-Create a separate owner-maintained publication audit receipt under `docs/releases/`. Record the tag, commit, release and workflow run IDs, environment approval reviewer and UTC time from the workflow review history, publication actor and UTC time, settings comparison, anonymous audit URLs, asset hashes, attestation results, first-launch results, and any account-tier limitations. This receipt is intentionally separate because those facts do not exist while the candidate bundle is built.
+Create the separate owner-maintained publication audit receipt at `docs/releases/v0.2.0-beta.1-publication-audit.md`. Record the tag, commit, release and workflow run IDs, environment approval reviewer and UTC time from the workflow review history, publication actor and UTC time, settings comparison, anonymous audit URLs, asset hashes, attestation results, first-launch results, and any account-tier limitations. This receipt is intentionally separate because those facts do not exist while the candidate bundle is built.
 
 Only after that audit passes should launch copy be posted.
 

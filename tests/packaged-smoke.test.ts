@@ -733,15 +733,15 @@ describe("Squirrel uninstall proof", () => {
     expect(artifacts).toEqual([
       { label: "application executable", path: executablePath },
       ...shortcutPaths,
-      { label: "Squirrel Update.exe", path: updateExecutable },
       {
         label: "Squirrel package cache",
         path: path.join(installRoot, "packages"),
       },
       {
-        allowedRemainingEntries: [".dead"],
+        allowedRemainingEntries: [".dead", "Update.exe"],
         label: "isolated install root contents",
         path: installRoot,
+        requiredRemainingEntries: [".dead"],
       },
     ]);
 
@@ -791,6 +791,33 @@ describe("Squirrel uninstall proof", () => {
     expect(getRemainingSquirrelUninstallArtifacts(artifacts)).toEqual([]);
   });
 
+  it("accepts Squirrel's regular updater beside its required uninstall tombstone", async () => {
+    const temporaryDirectory = await mkdtemp(
+      path.join(os.tmpdir(), "html-writer-squirrel-updater-tombstone-"),
+    );
+    temporaryDirectories.push(temporaryDirectory);
+    const installRoot = path.join(temporaryDirectory, "HTMLWriter");
+    await mkdir(installRoot);
+    const artifacts = getSquirrelUninstallArtifacts({
+      executablePath: undefined,
+      shortcutPaths: [],
+      updateExecutable: path.join(installRoot, "Update.exe"),
+    });
+
+    await writeFile(path.join(installRoot, "Update.exe"), "updater", "utf8");
+    expect(getRemainingSquirrelUninstallArtifacts(artifacts)).toEqual([
+      artifacts.at(-1),
+    ]);
+
+    await writeFile(path.join(installRoot, ".dead"), "", "utf8");
+    expect(getRemainingSquirrelUninstallArtifacts(artifacts)).toEqual([]);
+
+    await mkdir(path.join(installRoot, "app-0.2.0-beta.1"));
+    expect(getRemainingSquirrelUninstallArtifacts(artifacts)).toEqual([
+      artifacts.at(-1),
+    ]);
+  });
+
   it("can prove cleanup after a partial install without a discovered app executable", () => {
     const updateExecutable = path.join(
       "profile",
@@ -809,7 +836,6 @@ describe("Squirrel uninstall proof", () => {
       false,
     );
     expect(artifacts.map((artifact: { label: string }) => artifact.label)).toEqual([
-      "Squirrel Update.exe",
       "Squirrel package cache",
       "isolated install root contents",
     ]);
