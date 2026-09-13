@@ -22,6 +22,7 @@ const {
   getPackagedSmokeWindowSizes,
   getRemainingSquirrelUninstallArtifacts,
   getSquirrelUninstallArtifacts,
+  inspectSquirrelArtifactForDiagnostics,
   lipoOutputMatchesTargetArchitecture,
   parseWindowsShellState,
   parseSmokeArguments,
@@ -816,6 +817,45 @@ describe("Squirrel uninstall proof", () => {
     expect(getRemainingSquirrelUninstallArtifacts(artifacts)).toEqual([
       artifacts.at(-1),
     ]);
+  });
+
+  it("reports bounded install-root entries when uninstall proof fails", async () => {
+    const temporaryDirectory = await mkdtemp(
+      path.join(os.tmpdir(), "html-writer-squirrel-diagnostics-"),
+    );
+    temporaryDirectories.push(temporaryDirectory);
+    const installRoot = path.join(temporaryDirectory, "HTMLWriter");
+    await mkdir(path.join(installRoot, "00-unexpected-directory"), {
+      recursive: true,
+    });
+    await Promise.all(
+      Array.from({ length: 22 }, (_, index) =>
+        writeFile(
+          path.join(installRoot, `unexpected-${String(index).padStart(2, "0")}.log`),
+          "diagnostic",
+          "utf8",
+        ),
+      ),
+    );
+
+    const diagnostic = inspectSquirrelArtifactForDiagnostics({
+      allowedRemainingEntries: [".dead", "Update.exe"],
+      label: "isolated install root contents",
+      path: installRoot,
+      requiredRemainingEntries: [".dead"],
+    });
+
+    expect(diagnostic).toMatchObject({
+      entryCount: 23,
+      label: "isolated install root contents",
+      omittedEntryCount: 3,
+      path: installRoot,
+    });
+    expect(diagnostic.entries).toHaveLength(20);
+    expect(diagnostic.entries).toContainEqual({
+      kind: "directory",
+      name: "00-unexpected-directory",
+    });
   });
 
   it("can prove cleanup after a partial install without a discovered app executable", () => {

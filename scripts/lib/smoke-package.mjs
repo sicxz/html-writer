@@ -681,6 +681,45 @@ export function getRemainingSquirrelUninstallArtifacts(
   return artifacts.filter(artifactRemains);
 }
 
+export function inspectSquirrelArtifactForDiagnostics(artifact) {
+  const diagnostic = {
+    label: artifact.label,
+    path: artifact.path,
+  };
+  if (!artifact.allowedRemainingEntries) {
+    return diagnostic;
+  }
+  try {
+    const allEntries = readdirSync(artifact.path, { withFileTypes: true })
+      .map((entry) => ({
+        kind: entry.isSymbolicLink()
+          ? "symbolic-link"
+          : entry.isDirectory()
+            ? "directory"
+            : entry.isFile()
+              ? "file"
+              : "other",
+        name: entry.name,
+      }))
+      .sort((left, right) => left.name.localeCompare(right.name));
+    const entries = allEntries.slice(0, 20);
+    return {
+      ...diagnostic,
+      entries,
+      entryCount: allEntries.length,
+      omittedEntryCount: allEntries.length - entries.length,
+    };
+  } catch (error) {
+    return {
+      ...diagnostic,
+      inspectionError:
+        error && typeof error === "object" && "code" in error
+          ? String(error.code)
+          : "unknown",
+    };
+  }
+}
+
 async function waitForRemoval(artifacts, timeoutMilliseconds = 30_000) {
   const deadline = Date.now() + timeoutMilliseconds;
   while (Date.now() < deadline) {
@@ -691,9 +730,9 @@ async function waitForRemoval(artifacts, timeoutMilliseconds = 30_000) {
   }
   const remaining = getRemainingSquirrelUninstallArtifacts(artifacts);
   throw new Error(
-    `The Squirrel uninstall left installed state behind: ${remaining
-      .map((artifact) => `${artifact.label}: ${artifact.path}`)
-      .join(", ")}`,
+    `The Squirrel uninstall left installed state behind: ${JSON.stringify(
+      remaining.map(inspectSquirrelArtifactForDiagnostics),
+    )}`,
   );
 }
 
