@@ -35,7 +35,7 @@ A preview release is publishable only when all of these are true for every attac
 1. The tag and package version are exactly `0.2.0-beta.1`.
 2. `npm ci`, `npm run check`, `npm run assets:verify`, both audit commands, and `npm run release:preflight` pass from the tagged source.
 3. The package is produced on its matching operating system and CPU architecture.
-4. `npm run smoke:packaged -- --app="<path-to-mounted-or-extracted-application>"` passes against the final packaged application for that target.
+4. `npm run smoke:packaged -- --target-id <target> --artifact-dir <artifact-directory> --result <result-file>` passes against the final packaged artifacts for that target.
 5. Artifact filenames and contents match the release manifest.
 6. SHA-256 checksums are generated from the final, immutable files and published with them.
 7. A clean machine or VM completes the documented first-launch, open, edit, save, backup, find, conversion, PDF, and close flows appropriate to that platform.
