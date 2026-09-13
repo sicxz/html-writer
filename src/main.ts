@@ -91,42 +91,37 @@ import {
 import { preparePlatformStartup } from "./main/startup-platform";
 import { createDialogAdapter } from "./main/dialog-adapter";
 
-const squirrelStartupHandled = require("electron-squirrel-startup") as boolean;
 const runtimePlatform = desktopPlatformFromNode(process.platform);
 const dialog = createDialogAdapter({
   native: nativeDialog,
   isPackaged: app.isPackaged,
 });
-const shouldStartApplication = preparePlatformStartup({
+preparePlatformStartup({
   platform: process.platform,
-  squirrelStartupHandled,
-  quit: () => app.quit(),
   setAppUserModelId: (id) => app.setAppUserModelId(id),
 });
 
-if (shouldStartApplication) {
-  protocol.registerSchemesAsPrivileged([
-    {
-      scheme: APP_PROTOCOL_SCHEME,
-      privileges: {
-        standard: true,
-        secure: true,
-        supportFetchAPI: true,
-        stream: true,
-      },
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: APP_PROTOCOL_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
     },
-    {
-      scheme: "html-writer",
-      privileges: {
-        standard: true,
-        secure: true,
-        supportFetchAPI: true,
-        corsEnabled: true,
-        stream: true,
-      },
+  },
+  {
+    scheme: "html-writer",
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
     },
-  ]);
-}
+  },
+]);
 
 const DOCUMENT_PARTITION = "html-writer-documents";
 const MAX_EDITOR_PATCH_BYTES = 8 * 1024 * 1024;
@@ -2434,9 +2429,6 @@ app.on("web-contents-created", (_event, contents) => {
 });
 app.on("login", (event) => event.preventDefault());
 app.on("before-quit", (event) => {
-  if (!shouldStartApplication) {
-    return;
-  }
   if (conversionCommitInProgress) {
     event.preventDefault();
     pendingAppQuit = true;
@@ -2486,9 +2478,7 @@ async function initializeApplication(): Promise<void> {
   });
 }
 
-if (shouldStartApplication) {
-  void app.whenReady().then(initializeApplication);
-}
+void app.whenReady().then(initializeApplication);
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") {

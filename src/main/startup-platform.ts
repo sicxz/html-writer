@@ -5,45 +5,19 @@
 export const WINDOWS_APP_USER_MODEL_ID =
   "com.squirrel.HTMLWriter.HTMLWriter";
 
-const SQUIRREL_LIFECYCLE_ARGUMENTS = new Set([
-  "--squirrel-install",
-  "--squirrel-updated",
-  "--squirrel-uninstall",
-  "--squirrel-obsolete",
-]);
-
-export function isSquirrelLifecycleLaunch(
-  platform: NodeJS.Platform,
-  argv: readonly string[],
-): boolean {
-  return (
-    platform === "win32" &&
-    typeof argv[1] === "string" &&
-    SQUIRREL_LIFECYCLE_ARGUMENTS.has(argv[1])
-  );
-}
-
 interface StartupPlatformOptions {
   platform: NodeJS.Platform;
-  squirrelStartupHandled: boolean;
-  quit(): void;
   setAppUserModelId(id: string): void;
 }
 
 /**
- * Runs before app.whenReady(). A false return means Squirrel owns this
- * short-lived process and the normal editor session must not start.
+ * Applies platform identity for a normal editor launch. Squirrel lifecycle
+ * launches are stopped by main-entry.ts before this module can load.
  */
 export function preparePlatformStartup(
   options: StartupPlatformOptions,
-): boolean {
-  if (options.platform === "win32" && options.squirrelStartupHandled) {
-    options.quit();
-    return false;
-  }
-
+): void {
   if (options.platform === "win32") {
     options.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
   }
-  return true;
 }

@@ -156,6 +156,10 @@ const config: ForgeConfig = {
         ],
         additionalDMGOptions: {
           'background-color': '#f5f5f7',
+          // appdmg supports this specification key, but @types/appdmg omits it.
+          // APFS skips appdmg's legacy Intel `bless --openfolder` path.
+          // @ts-expect-error Runtime-supported appdmg specification option.
+          filesystem: 'APFS',
           window: {
             size: { width: 658, height: 498 },
           },

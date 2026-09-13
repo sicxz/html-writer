@@ -1,85 +1,72 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+
 import { describe, expect, it, vi } from "vitest";
+
+import mainWebpackConfig from "../webpack.main.config";
 
 import {
   WINDOWS_APP_USER_MODEL_ID,
-  isSquirrelLifecycleLaunch,
   preparePlatformStartup,
 } from "../src/main/startup-platform";
 
 describe("Windows startup platform adapter", () => {
-  it.each([
-    "--squirrel-install",
-    "--squirrel-updated",
-    "--squirrel-uninstall",
-    "--squirrel-obsolete",
-  ])("recognizes the %s lifecycle launch", (argument) => {
-    expect(
-      isSquirrelLifecycleLaunch("win32", ["HTML Writer.exe", argument]),
-    ).toBe(true);
-  });
+  it("runs the Squirrel lifecycle bootstrap before loading the application", () => {
+    const webpackEntries = mainWebpackConfig.entry as Record<string, string>;
+    const entryFile = webpackEntries.index;
+    if (typeof entryFile !== "string") {
+      throw new Error("The main Webpack entry must be a source-file path.");
+    }
+    const entryPath = path.resolve(process.cwd(), entryFile);
+    const entrySource = readFileSync(entryPath, "utf8");
+    const executeEntry = (squirrelStartupHandled: boolean) => {
+      const loadedModules: string[] = [];
+      vm.runInNewContext(entrySource, {
+        Boolean,
+        require(moduleName: string) {
+          loadedModules.push(moduleName);
+          if (moduleName === "electron-squirrel-startup") {
+            return squirrelStartupHandled;
+          }
+          if (moduleName === "./main") {
+            return {};
+          }
+          throw new Error(`Unexpected main-entry dependency: ${moduleName}`);
+        },
+      });
+      return loadedModules;
+    };
 
-  it("does not classify normal launches or non-Windows arguments as Squirrel lifecycle work", () => {
-    expect(isSquirrelLifecycleLaunch("win32", ["HTML Writer.exe"])).toBe(
-      false,
-    );
-    expect(
-      isSquirrelLifecycleLaunch("darwin", [
-        "HTML Writer",
-        "--squirrel-install",
-      ]),
-    ).toBe(false);
-  });
-
-  it("quits before normal startup when electron-squirrel-startup handled the launch", () => {
-    const quit = vi.fn();
-    const setAppUserModelId = vi.fn();
-
-    expect(
-      preparePlatformStartup({
-        platform: "win32",
-        squirrelStartupHandled: true,
-        quit,
-        setAppUserModelId,
-      }),
-    ).toBe(false);
-    expect(quit).toHaveBeenCalledOnce();
-    expect(setAppUserModelId).not.toHaveBeenCalled();
+    expect(executeEntry(true)).toEqual(["electron-squirrel-startup"]);
+    expect(executeEntry(false)).toEqual([
+      "electron-squirrel-startup",
+      "./main",
+    ]);
   });
 
   it("uses the same Windows identity that Squirrel stamps on shortcuts", () => {
-    const quit = vi.fn();
     const setAppUserModelId = vi.fn();
 
-    expect(
-      preparePlatformStartup({
-        platform: "win32",
-        squirrelStartupHandled: false,
-        quit,
-        setAppUserModelId,
-      }),
-    ).toBe(true);
+    preparePlatformStartup({
+      platform: "win32",
+      setAppUserModelId,
+    });
     expect(setAppUserModelId).toHaveBeenCalledExactlyOnceWith(
       WINDOWS_APP_USER_MODEL_ID,
     );
     expect(WINDOWS_APP_USER_MODEL_ID).toBe(
       "com.squirrel.HTMLWriter.HTMLWriter",
     );
-    expect(quit).not.toHaveBeenCalled();
   });
 
   it("leaves macOS identity and lifecycle handling to macOS", () => {
-    const quit = vi.fn();
     const setAppUserModelId = vi.fn();
 
-    expect(
-      preparePlatformStartup({
-        platform: "darwin",
-        squirrelStartupHandled: false,
-        quit,
-        setAppUserModelId,
-      }),
-    ).toBe(true);
+    preparePlatformStartup({
+      platform: "darwin",
+      setAppUserModelId,
+    });
     expect(setAppUserModelId).not.toHaveBeenCalled();
-    expect(quit).not.toHaveBeenCalled();
   });
 });

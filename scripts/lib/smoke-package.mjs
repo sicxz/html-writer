@@ -873,6 +873,7 @@ async function collectSquirrelFailureDiagnostics({
   localAppData,
   expectedShortcuts,
   shellState,
+  tempDirectory,
 }) {
   let observedShellState = shellState;
   try {
@@ -889,17 +890,57 @@ async function collectSquirrelFailureDiagnostics({
       }
     }),
   );
-  const setupLogPath = path.join(
-    localAppData,
-    "SquirrelTemp",
-    "SquirrelSetup.log",
-  );
-  let setupLogTail = "unavailable";
+  const installRoot = path.join(localAppData, SQUIRREL_MAKER_NAME);
+  const logPaths = [
+    path.join(localAppData, "SquirrelTemp", "Squirrel-Install.log"),
+    path.join(installRoot, "Squirrel-Shortcut.log"),
+    path.join(installRoot, "Squirrel-Deshortcut.log"),
+    path.join(tempDirectory, "Squirrel-Uninstall.log"),
+  ];
+  const logTails = [];
+  for (const logPath of logPaths) {
+    try {
+      const log = await readFile(logPath, "utf8");
+      logTails.push({ path: logPath, tail: log.slice(-12_000) });
+    } catch {
+      logTails.push({ path: logPath, tail: "unavailable" });
+    }
+  }
+  let installRootEntries = [];
   try {
-    const setupLog = await readFile(setupLogPath, "utf8");
-    setupLogTail = setupLog.slice(-12_000);
+    installRootEntries = (await readdir(installRoot, { withFileTypes: true }))
+      .slice(0, 50)
+      .map((entry) => ({
+        kind: entry.isDirectory()
+          ? "directory"
+          : entry.isFile()
+            ? "file"
+            : "other",
+        name: entry.name,
+      }));
   } catch {
-    // The installer may fail before creating its setup log.
+    // Installation may fail before the owned root is created.
+  }
+  let matchingShellShortcuts = "unavailable";
+  try {
+    const shortcutName = path.win32.basename(expectedShortcuts[0].path);
+    const command = [
+      "$ErrorActionPreference = 'SilentlyContinue'",
+      "$matches = @()",
+      "if ([IO.Directory]::Exists($env:HTML_WRITER_START_MENU_ROOT)) { $matches += Get-ChildItem -LiteralPath $env:HTML_WRITER_START_MENU_ROOT -Filter $env:HTML_WRITER_SHORTCUT_NAME -File -Recurse | Select-Object -First 20 -ExpandProperty FullName }",
+      "$desktopCandidate = Join-Path $env:HTML_WRITER_DESKTOP_ROOT $env:HTML_WRITER_SHORTCUT_NAME",
+      "if ([IO.File]::Exists($desktopCandidate)) { $matches += $desktopCandidate }",
+      "@($matches | Select-Object -Unique -First 20) | ConvertTo-Json -Compress",
+    ].join("; ");
+    matchingShellShortcuts = (
+      await runWindowsPowerShell(command, {
+        HTML_WRITER_DESKTOP_ROOT: observedShellState.desktopRoot,
+        HTML_WRITER_SHORTCUT_NAME: shortcutName,
+        HTML_WRITER_START_MENU_ROOT: observedShellState.startMenuRoot,
+      })
+    ).stdout.trim();
+  } catch {
+    // Keep diagnostics best-effort so they never replace the primary failure.
   }
   return [
     "Squirrel diagnostics:",
@@ -912,14 +953,15 @@ async function collectSquirrelFailureDiagnostics({
           observedShellState.topLevelUninstallKeyPresent,
         topLevelUninstallKeyEmpty:
           observedShellState.topLevelUninstallKeyEmpty,
+        installRootEntries,
+        matchingShellShortcuts,
         shortcutState,
-        setupLogPath,
       },
       null,
       2,
     ),
-    "Squirrel setup log tail:",
-    setupLogTail,
+    "Squirrel log tails:",
+    JSON.stringify(logTails, null, 2),
   ].join("\n");
 }
 
@@ -1260,6 +1302,7 @@ async function prepareWindowsInstaller({ artifact, manifest, temporaryRoot }) {
       localAppData,
       expectedShortcuts,
       shellState,
+      tempDirectory: temp,
     });
     const diagnosedError = new Error(
       `${preparationError instanceof Error ? preparationError.message : String(preparationError)}\n${diagnostics}`,
