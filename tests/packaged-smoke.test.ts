@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -13,6 +13,7 @@ import * as smokeResultModule from "../scripts/lib/smoke-result.mjs";
 const {
   assertPackagedPreviewVisibility,
   createAtMostOnceAsync,
+  createIsolatedWindowsProfile,
   createMacDmgMountLifecycle,
   createWindowsPowerShellInvocation,
   findInstalledWindowsApplicationExecutable,
@@ -189,25 +190,61 @@ describe("packaged smoke command contract", () => {
 
   it("resolves shell folders and registry state through module-free PowerShell", async () => {
     let invokedCommand = "";
-    const state = await resolveWindowsShellState(async (command: string) => {
-      invokedCommand = command;
-      return {
-        stdout: JSON.stringify({
-          startMenuRoot: "C:\\Users\\Renée\\Start Menu",
-          desktopRoot: "C:\\Users\\Renée\\Desktop",
-          uninstallRegistrationPresent: true,
-          topLevelUninstallKeyPresent: true,
-          topLevelUninstallKeyEmpty: false,
-        }),
-      };
-    });
+    let invokedEnvironment: Record<string, string> | undefined;
+    const environment = {
+      APPDATA: "C:\\isolated\\AppData\\Roaming",
+      USERPROFILE: "C:\\isolated",
+    };
+    const state = await resolveWindowsShellState(
+      async (
+        command: string,
+        _environmentOverrides: Record<string, string>,
+        inheritedEnvironment: Record<string, string>,
+      ) => {
+        invokedCommand = command;
+        invokedEnvironment = inheritedEnvironment;
+        return {
+          stdout: JSON.stringify({
+            startMenuRoot: "C:\\Users\\Renée\\Start Menu",
+            desktopRoot: "C:\\Users\\Renée\\Desktop",
+            uninstallRegistrationPresent: true,
+            topLevelUninstallKeyPresent: true,
+            topLevelUninstallKeyEmpty: false,
+          }),
+        };
+      },
+      environment,
+    );
 
     expect(invokedCommand).toContain("[Environment]::GetFolderPath");
+    expect(invokedEnvironment).toBe(environment);
     expect(invokedCommand).toContain(
       "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\HTMLWriter",
     );
     expect(state.desktopRoot).toBe("C:\\Users\\Renée\\Desktop");
     expect(state.uninstallRegistrationPresent).toBe(true);
+  });
+
+  it("creates the physical shell folders required by an isolated Windows profile", async () => {
+    const temporaryDirectory = await mkdtemp(
+      path.join(os.tmpdir(), "html-writer-windows-profile-"),
+    );
+    temporaryDirectories.push(temporaryDirectory);
+
+    const profile = await createIsolatedWindowsProfile(temporaryDirectory);
+
+    const directories = await Promise.all(
+      [
+        profile.localAppData,
+        profile.roamingAppData,
+        profile.startMenuDirectory,
+        profile.desktopDirectory,
+        profile.tempDirectory,
+      ].map((directory) => stat(directory)),
+    );
+    expect(directories.every((directory) => directory.isDirectory())).toBe(
+      true,
+    );
   });
 
   it("derives both Squirrel shortcut paths and its space-free identity", () => {

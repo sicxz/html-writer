@@ -148,10 +148,15 @@ export function createWindowsPowerShellInvocation(
   };
 }
 
-async function runWindowsPowerShell(command, environmentOverrides) {
+async function runWindowsPowerShell(
+  command,
+  environmentOverrides,
+  inheritedEnvironment,
+) {
   const invocation = createWindowsPowerShellInvocation(
     command,
     environmentOverrides,
+    inheritedEnvironment,
   );
   return execFileAsync(
     invocation.executable,
@@ -207,6 +212,7 @@ export function parseWindowsShellState(output) {
 
 export async function resolveWindowsShellState(
   executePowerShell = runWindowsPowerShell,
+  inheritedEnvironment = process.env,
 ) {
   const command = [
     "$ErrorActionPreference = 'Stop'",
@@ -216,8 +222,45 @@ export async function resolveWindowsShellState(
     "try { $topLevelPresent = $null -ne $topLevelKey; $topLevelEmpty = $topLevelPresent -and $topLevelKey.SubKeyCount -eq 0 -and $topLevelKey.ValueCount -eq 0 } finally { if ($null -ne $topLevelKey) { $topLevelKey.Dispose() } }",
     "[ordered]@{ startMenuRoot = [Environment]::GetFolderPath([Environment+SpecialFolder]::StartMenu); desktopRoot = [Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory); uninstallRegistrationPresent = $registered; topLevelUninstallKeyPresent = $topLevelPresent; topLevelUninstallKeyEmpty = $topLevelEmpty } | ConvertTo-Json -Compress",
   ].join("; ");
-  const result = await executePowerShell(command);
+  const result = await executePowerShell(command, {}, inheritedEnvironment);
   return parseWindowsShellState(result.stdout);
+}
+
+export async function createIsolatedWindowsProfile(temporaryRoot) {
+  assert(
+    typeof temporaryRoot === "string" &&
+      path.isAbsolute(temporaryRoot) &&
+      !temporaryRoot.includes("\0"),
+    "The isolated Windows profile requires an absolute temporary root.",
+  );
+  const profile = path.join(temporaryRoot, "profile");
+  const localAppData = path.join(profile, "AppData", "Local");
+  const roamingAppData = path.join(profile, "AppData", "Roaming");
+  const startMenuDirectory = path.join(
+    roamingAppData,
+    "Microsoft",
+    "Windows",
+    "Start Menu",
+  );
+  const desktopDirectory = path.join(profile, "Desktop");
+  const tempDirectory = path.join(profile, "Temp");
+  await Promise.all(
+    [
+      localAppData,
+      roamingAppData,
+      startMenuDirectory,
+      desktopDirectory,
+      tempDirectory,
+    ].map((directory) => mkdir(directory, { recursive: true })),
+  );
+  return {
+    profile,
+    localAppData,
+    roamingAppData,
+    startMenuDirectory,
+    desktopDirectory,
+    tempDirectory,
+  };
 }
 
 export function getSquirrelShortcutPaths(
@@ -870,6 +913,7 @@ async function removeOwnedSquirrelStateAfterUninstallFailure({
 }
 
 async function collectSquirrelFailureDiagnostics({
+  environment,
   localAppData,
   expectedShortcuts,
   shellState,
@@ -877,7 +921,10 @@ async function collectSquirrelFailureDiagnostics({
 }) {
   let observedShellState = shellState;
   try {
-    observedShellState = await resolveWindowsShellState();
+    observedShellState = await resolveWindowsShellState(
+      runWindowsPowerShell,
+      environment,
+    );
   } catch {
     // Preserve the original preparation failure even if diagnostics cannot refresh.
   }
@@ -1117,7 +1164,25 @@ async function prepareWindowsPortable({ artifact, manifest, temporaryRoot }) {
 }
 
 async function prepareWindowsInstaller({ artifact, manifest, temporaryRoot }) {
-  const shellState = await resolveWindowsShellState();
+  const isolatedProfile = await createIsolatedWindowsProfile(temporaryRoot);
+  const {
+    profile,
+    localAppData,
+    roamingAppData,
+    tempDirectory: temp,
+  } = isolatedProfile;
+  const environment = {
+    ...process.env,
+    USERPROFILE: profile,
+    LOCALAPPDATA: localAppData,
+    APPDATA: roamingAppData,
+    TEMP: temp,
+    TMP: temp,
+  };
+  const shellState = await resolveWindowsShellState(
+    runWindowsPowerShell,
+    environment,
+  );
   const companyName = await readSquirrelCompanyName();
   const expectedShortcuts = getSquirrelShortcutPaths(
     shellState,
@@ -1133,29 +1198,12 @@ async function prepareWindowsInstaller({ artifact, manifest, temporaryRoot }) {
       }
       throw error;
     });
-  const profile = path.join(temporaryRoot, "profile");
-  const localAppData = path.join(profile, "AppData", "Local");
-  const roamingAppData = path.join(profile, "AppData", "Roaming");
-  const temp = path.join(profile, "Temp");
-  await Promise.all([
-    mkdir(localAppData, { recursive: true }),
-    mkdir(roamingAppData, { recursive: true }),
-    mkdir(temp, { recursive: true }),
-  ]);
   const installRoot = path.join(localAppData, SQUIRREL_MAKER_NAME);
   await assertCleanSquirrelPreinstallState(
     shellState,
     expectedShortcuts,
     installRoot,
   );
-  const environment = {
-    ...process.env,
-    USERPROFILE: profile,
-    LOCALAPPDATA: localAppData,
-    APPDATA: roamingAppData,
-    TEMP: temp,
-    TMP: temp,
-  };
   assert.equal(
     await authenticodeStatus(artifact.path),
     "NotSigned",
@@ -1271,7 +1319,10 @@ async function prepareWindowsInstaller({ artifact, manifest, temporaryRoot }) {
         `The ${shortcut.label} AUMID drifted from the runtime Squirrel identity.`,
       );
     }
-    const installedShellState = await resolveWindowsShellState();
+    const installedShellState = await resolveWindowsShellState(
+      runWindowsPowerShell,
+      environment,
+    );
     assert(
       installedShellState.uninstallRegistrationPresent,
       "Squirrel did not register HTML Writer for uninstall.",
@@ -1299,6 +1350,7 @@ async function prepareWindowsInstaller({ artifact, manifest, temporaryRoot }) {
       throw preparationError;
     }
     const diagnostics = await collectSquirrelFailureDiagnostics({
+      environment,
       localAppData,
       expectedShortcuts,
       shellState,
