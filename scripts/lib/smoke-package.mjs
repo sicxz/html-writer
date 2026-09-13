@@ -93,6 +93,7 @@ export function parseSmokeArguments(argv, repositoryRoot) {
 export function createWindowsPowerShellInvocation(
   command,
   environmentOverrides = {},
+  inheritedEnvironment = process.env,
 ) {
   assert(
     typeof command === "string" && command.trim().length > 0,
@@ -110,6 +111,12 @@ export function createWindowsPowerShellInvocation(
       `PowerShell environment override ${name} must be a string.`,
     );
   }
+  const childEnvironment = { ...inheritedEnvironment };
+  for (const name of Object.keys(childEnvironment)) {
+    if (name.toLowerCase() === "psmodulepath") {
+      delete childEnvironment[name];
+    }
+  }
   return {
     executable: "powershell.exe",
     arguments: [
@@ -120,7 +127,7 @@ export function createWindowsPowerShellInvocation(
       Buffer.from(command, "utf16le").toString("base64"),
     ],
     options: {
-      env: { ...process.env, ...environmentOverrides },
+      env: { ...childEnvironment, ...environmentOverrides },
       windowsHide: true,
     },
   };

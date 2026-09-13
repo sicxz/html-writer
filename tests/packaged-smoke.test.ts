@@ -107,9 +107,17 @@ describe("packaged smoke command contract", () => {
       "C:\\Release Files\\HTML Writer $(should-not-run).exe";
     const script =
       "(Get-AuthenticodeSignature -LiteralPath $env:HTML_WRITER_EXECUTABLE_PATH).Status.ToString()";
-    const invocation = createWindowsPowerShellInvocation(script, {
-      HTML_WRITER_EXECUTABLE_PATH: executablePath,
-    });
+    const invocation = createWindowsPowerShellInvocation(
+      script,
+      { HTML_WRITER_EXECUTABLE_PATH: executablePath },
+      {
+        PATH: "C:\\Windows\\System32",
+        PSModulePath: "C:\\Program Files\\PowerShell\\Modules",
+        pSmOdUlEpAtH: "C:\\Poisoned\\Modules",
+        HTML_WRITER_EXECUTABLE_PATH: "inherited-value-must-lose",
+        HTML_WRITER_SENTINEL: "preserved",
+      },
+    );
 
     expect(invocation.executable).toBe("powershell.exe");
     expect(invocation.arguments).toEqual([
@@ -126,6 +134,13 @@ describe("packaged smoke command contract", () => {
     expect(invocation.options.env.HTML_WRITER_EXECUTABLE_PATH).toBe(
       executablePath,
     );
+    expect(invocation.options.env.PATH).toBe("C:\\Windows\\System32");
+    expect(invocation.options.env.HTML_WRITER_SENTINEL).toBe("preserved");
+    expect(
+      Object.keys(invocation.options.env).filter(
+        (name) => name.toLowerCase() === "psmodulepath",
+      ),
+    ).toEqual([]);
     expect(invocation.options.windowsHide).toBe(true);
   });
 });
