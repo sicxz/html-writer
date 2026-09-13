@@ -170,16 +170,19 @@ function normalizeLipoArchitecture(architecture) {
   return architecture === "x86_64" ? "x64" : architecture;
 }
 
-export function lipoOutputIncludesTargetArchitecture(
+export function lipoOutputMatchesTargetArchitecture(
   lipoOutput,
   targetArchitecture,
 ) {
-  return lipoOutput
+  const normalizedArchitectures = lipoOutput
     .trim()
     .split(/\s+/)
     .filter(Boolean)
-    .map(normalizeLipoArchitecture)
-    .includes(targetArchitecture);
+    .map(normalizeLipoArchitecture);
+  return (
+    normalizedArchitectures.length === 1 &&
+    normalizedArchitectures[0] === targetArchitecture
+  );
 }
 
 export async function sha256File(filePath) {
@@ -706,7 +709,7 @@ async function inspectMacApplication({ prepared, target, manifest }) {
     prepared.executablePath,
   ]);
   assert(
-    lipoOutputIncludesTargetArchitecture(architectures, target.arch),
+    lipoOutputMatchesTargetArchitecture(architectures, target.arch),
     `The packaged executable architecture is ${architectures.trim()}, expected ${target.arch}.`,
   );
   const infoPath = path.join(prepared.appPath, "Contents", "Info.plist");

@@ -17,7 +17,7 @@ const {
   getPackagedSmokeWindowSizes,
   getRemainingSquirrelUninstallArtifacts,
   getSquirrelUninstallArtifacts,
-  lipoOutputIncludesTargetArchitecture,
+  lipoOutputMatchesTargetArchitecture,
   parseSmokeArguments,
   prepareReleaseArtifact,
   readPortableExecutableArchitecture,
@@ -86,20 +86,20 @@ describe("packaged smoke command contract", () => {
   });
 
   it("matches lipo architecture names to strict release targets", () => {
-    expect(lipoOutputIncludesTargetArchitecture("x86_64", "x64")).toBe(
+    expect(lipoOutputMatchesTargetArchitecture("x86_64", "x64")).toBe(
       true,
     );
-    expect(lipoOutputIncludesTargetArchitecture("arm64", "arm64")).toBe(
+    expect(lipoOutputMatchesTargetArchitecture("arm64", "arm64")).toBe(
       true,
     );
     expect(
-      lipoOutputIncludesTargetArchitecture("x86_64 arm64", "x64"),
-    ).toBe(true);
+      lipoOutputMatchesTargetArchitecture("x86_64 arm64", "x64"),
+    ).toBe(false);
     expect(
-      lipoOutputIncludesTargetArchitecture("x86_64 arm64", "arm64"),
-    ).toBe(true);
-    expect(lipoOutputIncludesTargetArchitecture("arm64", "x64")).toBe(false);
-    expect(lipoOutputIncludesTargetArchitecture("", "x64")).toBe(false);
+      lipoOutputMatchesTargetArchitecture("x86_64 arm64", "arm64"),
+    ).toBe(false);
+    expect(lipoOutputMatchesTargetArchitecture("arm64", "x64")).toBe(false);
+    expect(lipoOutputMatchesTargetArchitecture("", "x64")).toBe(false);
   });
 
   it("passes Windows paths outside an encoded PowerShell command", () => {
