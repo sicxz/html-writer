@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { copyFile, mkdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { copyFile, mkdir, open, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 
 import { getReleaseTarget } from "./release-manifest.mjs";
@@ -40,8 +40,72 @@ export function listZipEntries(buffer) {
   return entries;
 }
 
+const ZIP_END_OF_CENTRAL_DIRECTORY_SIGNATURE = 0x06054b50;
+const ZIP_END_OF_CENTRAL_DIRECTORY_SIZE = 22;
+const ZIP_MAX_COMMENT_BYTES = 0xffff;
+
+async function readExactly(handle, buffer, position) {
+  let offset = 0;
+  while (offset < buffer.length) {
+    const { bytesRead } = await handle.read(
+      buffer,
+      offset,
+      buffer.length - offset,
+      position + offset,
+    );
+    if (bytesRead === 0) {
+      throw new Error("ZIP central directory is truncated.");
+    }
+    offset += bytesRead;
+  }
+}
+
+async function readZipCentralDirectory(zipPath) {
+  const handle = await open(zipPath, "r");
+  try {
+    const details = await handle.stat();
+    if (!details.isFile() || details.size < ZIP_END_OF_CENTRAL_DIRECTORY_SIZE) {
+      throw new Error("ZIP has no readable central-directory entries.");
+    }
+    const tailLength = Math.min(
+      details.size,
+      ZIP_END_OF_CENTRAL_DIRECTORY_SIZE + ZIP_MAX_COMMENT_BYTES,
+    );
+    const tail = Buffer.alloc(tailLength);
+    await readExactly(handle, tail, details.size - tailLength);
+
+    let endOfCentralDirectory = -1;
+    for (let offset = tail.length - ZIP_END_OF_CENTRAL_DIRECTORY_SIZE; offset >= 0; offset -= 1) {
+      if (
+        tail.readUInt32LE(offset) === ZIP_END_OF_CENTRAL_DIRECTORY_SIGNATURE &&
+        offset + ZIP_END_OF_CENTRAL_DIRECTORY_SIZE + tail.readUInt16LE(offset + 20) ===
+          tail.length
+      ) {
+        endOfCentralDirectory = offset;
+        break;
+      }
+    }
+    if (endOfCentralDirectory < 0) {
+      throw new Error("ZIP has no readable central-directory entries.");
+    }
+    const centralDirectorySize = tail.readUInt32LE(endOfCentralDirectory + 12);
+    const centralDirectoryOffset = tail.readUInt32LE(endOfCentralDirectory + 16);
+    if (
+      centralDirectorySize === 0 ||
+      centralDirectoryOffset + centralDirectorySize > details.size
+    ) {
+      throw new Error("ZIP central directory is truncated.");
+    }
+    const centralDirectory = Buffer.alloc(centralDirectorySize);
+    await readExactly(handle, centralDirectory, centralDirectoryOffset);
+    return centralDirectory;
+  } finally {
+    await handle.close();
+  }
+}
+
 export async function verifyReleaseZip(zipPath) {
-  const entries = listZipEntries(await readFile(zipPath));
+  const entries = listZipEntries(await readZipCentralDirectory(zipPath));
   const forbidden = entries.filter(containsForbiddenArchivePath);
   if (forbidden.length > 0) {
     throw new Error(
@@ -108,16 +172,6 @@ export async function finalizeReleaseArtifacts({
     throw new Error(`Maker produced no public artifacts for ${targetId}.`);
   }
 
-  for (const artifact of selected) {
-    const details = await stat(artifact.source);
-    if (!details.isFile()) {
-      throw new Error(`Release artifact is not a file: ${artifact.source}`);
-    }
-    if (artifact.kind === "zip") {
-      await verifyReleaseZip(artifact.source);
-    }
-  }
-
   const targetDirectory = path.join(destinationRoot, targetId);
   const stagingDirectory = `${targetDirectory}.staging-${randomUUID()}`;
   const previousDirectory = `${targetDirectory}.previous-${randomUUID()}`;
@@ -126,7 +180,28 @@ export async function finalizeReleaseArtifacts({
 
   try {
     for (const artifact of selected) {
-      await copyFile(artifact.source, path.join(stagingDirectory, artifact.fileName));
+      const stagedPath = path.join(stagingDirectory, artifact.fileName);
+      try {
+        await copyFile(artifact.source, stagedPath);
+      } catch (error) {
+        try {
+          if (!(await stat(artifact.source)).isFile()) {
+            throw new Error(`Release artifact is not a file: ${artifact.source}`);
+          }
+        } catch (inspectionError) {
+          if (inspectionError instanceof Error && inspectionError.message.startsWith("Release artifact is not a file:")) {
+            throw inspectionError;
+          }
+        }
+        throw error;
+      }
+      const details = await stat(stagedPath);
+      if (!details.isFile()) {
+        throw new Error(`Release artifact is not a file: ${artifact.source}`);
+      }
+      if (artifact.kind === "zip") {
+        await verifyReleaseZip(stagedPath);
+      }
     }
 
     let movedPrevious = false;

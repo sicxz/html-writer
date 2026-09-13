@@ -2,7 +2,7 @@
 
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { pathToFileURL } from "node:url";
 
 import {
   createNativeReleaseReceipt,
@@ -12,39 +12,19 @@ import {
   loadReleaseManifest,
   repositoryRoot,
 } from "./lib/release-manifest.mjs";
+import { parseCliOptions } from "./lib/cli-options.mjs";
 
-function parseOptions(argumentsList) {
-  const supported = new Set([
-    "--target",
-    "--commit",
-    "--artifacts",
-    "--smoke",
-    "--output",
-    "--repository",
-    "--workflow-run",
-    "--workflow-attempt",
-    "--runner-os",
-  ]);
-  const result = {};
-  for (let index = 0; index < argumentsList.length; index += 1) {
-    const entry = argumentsList[index];
-    const separator = entry.indexOf("=");
-    const name = separator >= 0 ? entry.slice(0, separator) : entry;
-    if (!supported.has(name)) {
-      throw new Error(`Unknown option: ${entry}`);
-    }
-    const value =
-      separator >= 0 ? entry.slice(separator + 1) : argumentsList[index + 1];
-    if (!value || value.startsWith("--")) {
-      throw new Error(`Missing value for ${name}.`);
-    }
-    result[name.slice(2)] = value;
-    if (separator < 0) {
-      index += 1;
-    }
-  }
-  return result;
-}
+const NATIVE_RECEIPT_OPTIONS = Object.freeze([
+  "--target",
+  "--commit",
+  "--artifacts",
+  "--smoke",
+  "--output",
+  "--repository",
+  "--workflow-run",
+  "--workflow-attempt",
+  "--runner-os",
+]);
 
 async function writeJsonAtomically(filePath, document) {
   const resolvedPath = path.resolve(filePath);
@@ -114,7 +94,11 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
 ) {
-  const result = await runCreateReleaseReceipt(parseOptions(process.argv.slice(2)));
+  const result = await runCreateReleaseReceipt(
+    parseCliOptions(process.argv.slice(2), {
+      valueOptions: NATIVE_RECEIPT_OPTIONS,
+    }),
+  );
   console.log(
     `Created ${path.basename(result.outputPath)} for ${result.receipt.target.id}.`,
   );

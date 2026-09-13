@@ -1,16 +1,11 @@
 #!/usr/bin/env node
 
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { pathToFileURL } from "node:url";
 
 import { validateReleaseTagPolicy } from "./lib/release-candidate.mjs";
+import { parseCliOptions } from "./lib/cli-options.mjs";
 import { loadReleaseManifest } from "./lib/release-manifest.mjs";
-
-const argumentsList = process.argv.slice(2);
-const inlineTag = argumentsList.find((entry) => entry.startsWith("--tag="));
-const tagIndex = argumentsList.indexOf("--tag");
-const tag = inlineTag?.slice("--tag=".length) ??
-  (tagIndex >= 0 ? argumentsList[tagIndex + 1] : undefined);
 
 export async function runVerifyReleaseTagPolicy(candidateTag) {
   if (!candidateTag) {
@@ -24,6 +19,9 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
 ) {
+  const { tag } = parseCliOptions(process.argv.slice(2), {
+    valueOptions: ["--tag"],
+  });
   const expectedTag = await runVerifyReleaseTagPolicy(tag);
   console.log(`Release tag policy accepted ${expectedTag}.`);
 }

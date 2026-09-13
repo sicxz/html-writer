@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 
 import { createHash, randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
 import {
   copyFile,
   mkdir,
-  readFile,
   rename,
   rm,
   stat,
@@ -15,9 +15,51 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const NOTICE_FILES = Object.freeze(["LICENSE", "LICENSES.chromium.html"]);
 
 async function sha256(filePath) {
-  return createHash("sha256")
-    .update(await readFile(filePath))
-    .digest("hex");
+  const digest = createHash("sha256");
+  await new Promise((resolve, reject) => {
+    const input = createReadStream(filePath);
+    input.once("error", reject);
+    input.on("data", (chunk) => digest.update(chunk));
+    input.once("end", resolve);
+  });
+  return digest.digest("hex");
+}
+
+async function prepareNotice(sourceDirectory, stagingDirectory, fileName) {
+  const sourcePath = path.join(sourceDirectory, fileName);
+  const destinationPath = path.join(stagingDirectory, fileName);
+  try {
+    await copyFile(sourcePath, destinationPath);
+  } catch (error) {
+    try {
+      if (!(await stat(sourcePath)).isFile()) {
+        throw new Error(`Electron runtime notice is missing or empty: ${sourcePath}`);
+      }
+    } catch (inspectionError) {
+      if (
+        inspectionError instanceof Error &&
+        inspectionError.message.startsWith("Electron runtime notice is missing or empty:")
+      ) {
+        throw inspectionError;
+      }
+      if ((inspectionError).code === "ENOENT") {
+        throw new Error(`Electron runtime notice is missing or empty: ${sourcePath}`);
+      }
+    }
+    throw error;
+  }
+  const destinationDetails = await stat(destinationPath);
+  if (!destinationDetails.isFile() || destinationDetails.size === 0) {
+    throw new Error(`Electron runtime notice is missing or empty: ${sourcePath}`);
+  }
+  const [sourceDigest, destinationDigest] = await Promise.all([
+    sha256(sourcePath),
+    sha256(destinationPath),
+  ]);
+  if (sourceDigest !== destinationDigest) {
+    throw new Error(`Electron runtime notice copy failed verification: ${fileName}`);
+  }
+  return { fileName, sha256: sourceDigest, size: destinationDetails.size };
 }
 
 export async function prepareRuntimeNotices({
@@ -31,32 +73,23 @@ export async function prepareRuntimeNotices({
   await mkdir(stagingDirectory, { recursive: true });
 
   try {
-    const files = [];
-    for (const fileName of NOTICE_FILES) {
-      const sourcePath = path.join(sourceDirectory, fileName);
-      const destinationPath = path.join(stagingDirectory, fileName);
-      let sourceDetails;
-      try {
-        sourceDetails = await stat(sourcePath);
-      } catch (error) {
-        if (error?.code === "ENOENT") {
-          throw new Error(`Electron runtime notice is missing or empty: ${sourcePath}`);
-        }
-        throw error;
-      }
-      if (!sourceDetails.isFile() || sourceDetails.size === 0) {
-        throw new Error(`Electron runtime notice is missing or empty: ${sourcePath}`);
-      }
-      await copyFile(sourcePath, destinationPath);
-      const [sourceDigest, destinationDigest] = await Promise.all([
-        sha256(sourcePath),
-        sha256(destinationPath),
-      ]);
-      if (sourceDigest !== destinationDigest) {
-        throw new Error(`Electron runtime notice copy failed verification: ${fileName}`);
-      }
-      files.push({ fileName, sha256: sourceDigest, size: sourceDetails.size });
+    const results = await Promise.allSettled(
+      NOTICE_FILES.map((fileName) =>
+        prepareNotice(sourceDirectory, stagingDirectory, fileName),
+      ),
+    );
+    const failure = results.find(
+      (result) => result.status === "rejected",
+    );
+    if (failure?.status === "rejected") {
+      throw failure.reason;
     }
+    const files = results.map((result) => {
+      if (result.status !== "fulfilled") {
+        throw new Error("Runtime notice preparation did not settle.");
+      }
+      return result.value;
+    });
 
     let movedPrevious = false;
     try {

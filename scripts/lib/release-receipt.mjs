@@ -4,28 +4,12 @@ import { lstat } from "node:fs/promises";
 import path from "node:path";
 
 import { getReleaseTarget } from "./release-manifest.mjs";
+import { COMPLETED_SMOKE_BEHAVIORS } from "./smoke-result.mjs";
 
 export const NATIVE_RECEIPT_SCHEMA =
   "https://raw.githubusercontent.com/sicxz/html-writer/main/config/native-release-receipt.schema.json";
 
-export const REQUIRED_SMOKE_BEHAVIORS = Object.freeze([
-  "package-inspection",
-  "direct-file-isolation",
-  "preview",
-  "edit",
-  "find-replace",
-  "formatting",
-  "save",
-  "backup",
-  "script-blocking",
-  "popup-blocking",
-  "permission-blocking",
-  "unsafe-link-blocking",
-  "pdf-export",
-  "markdown-export",
-  "markdown-import",
-  "restart-persistence",
-]);
+export const REQUIRED_SMOKE_BEHAVIORS = COMPLETED_SMOKE_BEHAVIORS;
 
 export const REQUIRED_PACKAGE_VERIFICATIONS = Object.freeze([
   "artifact-digest",
@@ -39,6 +23,14 @@ export const REQUIRED_PACKAGE_VERIFICATIONS = Object.freeze([
   "signature-class",
   "exact-package-launch",
   "behavior-suite",
+]);
+
+export const REQUIRED_SQUIRREL_PACKAGE_VERIFICATIONS = Object.freeze([
+  "installer-signature-class",
+  "squirrel-installed",
+  "start-menu-shortcut",
+  "squirrel-aumid",
+  "squirrel-uninstalled",
 ]);
 
 const shaPattern = /^[a-f0-9]{40,64}$/;
@@ -145,13 +137,7 @@ export function validatePackagedSmokeResult(smokeResult, manifest, targetId) {
       assert(results.includes(result), `${artifact.fileName} omitted ${result}.`);
     }
     if (artifact.kind === "squirrel") {
-      for (const result of [
-        "installer-signature-class",
-        "squirrel-installed",
-        "start-menu-shortcut",
-        "squirrel-aumid",
-        "squirrel-uninstalled",
-      ]) {
+      for (const result of REQUIRED_SQUIRREL_PACKAGE_VERIFICATIONS) {
         assert(results.includes(result), `${artifact.fileName} omitted ${result}.`);
       }
     }
@@ -218,13 +204,7 @@ export function validateNativeReleaseReceipt(receipt, manifest, options = {}) {
     assert(artifactReceipt, `artifact receipt omitted ${artifact.fileName}.`);
     assert(artifactReceipt.kind === artifact.kind, `${artifact.fileName} has the wrong kind.`);
     if (artifact.kind === "squirrel") {
-      for (const result of [
-        "installer-signature-class",
-        "squirrel-installed",
-        "start-menu-shortcut",
-        "squirrel-aumid",
-        "squirrel-uninstalled",
-      ]) {
+      for (const result of REQUIRED_SQUIRREL_PACKAGE_VERIFICATIONS) {
         assert(
           artifactReceipt.verificationResults.includes(result),
           `${artifact.fileName} omitted ${result}.`,

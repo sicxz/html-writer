@@ -11,6 +11,7 @@ import {
   verifyRequiredResources,
 } from "./lib/release-manifest.mjs";
 import { verifyBrandAssets } from "./verify-brand-assets.mjs";
+import { parseCliOptions } from "./lib/cli-options.mjs";
 
 function escapeRegularExpression(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -51,29 +52,17 @@ export function validateChangelogVersion(changelog, version) {
   return { version, line: matches[0] };
 }
 
-function optionValue(argumentsList, name) {
-  const prefix = `${name}=`;
-  const inline = argumentsList.find((argument) => argument.startsWith(prefix));
-  if (inline) {
-    return inline.slice(prefix.length);
-  }
-  const position = argumentsList.indexOf(name);
-  return position >= 0 ? argumentsList[position + 1] : undefined;
-}
-
 export async function runReleasePreflight({
   tag,
   targetId,
   root = repositoryRoot,
 } = {}) {
-  const manifest = await loadReleaseManifest(path.join(root, "release-manifest.json"));
-  const packageDocument = JSON.parse(
-    await readFile(path.join(root, "package.json"), "utf8"),
-  );
-  const lockDocument = JSON.parse(
-    await readFile(path.join(root, "package-lock.json"), "utf8"),
-  );
-  const changelog = await readFile(path.join(root, "CHANGELOG.md"), "utf8");
+  const [manifest, packageDocument, lockDocument, changelog] = await Promise.all([
+    loadReleaseManifest(path.join(root, "release-manifest.json")),
+    readFile(path.join(root, "package.json"), "utf8").then(JSON.parse),
+    readFile(path.join(root, "package-lock.json"), "utf8").then(JSON.parse),
+    readFile(path.join(root, "CHANGELOG.md"), "utf8"),
+  ]);
 
   if (packageDocument.version !== manifest.product.version) {
     throw new Error(
@@ -124,15 +113,19 @@ if (
   import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
 ) {
   const argumentsList = process.argv.slice(2);
+  const options = parseCliOptions(argumentsList, {
+    valueOptions: ["--tag", "--target"],
+    booleanOptions: ["--json"],
+  });
   const environmentTag =
     process.env.GITHUB_REF_TYPE === "tag"
       ? process.env.GITHUB_REF_NAME
       : undefined;
   const result = await runReleasePreflight({
-    tag: optionValue(argumentsList, "--tag") ?? environmentTag,
-    targetId: optionValue(argumentsList, "--target"),
+    tag: options.tag ?? environmentTag,
+    targetId: options.target,
   });
-  if (argumentsList.includes("--json")) {
+  if (options.json) {
     console.log(JSON.stringify(result, null, 2));
   } else {
     console.log(

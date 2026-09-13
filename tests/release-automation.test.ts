@@ -5,14 +5,18 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
+import { execFile } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 
 import { afterEach, describe, expect, it } from "vitest";
 
 // Release helpers are Node ESM so workflows and tests exercise the same code.
 // @ts-expect-error Repository scripts intentionally have no declaration bundle.
 import * as releaseBundleModule from "../scripts/lib/release-bundle.mjs";
+// @ts-expect-error Repository scripts intentionally have no declaration bundle.
+import * as cliOptionsModule from "../scripts/lib/cli-options.mjs";
 // @ts-expect-error Repository scripts intentionally have no declaration bundle.
 import * as releaseCandidateModule from "../scripts/lib/release-candidate.mjs";
 // @ts-expect-error Repository scripts intentionally have no declaration bundle.
@@ -56,9 +60,12 @@ const {
   createNativeReleaseReceipt,
   nativeReceiptFileName,
   REQUIRED_PACKAGE_VERIFICATIONS,
+  REQUIRED_SQUIRREL_PACKAGE_VERIFICATIONS,
   REQUIRED_SMOKE_BEHAVIORS,
   validatePackagedSmokeResult,
 } = releaseReceiptModule;
+const { parseCliOptions } = cliOptionsModule;
+const execFileAsync = promisify(execFile);
 
 const commit = "a".repeat(40);
 const repository = "sicxz/html-writer";
@@ -89,13 +96,7 @@ function smokeResult(target: TargetSpecification) {
       verificationResults: [
         ...REQUIRED_PACKAGE_VERIFICATIONS,
         ...(artifact.kind === "squirrel"
-          ? [
-              "installer-signature-class",
-              "squirrel-installed",
-              "start-menu-shortcut",
-              "squirrel-aumid",
-              "squirrel-uninstalled",
-            ]
+          ? REQUIRED_SQUIRREL_PACKAGE_VERIFICATIONS
           : []),
       ],
     })),
@@ -145,6 +146,54 @@ afterEach(async () => {
       rm(directory, { force: true, recursive: true }),
     ),
   );
+});
+
+describe("release CLI option parsing", () => {
+  it("accepts each option spelling and rejects malformed input consistently", () => {
+    expect(
+      parseCliOptions(
+        ["--input=native", "--output", "bundle", "--json"],
+        {
+          valueOptions: ["--input", "--output"],
+          booleanOptions: ["--json"],
+        },
+      ),
+    ).toEqual({ input: "native", output: "bundle", json: true });
+
+    for (const argumentsList of [
+      ["--unknown"],
+      ["--input"],
+      ["--input="],
+      ["--input", "--output"],
+      ["--json=value"],
+      ["--input", "native", "--input", "other"],
+    ]) {
+      expect(() =>
+        parseCliOptions(argumentsList, {
+          valueOptions: ["--input", "--output"],
+          booleanOptions: ["--json"],
+        }),
+      ).toThrow();
+    }
+  });
+
+  it("runs each fixed release entrypoint directly before reporting option errors", async () => {
+    const scripts = [
+      "assemble-release.mjs",
+      "create-release-receipt.mjs",
+      "verify-draft-release.mjs",
+      "verify-release-bundle.mjs",
+      "verify-release-candidate.mjs",
+      "verify-release-tag-policy.mjs",
+    ];
+    for (const script of scripts) {
+      await expect(
+        execFileAsync(process.execPath, [path.join("scripts", script), "--unknown"]),
+      ).rejects.toMatchObject({
+        stderr: expect.stringContaining("Unknown option: --unknown"),
+      });
+    }
+  });
 });
 
 describe("native release receipts", () => {

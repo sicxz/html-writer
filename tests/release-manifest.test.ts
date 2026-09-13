@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -18,7 +18,7 @@ const {
   loadReleaseManifest,
   validateReleaseManifest,
 } = releaseManifestModule;
-const { containsForbiddenArchivePath, finalizeReleaseArtifacts } =
+const { containsForbiddenArchivePath, finalizeReleaseArtifacts, verifyReleaseZip } =
   artifactFinalizerModule;
 const { runReleasePreflight, validateChangelogVersion } = releasePreflightModule;
 
@@ -98,6 +98,31 @@ describe("release artifact finalizer", () => {
     "HTML Writer.app/Contents/.DS_Store",
   ])("recognizes forbidden archive path %s", (entry) => {
     expect(containsForbiddenArchivePath(entry)).toBe(true);
+  });
+
+  it("reads only the ZIP central directory when checking archive entries", async () => {
+    const root = await makeTemporaryDirectory();
+    const archive = path.join(root, "large-prefix.zip");
+    const fileName = "HTML Writer.app/Contents/Resources/app.asar";
+    const localPayload = Buffer.alloc(2 * 1024 * 1024, 0x61);
+    const centralDirectory = Buffer.alloc(46 + Buffer.byteLength(fileName));
+    centralDirectory.writeUInt32LE(0x02014b50, 0);
+    centralDirectory.writeUInt16LE(Buffer.byteLength(fileName), 28);
+    centralDirectory.writeUInt32LE(localPayload.length, 42);
+    centralDirectory.write(fileName, 46, "utf8");
+    const endOfCentralDirectory = Buffer.alloc(22);
+    endOfCentralDirectory.writeUInt32LE(0x06054b50, 0);
+    endOfCentralDirectory.writeUInt16LE(1, 8);
+    endOfCentralDirectory.writeUInt16LE(1, 10);
+    endOfCentralDirectory.writeUInt32LE(centralDirectory.length, 12);
+    endOfCentralDirectory.writeUInt32LE(localPayload.length, 16);
+    await writeFile(
+      archive,
+      Buffer.concat([localPayload, centralDirectory, endOfCentralDirectory]),
+    );
+
+    await expect(verifyReleaseZip(archive)).resolves.toEqual([fileName]);
+    expect((await stat(archive)).size).toBeGreaterThan(centralDirectory.length);
   });
 
   it("replaces only the current target output and never carries a stale artifact", async () => {
