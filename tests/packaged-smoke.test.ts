@@ -13,9 +13,11 @@ import * as smokeResultModule from "../scripts/lib/smoke-result.mjs";
 const {
   assertPackagedPreviewVisibility,
   createMacDmgMountLifecycle,
+  createWindowsPowerShellInvocation,
   getPackagedSmokeWindowSizes,
   getRemainingSquirrelUninstallArtifacts,
   getSquirrelUninstallArtifacts,
+  lipoOutputIncludesTargetArchitecture,
   parseSmokeArguments,
   prepareReleaseArtifact,
   readPortableExecutableArchitecture,
@@ -81,6 +83,50 @@ describe("packaged smoke command contract", () => {
     expect(() => readPortableExecutableArchitecture(executable)).toThrow(
       /DOS header/i,
     );
+  });
+
+  it("matches lipo architecture names to strict release targets", () => {
+    expect(lipoOutputIncludesTargetArchitecture("x86_64", "x64")).toBe(
+      true,
+    );
+    expect(lipoOutputIncludesTargetArchitecture("arm64", "arm64")).toBe(
+      true,
+    );
+    expect(
+      lipoOutputIncludesTargetArchitecture("x86_64 arm64", "x64"),
+    ).toBe(true);
+    expect(
+      lipoOutputIncludesTargetArchitecture("x86_64 arm64", "arm64"),
+    ).toBe(true);
+    expect(lipoOutputIncludesTargetArchitecture("arm64", "x64")).toBe(false);
+    expect(lipoOutputIncludesTargetArchitecture("", "x64")).toBe(false);
+  });
+
+  it("passes Windows paths outside an encoded PowerShell command", () => {
+    const executablePath =
+      "C:\\Release Files\\HTML Writer $(should-not-run).exe";
+    const script =
+      "(Get-AuthenticodeSignature -LiteralPath $env:HTML_WRITER_EXECUTABLE_PATH).Status.ToString()";
+    const invocation = createWindowsPowerShellInvocation(script, {
+      HTML_WRITER_EXECUTABLE_PATH: executablePath,
+    });
+
+    expect(invocation.executable).toBe("powershell.exe");
+    expect(invocation.arguments).toEqual([
+      "-NoLogo",
+      "-NoProfile",
+      "-NonInteractive",
+      "-EncodedCommand",
+      expect.any(String),
+    ]);
+    expect(invocation.arguments.join(" ")).not.toContain(executablePath);
+    expect(
+      Buffer.from(invocation.arguments.at(-1), "base64").toString("utf16le"),
+    ).toBe(script);
+    expect(invocation.options.env.HTML_WRITER_EXECUTABLE_PATH).toBe(
+      executablePath,
+    );
+    expect(invocation.options.windowsHide).toBe(true);
   });
 });
 

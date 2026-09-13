@@ -90,6 +90,54 @@ export function parseSmokeArguments(argv, repositoryRoot) {
   };
 }
 
+export function createWindowsPowerShellInvocation(
+  command,
+  environmentOverrides = {},
+) {
+  assert(
+    typeof command === "string" && command.trim().length > 0,
+    "A non-empty PowerShell command is required.",
+  );
+  for (const [name, value] of Object.entries(environmentOverrides)) {
+    assert.match(
+      name,
+      /^HTML_WRITER_[A-Z0-9_]+$/,
+      `PowerShell environment override ${name} is not app-scoped.`,
+    );
+    assert.equal(
+      typeof value,
+      "string",
+      `PowerShell environment override ${name} must be a string.`,
+    );
+  }
+  return {
+    executable: "powershell.exe",
+    arguments: [
+      "-NoLogo",
+      "-NoProfile",
+      "-NonInteractive",
+      "-EncodedCommand",
+      Buffer.from(command, "utf16le").toString("base64"),
+    ],
+    options: {
+      env: { ...process.env, ...environmentOverrides },
+      windowsHide: true,
+    },
+  };
+}
+
+async function runWindowsPowerShell(command, environmentOverrides) {
+  const invocation = createWindowsPowerShellInvocation(
+    command,
+    environmentOverrides,
+  );
+  return execFileAsync(
+    invocation.executable,
+    invocation.arguments,
+    invocation.options,
+  );
+}
+
 export function readPortableExecutableArchitecture(executable) {
   if (
     executable.length < 64 ||
@@ -116,6 +164,22 @@ export function readPortableExecutableArchitecture(executable) {
     return "arm64";
   }
   return `unknown-0x${machine.toString(16).padStart(4, "0")}`;
+}
+
+function normalizeLipoArchitecture(architecture) {
+  return architecture === "x86_64" ? "x64" : architecture;
+}
+
+export function lipoOutputIncludesTargetArchitecture(
+  lipoOutput,
+  targetArchitecture,
+) {
+  return lipoOutput
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map(normalizeLipoArchitecture)
+    .includes(targetArchitecture);
 }
 
 export async function sha256File(filePath) {
@@ -314,17 +378,12 @@ async function extractZip(artifactPath, destination) {
   if (process.platform === "win32") {
     const command = [
       "$ErrorActionPreference = 'Stop'",
-      "Expand-Archive -LiteralPath $args[0] -DestinationPath $args[1] -Force",
+      "Expand-Archive -LiteralPath $env:HTML_WRITER_ZIP_PATH -DestinationPath $env:HTML_WRITER_ZIP_DESTINATION -Force",
     ].join("; ");
-    await execFileAsync("powershell.exe", [
-      "-NoLogo",
-      "-NoProfile",
-      "-NonInteractive",
-      "-Command",
-      command,
-      artifactPath,
-      destination,
-    ]);
+    await runWindowsPowerShell(command, {
+      HTML_WRITER_ZIP_PATH: artifactPath,
+      HTML_WRITER_ZIP_DESTINATION: destination,
+    });
     return;
   }
   throw new Error(`ZIP smoke is unsupported on ${process.platform}.`);
@@ -457,20 +516,15 @@ async function prepareWindowsInstaller({ artifact, manifest, temporaryRoot }) {
   const expectedAppUserModelId = `com.squirrel.HTMLWriter.${manifest.product.executableName}`;
   const shortcutIdentityCommand = [
     "$ErrorActionPreference = 'Stop'",
-    "$shortcut = Get-Item -LiteralPath $args[0]",
+    "$shortcut = Get-Item -LiteralPath $env:HTML_WRITER_SHORTCUT_PATH",
     "$shell = New-Object -ComObject Shell.Application",
     "$item = $shell.Namespace($shortcut.Directory.FullName).ParseName($shortcut.Name)",
     "$item.ExtendedProperty('System.AppUserModel.ID')",
   ].join("; ");
   const shortcutAppUserModelId = (
-    await execFileAsync("powershell.exe", [
-      "-NoLogo",
-      "-NoProfile",
-      "-NonInteractive",
-      "-Command",
-      shortcutIdentityCommand,
-      shortcut,
-    ])
+    await runWindowsPowerShell(shortcutIdentityCommand, {
+      HTML_WRITER_SHORTCUT_PATH: shortcut,
+    })
   ).stdout.trim();
   assert.equal(
     shortcutAppUserModelId,
@@ -652,7 +706,7 @@ async function inspectMacApplication({ prepared, target, manifest }) {
     prepared.executablePath,
   ]);
   assert(
-    architectures.trim().split(/\s+/).includes(target.arch),
+    lipoOutputIncludesTargetArchitecture(architectures, target.arch),
     `The packaged executable architecture is ${architectures.trim()}, expected ${target.arch}.`,
   );
   const infoPath = path.join(prepared.appPath, "Contents", "Info.plist");
@@ -703,17 +757,12 @@ async function inspectMacApplication({ prepared, target, manifest }) {
 async function authenticodeStatus(executablePath) {
   const command = [
     "$ErrorActionPreference = 'Stop'",
-    "(Get-AuthenticodeSignature -LiteralPath $args[0]).Status.ToString()",
+    "(Get-AuthenticodeSignature -LiteralPath $env:HTML_WRITER_EXECUTABLE_PATH).Status.ToString()",
   ].join("; ");
   return (
-    await execFileAsync("powershell.exe", [
-      "-NoLogo",
-      "-NoProfile",
-      "-NonInteractive",
-      "-Command",
-      command,
-      executablePath,
-    ])
+    await runWindowsPowerShell(command, {
+      HTML_WRITER_EXECUTABLE_PATH: executablePath,
+    })
   ).stdout.trim();
 }
 
