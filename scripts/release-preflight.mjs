@@ -12,6 +12,45 @@ import {
 } from "./lib/release-manifest.mjs";
 import { verifyBrandAssets } from "./verify-brand-assets.mjs";
 
+function escapeRegularExpression(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function validateChangelogVersion(changelog, version) {
+  const versionHeading = new RegExp(
+    `^##[ \\t]+${escapeRegularExpression(version)}(?:[ \\t]+—[ \\t]+\\d{4}-\\d{2}-\\d{2})?[ \\t]*$`,
+  );
+  const matches = [];
+  let fence;
+  for (const [index, line] of changelog.split(/\r?\n/).entries()) {
+    const fenceMatch = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      if (!fence) {
+        fence = { character: marker[0], length: marker.length };
+      } else if (
+        marker[0] === fence.character &&
+        marker.length >= fence.length &&
+        fenceMatch[2].trim().length === 0
+      ) {
+        fence = undefined;
+      }
+      continue;
+    }
+    if (!fence && versionHeading.test(line)) {
+      matches.push(index + 1);
+    }
+  }
+  if (matches.length !== 1) {
+    throw new Error(
+      `CHANGELOG.md must contain exactly one level-two heading for ${version}` +
+        " (optionally followed by an em dash and YYYY-MM-DD date)." +
+        ` Found ${matches.length}.`,
+    );
+  }
+  return { version, line: matches[0] };
+}
+
 function optionValue(argumentsList, name) {
   const prefix = `${name}=`;
   const inline = argumentsList.find((argument) => argument.startsWith(prefix));
@@ -34,6 +73,7 @@ export async function runReleasePreflight({
   const lockDocument = JSON.parse(
     await readFile(path.join(root, "package-lock.json"), "utf8"),
   );
+  const changelog = await readFile(path.join(root, "CHANGELOG.md"), "utf8");
 
   if (packageDocument.version !== manifest.product.version) {
     throw new Error(
@@ -51,6 +91,10 @@ export async function runReleasePreflight({
   if (packageDocument.productName !== manifest.product.name) {
     throw new Error("package.json productName does not match the release manifest.");
   }
+  const changelogVersion = validateChangelogVersion(
+    changelog,
+    manifest.product.version,
+  );
   if (tag && tag !== `v${manifest.product.version}`) {
     throw new Error(
       `Release tag ${tag} must equal v${manifest.product.version}.`,
@@ -71,6 +115,7 @@ export async function runReleasePreflight({
     electron: packageDocument.devDependencies?.electron ?? null,
     electronForge: packageDocument.devDependencies?.["@electron-forge/cli"] ?? null,
     vitest: packageDocument.devDependencies?.vitest ?? null,
+    changelogLine: changelogVersion.line,
   };
 }
 
@@ -79,8 +124,12 @@ if (
   import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
 ) {
   const argumentsList = process.argv.slice(2);
+  const environmentTag =
+    process.env.GITHUB_REF_TYPE === "tag"
+      ? process.env.GITHUB_REF_NAME
+      : undefined;
   const result = await runReleasePreflight({
-    tag: optionValue(argumentsList, "--tag") ?? process.env.GITHUB_REF_NAME,
+    tag: optionValue(argumentsList, "--tag") ?? environmentTag,
     targetId: optionValue(argumentsList, "--target"),
   });
   if (argumentsList.includes("--json")) {

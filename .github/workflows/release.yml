@@ -1,0 +1,335 @@
+name: HTML Writer prerelease
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: 22.23.1
+
+jobs:
+  candidate-gate:
+    name: Reject unreviewed or unsupported tags
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      source-sha: ${{ steps.release-identity.outputs.source-sha }}
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Check out the immutable tag without persisted credentials
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Reject stable and unsupported tags before setup or packaging
+        run: node scripts/verify-release-tag-policy.mjs --tag "${GITHUB_REF_NAME}"
+
+      - name: Use the locked Node.js release
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Install the exact dependency graph
+        run: npm ci
+
+      - name: Verify tag, manifest, lockfile, assets, tests, and audits
+        run: |
+          node scripts/release-preflight.mjs --tag "${GITHUB_REF_NAME}"
+          npm run audit:production
+          npm run audit:build
+          npm run check
+
+      - name: Prove the tag points at current protected main
+        id: release-identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag_object="$(git rev-parse "${GITHUB_REF_NAME}")"
+          tagged_commit="$(git rev-parse "${GITHUB_REF_NAME}^{commit}")"
+          main_commit="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          test "${main_commit}" = "${tagged_commit}"
+          gh api --method GET \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs" \
+            -f branch=main \
+            -f event=push \
+            -f head_sha="${tagged_commit}" \
+            -f status=completed \
+            -f per_page=10 \
+            > "${RUNNER_TEMP}/main-ci-runs.json"
+          node scripts/verify-release-candidate.mjs \
+            --tag "${GITHUB_REF_NAME}" \
+            --tag-object "${tag_object}" \
+            --commit "${tagged_commit}" \
+            --event "${GITHUB_EVENT_PATH}" \
+            --main-runs "${RUNNER_TEMP}/main-ci-runs.json" \
+            --repository "${GITHUB_REPOSITORY}"
+          echo "source-sha=${tagged_commit}" >> "${GITHUB_OUTPUT}"
+
+  native-package:
+    name: Native release — ${{ matrix.target }}
+    needs: candidate-gate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: darwin-arm64
+            runner: macos-15
+          - target: darwin-x64
+            runner: macos-15-intel
+          - target: win32-x64
+            runner: windows-2025
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the immutable tag without persisted credentials
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Use the locked Node.js release
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Install the exact dependency graph
+        run: npm ci
+
+      - name: Verify the target and build the packages
+        run: |
+          node scripts/release-preflight.mjs --tag "${{ github.ref_name }}" --target "${{ matrix.target }}"
+          npm run make -- --target="${{ matrix.target }}"
+
+      - name: Smoke both exact upload candidates
+        run: >-
+          node scripts/smoke-packaged.mjs
+          --target-id "${{ matrix.target }}"
+          --artifact-dir "out/release/${{ matrix.target }}"
+          --result "out/release/${{ matrix.target }}/smoke-result.json"
+
+      - name: Create the digest-bound native receipt
+        run: >-
+          node scripts/create-release-receipt.mjs
+          --target "${{ matrix.target }}"
+          --commit "${{ needs.candidate-gate.outputs.source-sha }}"
+          --artifacts "out/release/${{ matrix.target }}"
+          --smoke "out/release/${{ matrix.target }}/smoke-result.json"
+          --repository "${{ github.repository }}"
+          --workflow-run "${{ github.run_id }}"
+          --workflow-attempt "${{ github.run_attempt }}"
+          --runner-os "${{ runner.os }}"
+
+      - name: Upload only the native candidates and their proof
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: release-native-${{ matrix.target }}-${{ needs.candidate-gate.outputs.source-sha }}
+          path: out/release/${{ matrix.target }}/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  aggregate:
+    name: Assemble and independently verify the complete set
+    needs:
+      - candidate-gate
+      - native-package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Check out the immutable tag without persisted credentials
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Use the locked Node.js release
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Install the exact dependency graph
+        run: npm ci
+
+      - name: Download all three native result sets
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: release-native-*-${{ needs.candidate-gate.outputs.source-sha }}
+          path: out/native
+          merge-multiple: false
+
+      - name: Assemble checksums, CycloneDX SBOM, dependency inventory, and receipts
+        run: >-
+          node scripts/assemble-release.mjs
+          --input out/native
+          --output out/release-bundle
+          --repository "${{ github.repository }}"
+          --tag "${{ github.ref_name }}"
+          --commit "${{ needs.candidate-gate.outputs.source-sha }}"
+          --workflow-run "${{ github.run_id }}"
+          --workflow-attempt "${{ github.run_attempt }}"
+          --actor "${{ github.actor }}"
+          --event "${{ github.event_name }}"
+
+      - name: Verify the upload set again
+        run: >-
+          node scripts/verify-release-bundle.mjs
+          --bundle out/release-bundle
+          --commit "${{ needs.candidate-gate.outputs.source-sha }}"
+          --repository "${{ github.repository }}"
+
+      - name: Retain the complete release candidate
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: release-bundle-${{ needs.candidate-gate.outputs.source-sha }}
+          path: out/release-bundle/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  attest:
+    name: Attest the complete release candidate
+    needs:
+      - candidate-gate
+      - aggregate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      attestations: write
+      contents: read
+      id-token: write
+    steps:
+      - name: Download the verified release candidate
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-bundle-${{ needs.candidate-gate.outputs.source-sha }}
+          path: out/release-bundle
+
+      - name: Create GitHub build-provenance attestations
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: out/release-bundle/*
+          show-summary: true
+
+  verified-draft:
+    name: Create and re-download the human-reviewed draft
+    needs:
+      - candidate-gate
+      - native-package
+      - aggregate
+      - attest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release-preview
+    permissions:
+      contents: write
+    steps:
+      - name: Check out verification code without persisted credentials
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Download the attested release candidate
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-bundle-${{ needs.candidate-gate.outputs.source-sha }}
+          path: out/release-bundle
+
+      - name: Verify before any release mutation
+        run: >-
+          node scripts/verify-release-bundle.mjs
+          --bundle out/release-bundle
+          --commit "${{ needs.candidate-gate.outputs.source-sha }}"
+          --repository "${{ github.repository }}"
+
+      - name: Create or validate the resumable draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_SHA: ${{ needs.candidate-gate.outputs.source-sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          notes_file="${RUNNER_TEMP}/release-notes.md"
+          printf '%s\n' \
+            '# HTML Writer 0.2.0-beta.1' \
+            '' \
+            'This is a public preview. macOS builds are ad-hoc signed and Windows builds are unsigned, so Gatekeeper or SmartScreen may show a warning. Do not disable platform protections globally.' \
+            '' \
+            'Review the README installation guidance, SHA256SUMS.txt, native receipts, CycloneDX SBOM, and GitHub attestations before publishing this draft.' \
+            > "${notes_file}"
+          if gh release view "${RELEASE_TAG}" \
+            --json tagName,isDraft,isPrerelease,targetCommitish,assets,url \
+            > "${RUNNER_TEMP}/existing-release.json" 2>/dev/null; then
+            node scripts/verify-draft-release.mjs \
+              --state "${RUNNER_TEMP}/existing-release.json" \
+              --commit "${RELEASE_SHA}" \
+              --allow-incomplete
+          else
+            gh release create "${RELEASE_TAG}" \
+              --verify-tag \
+              --target "${RELEASE_SHA}" \
+              --title "HTML Writer 0.2.0-beta.1" \
+              --notes-file "${notes_file}" \
+              --draft \
+              --prerelease \
+              --latest=false
+          fi
+          gh release upload "${RELEASE_TAG}" out/release-bundle/* --clobber
+
+      - name: Verify the draft metadata and exact asset names
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ needs.candidate-gate.outputs.source-sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release view "${GITHUB_REF_NAME}" \
+            --json tagName,isDraft,isPrerelease,targetCommitish,assets,url \
+            > "${RUNNER_TEMP}/draft-release.json"
+          node scripts/verify-draft-release.mjs \
+            --state "${RUNNER_TEMP}/draft-release.json" \
+            --commit "${RELEASE_SHA}"
+
+      - name: Re-download and verify every draft asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ needs.candidate-gate.outputs.source-sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out/draft-download
+          gh release download "${GITHUB_REF_NAME}" \
+            --dir out/draft-download \
+            --clobber
+          node scripts/verify-release-bundle.mjs \
+            --bundle out/draft-download \
+            --commit "${RELEASE_SHA}" \
+            --repository "${GITHUB_REPOSITORY}"
+
+      - name: Record the manual publication boundary
+        shell: bash
+        run: |
+          {
+            echo '### Verified draft is ready for human review'
+            echo
+            echo 'This workflow never publishes a release. A maintainer must review the draft, warnings, checksums, SBOM, native receipts, and attestations, then publish it manually as a prerelease with **Set as latest release** disabled.'
+          } >> "${GITHUB_STEP_SUMMARY}"

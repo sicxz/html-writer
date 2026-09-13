@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/sicxz/html-writer/blob/main/config/native-release-receipt.schema.json",
+  "title": "HTML Writer native release receipt",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schemaVersion",
+    "product",
+    "source",
+    "target",
+    "build",
+    "smoke",
+    "artifacts",
+    "createdAt"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "https://raw.githubusercontent.com/sicxz/html-writer/main/config/native-release-receipt.schema.json"
+    },
+    "schemaVersion": { "const": 1 },
+    "product": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "applicationId"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "version": { "type": "string", "minLength": 1 },
+        "applicationId": { "type": "string", "minLength": 1 }
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commit"],
+      "properties": {
+        "commit": { "type": "string", "pattern": "^[a-f0-9]{40,64}$" }
+      }
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "platform", "arch", "signingClass"],
+      "properties": {
+        "id": { "enum": ["darwin-arm64", "darwin-x64", "win32-x64"] },
+        "platform": { "enum": ["darwin", "win32"] },
+        "arch": { "enum": ["arm64", "x64"] },
+        "signingClass": { "enum": ["ad-hoc", "unsigned"] }
+      }
+    },
+    "build": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "workflowRunId",
+        "workflowRunAttempt",
+        "runnerOs",
+        "nodeVersion",
+        "electronVersion",
+        "electronForgeVersion"
+      ],
+      "properties": {
+        "repository": { "type": "string", "pattern": "^[^/]+/[^/]+$" },
+        "workflowRunId": { "type": "string", "pattern": "^[1-9][0-9]*$" },
+        "workflowRunAttempt": { "type": "integer", "minimum": 1 },
+        "runnerOs": { "type": "string", "minLength": 1 },
+        "nodeVersion": { "type": "string", "minLength": 1 },
+        "electronVersion": { "type": "string", "minLength": 1 },
+        "electronForgeVersion": { "type": "string", "minLength": 1 }
+      }
+    },
+    "smoke": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "completedBehaviors"],
+      "properties": {
+        "status": { "const": "passed" },
+        "completedBehaviors": {
+          "type": "array",
+          "minItems": 16,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "fileName",
+          "sha256",
+          "sizeBytes",
+          "signingClass",
+          "smokeStatus",
+          "verificationResults"
+        ],
+        "properties": {
+          "kind": { "enum": ["dmg", "zip", "squirrel"] },
+          "fileName": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]+$" },
+          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+          "sizeBytes": { "type": "integer", "minimum": 1 },
+          "signingClass": { "enum": ["ad-hoc", "unsigned"] },
+          "smokeStatus": { "const": "passed" },
+          "verificationResults": {
+            "type": "array",
+            "minItems": 11,
+            "uniqueItems": true,
+            "items": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "createdAt": { "type": "string", "format": "date-time" }
+  }
+}

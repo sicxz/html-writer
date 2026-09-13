@@ -10,6 +10,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import * as releaseManifestModule from "../scripts/lib/release-manifest.mjs";
 // @ts-expect-error Repository scripts intentionally have no declaration bundle.
 import * as artifactFinalizerModule from "../scripts/lib/artifact-finalizer.mjs";
+// @ts-expect-error Repository scripts intentionally have no declaration bundle.
+import * as releasePreflightModule from "../scripts/release-preflight.mjs";
 
 const {
   canonicalArtifactName,
@@ -18,6 +20,7 @@ const {
 } = releaseManifestModule;
 const { containsForbiddenArchivePath, finalizeReleaseArtifacts } =
   artifactFinalizerModule;
+const { runReleasePreflight, validateChangelogVersion } = releasePreflightModule;
 
 const temporaryDirectories: string[] = [];
 
@@ -129,5 +132,44 @@ describe("release artifact finalizer", () => {
       "keep me",
     );
     await expect(readFile(second[0], "utf8")).resolves.toBe("new installer");
+  });
+});
+
+describe("release preflight", () => {
+  it("requires one exact release-version changelog heading", () => {
+    expect(
+      validateChangelogVersion(
+        "# Changes\n\n## 0.2.0-beta.1 — 2026-09-12\n\nReady.\n",
+        "0.2.0-beta.1",
+      ),
+    ).toEqual({ version: "0.2.0-beta.1", line: 3 });
+    expect(() =>
+      validateChangelogVersion(
+        "## 0.2.0-beta.10\n\n## v0.2.0-beta.1\n",
+        "0.2.0-beta.1",
+      ),
+    ).toThrow(/Found 0/i);
+    expect(() =>
+      validateChangelogVersion(
+        "## 0.2.0-beta.1\n\n## 0.2.0-beta.1 — 2026-09-12\n",
+        "0.2.0-beta.1",
+      ),
+    ).toThrow(/Found 2/i);
+  });
+
+  it("ignores changelog-looking text inside fenced examples", () => {
+    expect(
+      validateChangelogVersion(
+        "```md\n## 0.2.0-beta.1\n```\n\n## 0.2.0-beta.1\n",
+        "0.2.0-beta.1",
+      ),
+    ).toEqual({ version: "0.2.0-beta.1", line: 5 });
+  });
+
+  it("passes the repository changelog through full preflight", async () => {
+    await expect(runReleasePreflight()).resolves.toMatchObject({
+      version: "0.2.0-beta.1",
+      changelogLine: expect.any(Number),
+    });
   });
 });

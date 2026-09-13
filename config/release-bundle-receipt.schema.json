@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/sicxz/html-writer/blob/main/config/release-bundle-receipt.schema.json",
+  "title": "HTML Writer aggregate release receipt",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schemaVersion",
+    "state",
+    "source",
+    "workflow",
+    "targets",
+    "artifacts",
+    "materials",
+    "createdAt"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "https://raw.githubusercontent.com/sicxz/html-writer/main/config/release-bundle-receipt.schema.json"
+    },
+    "schemaVersion": { "const": 1 },
+    "state": { "const": "assembled-candidate" },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "tag", "commit", "version"],
+      "properties": {
+        "repository": { "type": "string", "pattern": "^[^/]+/[^/]+$" },
+        "tag": { "type": "string", "minLength": 1 },
+        "commit": { "type": "string", "pattern": "^[a-f0-9]{40,64}$" },
+        "version": { "type": "string", "minLength": 1 }
+      }
+    },
+    "workflow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runId", "runAttempt", "draftAssemblyActor", "event"],
+      "properties": {
+        "runId": { "type": "string", "pattern": "^[1-9][0-9]*$" },
+        "runAttempt": { "type": "integer", "minimum": 1 },
+        "draftAssemblyActor": { "type": "string", "minLength": 1 },
+        "event": { "const": "push" }
+      }
+    },
+    "targets": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": { "type": "object" }
+    },
+    "artifacts": {
+      "type": "array",
+      "minItems": 6,
+      "maxItems": 6,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["targetId", "kind", "fileName", "sha256", "sizeBytes", "signingClass", "smokeStatus", "verificationResults"],
+        "properties": {
+          "targetId": { "enum": ["darwin-arm64", "darwin-x64", "win32-x64"] },
+          "kind": { "enum": ["dmg", "zip", "squirrel"] },
+          "fileName": { "type": "string", "minLength": 1 },
+          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+          "sizeBytes": { "type": "integer", "minimum": 1 },
+          "signingClass": { "enum": ["ad-hoc", "unsigned"] },
+          "smokeStatus": { "const": "passed" },
+          "verificationResults": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "materials": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "fileName", "sha256", "sizeBytes"],
+        "properties": {
+          "kind": { "enum": ["cyclonedx-sbom", "dependency-inventory"] },
+          "fileName": { "type": "string", "minLength": 1 },
+          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+          "sizeBytes": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
+    "createdAt": { "type": "string", "format": "date-time" }
+  }
+}
