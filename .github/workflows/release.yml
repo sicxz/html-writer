@@ -274,7 +274,7 @@ jobs:
             '' \
             'This is a public preview. macOS builds are ad-hoc signed and Windows builds are unsigned, so Gatekeeper or SmartScreen may show a warning. Do not disable platform protections globally.' \
             '' \
-            'Review the README installation guidance, SHA256SUMS.txt, native receipts, CycloneDX SBOM, and GitHub attestations before publishing this draft.' \
+            'Before installing, read the platform-specific guidance in the README and verify the download against SHA256SUMS.txt. Native receipts, the CycloneDX SBOM, dependency inventory, and GitHub attestations document how these artifacts were built and tested.' \
             > "${notes_file}"
           if gh release view "${RELEASE_TAG}" \
             --json tagName,isDraft,isPrerelease,targetCommitish,assets,url \

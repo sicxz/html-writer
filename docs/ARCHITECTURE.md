@@ -26,7 +26,7 @@ flowchart LR
 | Document view | Render one instrumented document and collect edits from mapped content islands | Application privileges, navigation, popups, forms, frames, permissions, or page-authored scripts |
 | Conversion worker | Parse and transform a supplied content snapshot away from the UI thread | Filesystem publication or durable authority over a destination |
 
-The main entry point is [`src/main.ts`](../src/main.ts). Shared request and result shapes live in [`src/shared/contracts.ts`](../src/shared/contracts.ts).
+The bootstrap entry point is [`src/main-entry.ts`](../src/main-entry.ts). It handles short Squirrel install, update, and uninstall lifecycle invocations without initializing editor services; on a normal launch it loads [`src/main.ts`](../src/main.ts), which starts the application. Shared request and result shapes live in [`src/shared/contracts.ts`](../src/shared/contracts.ts).
 
 ## Application shell
 
@@ -148,4 +148,3 @@ Changes should preserve these rules:
 - Existing files are revision-checked and backed up before replacement.
 - A conversion preview remains non-writing and becomes invalid when any bound input changes.
 - Platform support is claimed only for an exact artifact that passed tests on its native target.
-

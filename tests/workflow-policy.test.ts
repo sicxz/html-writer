@@ -130,6 +130,9 @@ describe("GitHub Actions policy", () => {
     expect(draftCommands).toContain("--draft");
     expect(draftCommands).toContain("--prerelease");
     expect(draftCommands).toContain("--latest=false");
+    expect(draftCommands).toContain("This is a public preview.");
+    expect(draftCommands).toContain("Before installing");
+    expect(draftCommands).not.toContain("before publishing this draft");
     expect(draftCommands).not.toMatch(/--draft=false|--prerelease=false/);
   });
 
