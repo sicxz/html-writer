@@ -15,18 +15,33 @@ export function validateReleaseCandidate({
   manifest,
   tag,
   tagObject,
+  tagObjectType,
   commit,
+  mainCommitBefore,
+  mainCommitAfter,
   event,
+  tagRef,
   mainRuns,
   repository,
 }) {
   const expectedTag = validateReleaseTagPolicy(manifest, tag);
   assert(fullSha.test(tagObject), "tag object must be a full lowercase hexadecimal SHA.");
+  assert(tagObjectType === "tag", "candidate ref must resolve to an annotated tag object.");
   assert(fullSha.test(commit), "commit must be a full lowercase hexadecimal SHA.");
+  assert(fullSha.test(mainCommitBefore), "initial main commit must be a full lowercase hexadecimal SHA.");
+  assert(fullSha.test(mainCommitAfter), "final main commit must be a full lowercase hexadecimal SHA.");
+  assert(tagObject !== commit, "annotated tag object must differ from its peeled commit.");
   assert(/^[^/]+\/[^/]+$/.test(repository), "repository must have owner/name form.");
   assert(isObject(event), "push event payload is missing.");
   assert(event.ref === `refs/tags/${tag}`, "event ref is not the candidate tag.");
-  assert(event.after === tagObject, "event object does not match the pushed tag ref.");
+  assert(event.after === commit, "event ref does not match the annotated tag commit.");
+  assert(isObject(tagRef), "annotated tag ref response is missing.");
+  assert(tagRef.ref === `refs/tags/${tag}`, "annotated tag ref is not the candidate tag.");
+  assert(isObject(tagRef.object), "annotated tag ref object is missing.");
+  assert(tagRef.object.type === "tag", "annotated tag ref object is not a tag.");
+  assert(tagRef.object.sha === tagObject, "annotated tag ref object does not match the tag object.");
+  assert(mainCommitBefore === commit, "peeled tag commit did not match protected main before the CI lookup.");
+  assert(mainCommitAfter === commit, "protected main changed during the CI lookup.");
   assert(event.repository?.full_name === repository, "event repository does not match.");
   assert(event.repository?.fork === false, "release tags cannot originate from a fork.");
   assert(isObject(mainRuns) && Array.isArray(mainRuns.workflow_runs), "main CI run response is invalid.");

@@ -28,7 +28,7 @@ export const COMPLETED_SMOKE_BEHAVIORS = Object.freeze([
 const supportedTargets = new Map([
   ["darwin-arm64", { signingClass: "ad-hoc", kinds: ["dmg", "zip"] }],
   ["darwin-x64", { signingClass: "ad-hoc", kinds: ["dmg", "zip"] }],
-  ["win32-x64", { signingClass: "unsigned", kinds: ["squirrel", "zip"] }],
+  ["win32-x64", { signingClass: "unsigned", kinds: ["zip"] }],
 ]);
 
 const digestPattern = /^[a-f0-9]{64}$/;
@@ -99,6 +99,20 @@ export function validateSmokeResult(value) {
       `package ${entry.fileName} needs a positive byte size.`,
     );
     assert(entry.smokeStatus === "passed", "every package smokeStatus must be passed.");
+    assert(
+      isRecord(entry.visibilityEvidence),
+      `package ${entry.fileName} needs explicit visibility evidence.`,
+    );
+    assert(
+      entry.visibilityEvidence.nativeWindowVisible === true,
+      `package ${entry.fileName} must not certify hidden native windows.`,
+    );
+    assert(
+      entry.visibilityEvidence.displayVisibility === "visible" ||
+        (value.targetId.startsWith("darwin-") &&
+          entry.visibilityEvidence.displayVisibility === "screen-locked"),
+      `package ${entry.fileName} has invalid display visibility evidence.`,
+    );
     assert(
       Array.isArray(entry.verificationResults) &&
         entry.verificationResults.length > 0 &&

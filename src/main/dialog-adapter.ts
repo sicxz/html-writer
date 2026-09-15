@@ -13,6 +13,8 @@ import type {
   SaveDialogReturnValue,
 } from "electron";
 
+import { isRealPathContained } from "../shared/security";
+
 export const SMOKE_DIALOG_ROOT_ENV = "HTML_WRITER_SMOKE_ROOT";
 export const SMOKE_DIALOG_CAPABILITY_ENV =
   "HTML_WRITER_SMOKE_DIALOG_CAPABILITY";
@@ -164,14 +166,6 @@ function validateQueue(value: unknown): SmokeDialogQueue {
   };
 }
 
-function isContained(root: string, candidate: string): boolean {
-  const relative = path.relative(root, candidate);
-  return (
-    relative === "" ||
-    (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`))
-  );
-}
-
 async function nearestExistingAncestor(candidate: string): Promise<string> {
   let current = candidate;
   while (true) {
@@ -213,7 +207,10 @@ class SmokeDialogAdapter implements DialogAdapter {
       realpath(this.#configuredRoot),
       realpath(os.tmpdir()),
     ]);
-    if (root === temporaryDirectory || !isContained(temporaryDirectory, root)) {
+    if (
+      root === temporaryDirectory ||
+      !isRealPathContained(temporaryDirectory, root)
+    ) {
       throw new Error("The packaged smoke root must be a dedicated temporary directory.");
     }
     const queuePath = path.join(root, SMOKE_DIALOG_QUEUE_FILE);
@@ -233,10 +230,13 @@ class SmokeDialogAdapter implements DialogAdapter {
     return this.#queuePromise;
   }
 
-  async #take(
-    kind: QueuedSelection["kind"],
+  async #take<K extends QueuedSelection["kind"]>(
+    kind: K,
     title: string | undefined,
-  ): Promise<{ root: string; selection: QueuedSelection }> {
+  ): Promise<{
+    root: string;
+    selection: Extract<QueuedSelection, { kind: K }>;
+  }> {
     const queue = await this.#queue();
     const selection = queue.selections[this.#selectionIndex];
     if (!selection) {
@@ -248,13 +248,16 @@ class SmokeDialogAdapter implements DialogAdapter {
       );
     }
     this.#selectionIndex += 1;
-    return { root: queue.root, selection };
+    return {
+      root: queue.root,
+      selection: selection as Extract<QueuedSelection, { kind: K }>,
+    };
   }
 
   async #resolveOpenPath(root: string, relativePath: string): Promise<string> {
     const candidate = path.join(root, ...relativePath.split("/"));
     const canonical = await realpath(candidate);
-    if (!isContained(root, canonical)) {
+    if (!isRealPathContained(root, canonical)) {
       throw new Error("A queued selection resolves outside the smoke root.");
     }
     return canonical;
@@ -264,12 +267,12 @@ class SmokeDialogAdapter implements DialogAdapter {
     const candidate = path.join(root, ...relativePath.split("/"));
     const ancestor = await nearestExistingAncestor(candidate);
     const canonicalAncestor = await realpath(ancestor);
-    if (!isContained(root, canonicalAncestor)) {
+    if (!isRealPathContained(root, canonicalAncestor)) {
       throw new Error("A queued selection resolves outside the smoke root.");
     }
     if (ancestor === candidate) {
       const canonicalCandidate = await realpath(candidate);
-      if (!isContained(root, canonicalCandidate)) {
+      if (!isRealPathContained(root, canonicalCandidate)) {
         throw new Error("A queued selection resolves outside the smoke root.");
       }
     }
@@ -281,9 +284,6 @@ class SmokeDialogAdapter implements DialogAdapter {
     options: OpenDialogOptions,
   ): Promise<OpenDialogReturnValue> {
     const { root, selection } = await this.#take("open", options.title);
-    if (selection.kind !== "open") {
-      throw new Error("The smoke dialog selection type changed unexpectedly.");
-    }
     return {
       canceled: false,
       filePaths: await Promise.all(
@@ -299,9 +299,6 @@ class SmokeDialogAdapter implements DialogAdapter {
     options: SaveDialogOptions,
   ): Promise<SaveDialogReturnValue> {
     const { root, selection } = await this.#take("save", options.title);
-    if (selection.kind !== "save") {
-      throw new Error("The smoke dialog selection type changed unexpectedly.");
-    }
     return {
       canceled: false,
       filePath: await this.#resolveSavePath(root, selection.path),

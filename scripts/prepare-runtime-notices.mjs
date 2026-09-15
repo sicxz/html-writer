@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 
 import { spawn } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { randomUUID } from "node:crypto";
 import {
   copyFile,
   lstat,
@@ -14,6 +13,8 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { sha256File } from "./lib/file-identity.mjs";
 
 const NOTICE_FILES = Object.freeze(["LICENSE", "LICENSES.chromium.html"]);
 const EXACT_VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
@@ -291,17 +292,6 @@ async function ensureInstalledElectronRuntime({
   return assertElectronRuntime(runtimeOptions);
 }
 
-async function sha256(filePath) {
-  const digest = createHash("sha256");
-  await new Promise((resolve, reject) => {
-    const input = createReadStream(filePath);
-    input.once("error", reject);
-    input.on("data", (chunk) => digest.update(chunk));
-    input.once("end", resolve);
-  });
-  return digest.digest("hex");
-}
-
 async function prepareNotice(sourceDirectory, stagingDirectory, fileName) {
   const sourcePath = path.join(sourceDirectory, fileName);
   const destinationPath = path.join(stagingDirectory, fileName);
@@ -330,8 +320,8 @@ async function prepareNotice(sourceDirectory, stagingDirectory, fileName) {
     throw new Error(`Electron runtime notice is missing or empty: ${sourcePath}`);
   }
   const [sourceDigest, destinationDigest] = await Promise.all([
-    sha256(sourcePath),
-    sha256(destinationPath),
+    sha256File(sourcePath),
+    sha256File(destinationPath),
   ]);
   if (sourceDigest !== destinationDigest) {
     throw new Error(`Electron runtime notice copy failed verification: ${fileName}`);

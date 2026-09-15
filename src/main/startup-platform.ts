@@ -1,9 +1,5 @@
-// Squirrel.Windows stamps Start Menu shortcuts as
-// `com.squirrel.<maker name>.<exe basename>`. Keep this synchronized with the
-// MakerSquirrel `name` and release-manifest executable name; packaged smoke
-// reads the installed shortcut and rejects drift.
-export const WINDOWS_APP_USER_MODEL_ID =
-  "com.squirrel.HTMLWriter.HTMLWriter";
+// Keep the portable Windows application identity stable across releases.
+export const WINDOWS_APP_USER_MODEL_ID = "io.github.sicxz.htmlwriter";
 
 interface StartupPlatformOptions {
   platform: NodeJS.Platform;
@@ -11,8 +7,7 @@ interface StartupPlatformOptions {
 }
 
 /**
- * Applies platform identity for a normal editor launch. Squirrel lifecycle
- * launches are stopped by main-entry.ts before this module can load.
+ * Applies platform identity for a normal editor launch.
  */
 export function preparePlatformStartup(
   options: StartupPlatformOptions,

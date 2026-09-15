@@ -58,10 +58,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag_object="$(git rev-parse "${GITHUB_REF_NAME}")"
+          tag_object="$(git rev-parse "${GITHUB_REF_NAME}^{tag}")"
+          tag_object_type="$(git cat-file -t "${tag_object}")"
           tagged_commit="$(git rev-parse "${GITHUB_REF_NAME}^{commit}")"
-          main_commit="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
-          test "${main_commit}" = "${tagged_commit}"
+          gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${GITHUB_REF_NAME}" \
+            > "${RUNNER_TEMP}/tag-ref.json"
+          main_commit_before="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
           gh api --method GET \
             "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs" \
             -f branch=main \
@@ -70,27 +72,35 @@ jobs:
             -f status=completed \
             -f per_page=10 \
             > "${RUNNER_TEMP}/main-ci-runs.json"
+          main_commit_after="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
           node scripts/verify-release-candidate.mjs \
             --tag "${GITHUB_REF_NAME}" \
             --tag-object "${tag_object}" \
+            --tag-object-type "${tag_object_type}" \
             --commit "${tagged_commit}" \
+            --main-commit-before "${main_commit_before}" \
+            --main-commit-after "${main_commit_after}" \
             --event "${GITHUB_EVENT_PATH}" \
+            --tag-ref "${RUNNER_TEMP}/tag-ref.json" \
             --main-runs "${RUNNER_TEMP}/main-ci-runs.json" \
             --repository "${GITHUB_REPOSITORY}"
           echo "source-sha=${tagged_commit}" >> "${GITHUB_OUTPUT}"
 
-  native-package:
-    name: Native release — ${{ matrix.target }}
+  native-build:
+    name: Native release build — ${{ matrix.target }}
     needs: candidate-gate
     strategy:
       fail-fast: false
       matrix:
         include:
           - target: darwin-arm64
+            arch: arm64
             runner: macos-15
           - target: darwin-x64
+            arch: x64
             runner: macos-15-intel
           - target: win32-x64
+            arch: x64
             runner: windows-2025
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 55
@@ -111,25 +121,105 @@ jobs:
       - name: Install the exact dependency graph
         run: npm ci
 
-      - name: Verify the target and build the packages
-        run: |
-          npm run release:preflight -- --tag "${{ github.ref_name }}" --target "${{ matrix.target }}"
-          npm run make -- --target="${{ matrix.target }}"
+      - name: Build the exact native packages
+        id: build
+        run: >-
+          npm run make --
+          --target="${{ matrix.target }}"
+          --compiler-proof-result="out/compiler-proof/${{ matrix.target }}.json"
 
-      - name: Smoke both exact upload candidates
+      - name: Freeze the compiler/native-bound candidates
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: release-native-build-${{ matrix.target }}-${{ steps.build.outputs.compiler-proof-sha256 }}-${{ steps.build.outputs.native-tree-sha256 }}
+          path: |
+            out/release/${{ matrix.target }}/
+            out/compiler-proof/${{ matrix.target }}.json
+            out/compiler-proof/${{ matrix.target }}.native-application-tree.json
+            .webpack/${{ matrix.arch }}/
+          if-no-files-found: error
+          include-hidden-files: true
+          compression-level: 0
+          retention-days: 7
+
+  native-package:
+    name: Native release smoke — ${{ matrix.target }}
+    needs:
+      - candidate-gate
+      - native-build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: darwin-arm64
+            arch: arm64
+            runner: macos-15
+          - target: darwin-x64
+            arch: x64
+            runner: macos-15-intel
+          - target: win32-x64
+            arch: x64
+            runner: windows-2025
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Check out the immutable tag without persisted credentials
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Use the locked Node.js release
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Install the exact dependency graph
+        run: npm ci
+
+      - name: Resolve the immutable compiler/native-proof artifact
+        id: compiler-proof
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          artifact_name="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" --jq '.artifacts | map(select(.name | startswith("release-native-build-${{ matrix.target }}-"))) | if length == 1 then .[0].name else error("expected exactly one compiler-proof artifact") end')"
+          if [[ ! "${artifact_name}" =~ ^release-native-build-${{ matrix.target }}-([a-f0-9]{64})-([a-f0-9]{64})$ ]]; then
+            echo 'Compiler/native-proof artifact name is not canonical.' >&2
+            exit 1
+          fi
+          echo "artifact-name=${artifact_name}" >> "${GITHUB_OUTPUT}"
+          echo "sha256=${BASH_REMATCH[1]}" >> "${GITHUB_OUTPUT}"
+          echo "native-tree-sha256=${BASH_REMATCH[2]}" >> "${GITHUB_OUTPUT}"
+
+      - name: Download the immutable compiler/native-bound candidates
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: ${{ steps.compiler-proof.outputs.artifact-name }}
+          path: out/native-build
+
+      - name: Smoke every immutable upload candidate
         run: >-
           node scripts/smoke-packaged.mjs
           --target-id "${{ matrix.target }}"
-          --artifact-dir "out/release/${{ matrix.target }}"
-          --result "out/release/${{ matrix.target }}/smoke-result.json"
+          --artifact-dir "out/native-build/out/release/${{ matrix.target }}"
+          --result "out/native-build/out/release/${{ matrix.target }}/smoke-result.json"
+          --compiler-proof-file "out/native-build/out/compiler-proof/${{ matrix.target }}.json"
+          --compiler-proof-sha256 "${{ steps.compiler-proof.outputs.sha256 }}"
+          --native-tree-file "out/native-build/out/compiler-proof/${{ matrix.target }}.native-application-tree.json"
+          --native-tree-sha256 "${{ steps.compiler-proof.outputs.native-tree-sha256 }}"
+          --webpack-bundle-dir "out/native-build/.webpack/${{ matrix.arch }}"
 
       - name: Create the digest-bound native receipt
         run: >-
           node scripts/create-release-receipt.mjs
           --target "${{ matrix.target }}"
           --commit "${{ needs.candidate-gate.outputs.source-sha }}"
-          --artifacts "out/release/${{ matrix.target }}"
-          --smoke "out/release/${{ matrix.target }}/smoke-result.json"
+          --artifacts "out/native-build/out/release/${{ matrix.target }}"
+          --smoke "out/native-build/out/release/${{ matrix.target }}/smoke-result.json"
           --repository "${{ github.repository }}"
           --workflow-run "${{ github.run_id }}"
           --workflow-attempt "${{ github.run_attempt }}"
@@ -139,7 +229,7 @@ jobs:
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: release-native-${{ matrix.target }}-${{ needs.candidate-gate.outputs.source-sha }}
-          path: out/release/${{ matrix.target }}/
+          path: out/native-build/out/release/${{ matrix.target }}/
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
@@ -272,9 +362,15 @@ jobs:
           printf '%s\n' \
             '# HTML Writer 0.2.0-beta.1' \
             '' \
+            'HTML Writer is a local desktop editor for changing text in finished HTML files while keeping the rendered CSS and layout visible. This preview includes direct-file and folder editing, mapped formatting and find/replace, conflict-aware saves with backups, PDF export, and reviewed HTML/Markdown conversion.' \
+            '' \
+            'There are five application downloads for three native targets: each Mac architecture has a DMG and a manual-extraction ZIP, while Windows x64 has one portable ZIP. Choose the one file for your operating system, CPU, and preferred Mac format; you do not need all five.' \
+            '' \
             'This is a public preview. macOS builds are ad-hoc signed and Windows builds are unsigned, so Gatekeeper or SmartScreen may show a warning. Do not disable platform protections globally.' \
             '' \
             'Before installing, read the platform-specific guidance in the README and verify the download against SHA256SUMS.txt. Native receipts, the CycloneDX SBOM, dependency inventory, and GitHub attestations document how these artifacts were built and tested.' \
+            '' \
+            'Read the [download and first-launch guide](https://github.com/sicxz/html-writer/blob/v0.2.0-beta.1/README.md#downloads-and-system-requirements), [changelog](https://github.com/sicxz/html-writer/blob/v0.2.0-beta.1/CHANGELOG.md), and [current limits](https://github.com/sicxz/html-writer/blob/v0.2.0-beta.1/README.md#current-limits).' \
             > "${notes_file}"
           if gh release view "${RELEASE_TAG}" \
             --json tagName,isDraft,isPrerelease,targetCommitish,assets,url \

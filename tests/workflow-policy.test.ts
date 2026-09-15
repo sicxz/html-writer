@@ -8,6 +8,7 @@ interface WorkflowStep {
   name?: string;
   uses?: string;
   run?: string;
+  with?: Record<string, unknown>;
 }
 
 interface WorkflowJob {
@@ -16,7 +17,7 @@ interface WorkflowJob {
   permissions?: Record<string, string>;
   strategy?: {
     matrix?: {
-      include?: Array<{ target?: string; runner?: string }>;
+      include?: Array<{ target?: string; arch?: string; runner?: string }>;
     };
   };
   steps?: WorkflowStep[];
@@ -72,17 +73,18 @@ describe("GitHub Actions policy", () => {
       "${{ github.event_name == 'pull_request' }}",
     );
     for (const job of Object.values(ci.jobs)) {
-      expect(job.permissions ?? { contents: "read" }).toEqual({
-        contents: "read",
-      });
+      const permissions = job.permissions ?? { contents: "read" };
+      expect(permissions.contents).toBe("read");
+      expect(Object.values(permissions).every((access) => access === "read"))
+        .toBe(true);
     }
   });
 
   it("uses exactly the three native runner and architecture pairs", async () => {
     const expected = [
-      { target: "darwin-arm64", runner: "macos-15" },
-      { target: "darwin-x64", runner: "macos-15-intel" },
-      { target: "win32-x64", runner: "windows-2025" },
+      { target: "darwin-arm64", arch: "arm64", runner: "macos-15" },
+      { target: "darwin-x64", arch: "x64", runner: "macos-15-intel" },
+      { target: "win32-x64", arch: "x64", runner: "windows-2025" },
     ];
     for (const document of await Promise.all([
       workflow("ci.yml"),
@@ -91,10 +93,128 @@ describe("GitHub Actions policy", () => {
       expect(document.jobs["native-package"]?.strategy?.matrix?.include).toEqual(
         expected,
       );
+      expect(document.jobs["native-build"]?.strategy?.matrix?.include).toEqual(
+        expected,
+      );
       expect(jobRuns(document.jobs["native-package"]!).join("\n")).toContain(
         "scripts/smoke-packaged.mjs",
       );
     }
+  });
+
+  it("carries compiler assets, carrier identities, and the native tree across an immutable fresh-job handoff", async () => {
+    for (const document of await Promise.all([
+      workflow("ci.yml"),
+      workflow("release.yml"),
+    ])) {
+      const build = document.jobs["native-build"]!;
+      const smoke = document.jobs["native-package"]!;
+      const buildCommands = jobRuns(build).join("\n");
+      const smokeCommands = jobRuns(smoke).join("\n");
+      const frozenUpload = build.steps?.find((step) =>
+        step.name?.includes("Freeze the compiler/native-bound"),
+      );
+      const exactDownload = smoke.steps?.find((step) =>
+        step.name?.includes("Download the immutable compiler/native-bound"),
+      );
+
+      expect(frozenUpload?.name).toBe(
+        "Freeze the compiler/native-bound candidates",
+      );
+      expect(exactDownload?.name).toBe(
+        "Download the immutable compiler/native-bound candidates",
+      );
+      expect(buildCommands).toContain("--compiler-proof-result=");
+      expect(String(frozenUpload?.with?.name)).toContain(
+        "${{ steps.build.outputs.compiler-proof-sha256 }}",
+      );
+      expect(String(frozenUpload?.with?.name)).toContain(
+        "${{ steps.build.outputs.native-tree-sha256 }}",
+      );
+      expect(String(frozenUpload?.with?.path)).toContain(
+        "out/release/${{ matrix.target }}/",
+      );
+      expect(String(frozenUpload?.with?.path)).toContain(
+        "out/compiler-proof/${{ matrix.target }}.json",
+      );
+      expect(String(frozenUpload?.with?.path)).toContain(
+        "out/compiler-proof/${{ matrix.target }}.native-application-tree.json",
+      );
+      expect(String(frozenUpload?.with?.path)).toContain(
+        ".webpack/${{ matrix.arch }}/",
+      );
+      expect(frozenUpload?.with?.["include-hidden-files"]).toBe(true);
+      expect(smoke.needs).toContain("native-build");
+      expect(exactDownload?.with?.name).toBe(
+        "${{ steps.compiler-proof.outputs.artifact-name }}",
+      );
+      expect(smokeCommands).toContain(
+        '--artifact-dir "out/native-build/out/release/${{ matrix.target }}"',
+      );
+      expect(smokeCommands).toContain(
+        '--compiler-proof-file "out/native-build/out/compiler-proof/${{ matrix.target }}.json"',
+      );
+      expect(smokeCommands).toContain(
+        '--webpack-bundle-dir "out/native-build/.webpack/${{ matrix.arch }}"',
+      );
+      expect(smokeCommands).toContain("--compiler-proof-sha256");
+      expect(smokeCommands).toContain(
+        '--native-tree-file "out/native-build/out/compiler-proof/${{ matrix.target }}.native-application-tree.json"',
+      );
+      expect(smokeCommands).toContain("--native-tree-sha256");
+    }
+  });
+
+  it("holds compiler/native proof in the trusted Forge parent until the build exits", async () => {
+    const [orchestration, forgeConfig, packageDocument, lockDocument] = await Promise.all([
+      readFile(path.resolve("scripts/run-forge.mjs"), "utf8"),
+      readFile(path.resolve("forge.config.ts"), "utf8"),
+      readFile(path.resolve("package.json"), "utf8").then(JSON.parse),
+      readFile(path.resolve("package-lock.json"), "utf8").then(JSON.parse),
+    ]);
+    expect(orchestration).toContain('await import("@electron-forge/core")');
+    expect(packageDocument.devDependencies["@electron-forge/core"]).toBe(
+      "^7.11.2",
+    );
+    expect(lockDocument.packages[""].devDependencies["@electron-forge/core"])
+      .toBe("^7.11.2");
+    expect(lockDocument.packages["node_modules/@electron-forge/core"].version)
+      .toBe("7.11.2");
+    expect(orchestration).toContain("await forgeApi[command]");
+    expect(orchestration).toContain(
+      "process.on(COMPILER_PROOF_MESSAGE_TYPE, proofListener)",
+    );
+    expect(orchestration).toContain("delete process.env[name]");
+    for (const environmentName of [
+      "GITHUB_OUTPUT",
+      "GITHUB_ENV",
+      "GITHUB_PATH",
+      "GITHUB_STEP_SUMMARY",
+      "ACTIONS_RUNTIME_TOKEN",
+      "ACTIONS_RUNTIME_URL",
+      "ACTIONS_RESULTS_URL",
+      "ACTIONS_CACHE_URL",
+    ]) {
+      expect(orchestration).toContain(`"${environmentName}"`);
+    }
+    expect(orchestration).not.toContain("COMPILER_PROOF_SOCKET");
+    expect(orchestration).not.toContain("createServer");
+    expect(forgeConfig).toContain("Reflect.apply(process.emit, process");
+    expect(forgeConfig).toContain("if (!received)");
+
+    const forgeCompletion = orchestration.indexOf("await forgeApi[command]");
+    const treeWrite = orchestration.indexOf(
+      "await writeFile(nativeTreePath",
+    );
+    const proofWrite = orchestration.indexOf(
+      "await writeFile(effectiveCompilerProofPath",
+    );
+    const outputWrite = orchestration.indexOf("await appendFile(", proofWrite);
+    expect(forgeCompletion).toBeGreaterThanOrEqual(0);
+    expect(treeWrite).toBeGreaterThan(forgeCompletion);
+    expect(proofWrite).toBeGreaterThan(forgeCompletion);
+    expect(proofWrite).toBeGreaterThan(treeWrite);
+    expect(outputWrite).toBeGreaterThan(proofWrite);
   });
 
   it("grants write permission only to the environment-gated draft job", async () => {
@@ -132,6 +252,17 @@ describe("GitHub Actions policy", () => {
     expect(draftCommands).toContain("--latest=false");
     expect(draftCommands).toContain("This is a public preview.");
     expect(draftCommands).toContain("Before installing");
+    for (const releaseNoteLine of [
+      "HTML Writer is a local desktop editor for changing text in finished HTML files while keeping the rendered CSS and layout visible. This preview includes direct-file and folder editing, mapped formatting and find/replace, conflict-aware saves with backups, PDF export, and reviewed HTML/Markdown conversion.",
+      "There are five application downloads for three native targets: each Mac architecture has a DMG and a manual-extraction ZIP, while Windows x64 has one portable ZIP. Choose the one file for your operating system, CPU, and preferred Mac format; you do not need all five.",
+      "This is a public preview. macOS builds are ad-hoc signed and Windows builds are unsigned, so Gatekeeper or SmartScreen may show a warning. Do not disable platform protections globally.",
+      "Before installing, read the platform-specific guidance in the README and verify the download against SHA256SUMS.txt. Native receipts, the CycloneDX SBOM, dependency inventory, and GitHub attestations document how these artifacts were built and tested.",
+      "[download and first-launch guide](https://github.com/sicxz/html-writer/blob/v0.2.0-beta.1/README.md#downloads-and-system-requirements)",
+      "[changelog](https://github.com/sicxz/html-writer/blob/v0.2.0-beta.1/CHANGELOG.md)",
+      "[current limits](https://github.com/sicxz/html-writer/blob/v0.2.0-beta.1/README.md#current-limits)",
+    ]) {
+      expect(draftCommands).toContain(releaseNoteLine);
+    }
     expect(draftCommands).not.toContain("before publishing this draft");
     expect(draftCommands).not.toMatch(/--draft=false|--prerelease=false/);
   });

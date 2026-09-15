@@ -7,7 +7,6 @@ import { promisify } from 'node:util';
 
 import { FuseV1Options, FuseVersion } from '@electron/fuses';
 import { MakerDMG } from '@electron-forge/maker-dmg';
-import { MakerSquirrel } from '@electron-forge/maker-squirrel';
 import { MakerZIP } from '@electron-forge/maker-zip';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { WebpackPlugin } from '@electron-forge/plugin-webpack';
@@ -19,11 +18,62 @@ import rendererConfig from './webpack.renderer.config';
 // @ts-expect-error Repository scripts intentionally have no declaration bundle.
 import { finalizeReleaseArtifacts } from './scripts/lib/artifact-finalizer.mjs';
 // @ts-expect-error Repository scripts intentionally have no declaration bundle.
+import * as nativeBuildProofModule from './scripts/lib/native-build-proof.mjs';
+// @ts-expect-error Repository scripts intentionally have no declaration bundle.
+import * as smokePackageModule from './scripts/lib/smoke-package.mjs';
+// @ts-expect-error Repository scripts intentionally have no declaration bundle.
 import { loadReleaseManifestSync } from './scripts/lib/release-manifest.mjs';
+// @ts-expect-error Repository scripts intentionally have no declaration bundle.
+import * as productionLicensesModule from './scripts/production-licenses.mjs';
+
+const {
+  assertConfiguredMakerProvenance,
+  createWebpackCompilationProofCollector,
+  loadMakerProvenanceContractSync,
+  verifyMakerResultProvenance,
+  verifyWebpackBundleLicenseCoverage,
+} = productionLicensesModule;
+const {
+  COMPILER_PROOF_CAPTURE_ENV,
+  COMPILER_PROOF_MESSAGE_TYPE,
+} = smokePackageModule;
+const {
+  assertNativeApplicationTree,
+  captureNativeApplicationTree,
+} = nativeBuildProofModule;
+
+const webpackCompilationProof = createWebpackCompilationProofCollector();
+const packagedApplicationProofs = new Map<
+  string,
+  { applicationRoot: string; nativeApplicationTree: unknown }
+>();
+const auditedMainConfig = {
+  ...mainConfig,
+  plugins: [...(mainConfig.plugins ?? []), webpackCompilationProof.plugin],
+};
+const auditedRendererConfig = {
+  ...rendererConfig,
+  plugins: [
+    ...(rendererConfig.plugins ?? []),
+    webpackCompilationProof.plugin,
+  ],
+};
 
 const execFileAsync = promisify(execFile);
+const POST_PACKAGE_COMMAND_TIMEOUT_MS = 120_000;
 const projectOutDir = path.resolve('out');
 const releaseManifest = loadReleaseManifestSync();
+const makerProvenance = loadMakerProvenanceContractSync();
+const packagedRequiredResources = releaseManifest.requiredResources.map(
+  (resource: { path: string }) => path.resolve(resource.path),
+);
+for (const legalResource of ['LICENSE', 'THIRD_PARTY_NOTICES.md', 'third_party']) {
+  if (!packagedRequiredResources.includes(path.resolve(legalResource))) {
+    throw new Error(
+      `The release manifest must package the legal resource ${legalResource}.`,
+    );
+  }
+}
 // Build the maker source outside a synced project directory so File Provider
 // metadata cannot invalidate a signed app while the DMG and ZIP are assembled.
 const configuredForgeOutDir = process.env.HTML_WRITER_FORGE_OUT_DIR;
@@ -44,6 +94,7 @@ async function publishPackagedOutput(
   for (const outputPath of outputPaths) {
     await cp(outputPath, path.join(staging, path.basename(outputPath)), {
       recursive: true,
+      verbatimSymlinks: true,
     });
   }
   let movedPrevious = false;
@@ -68,14 +119,33 @@ async function publishPackagedOutput(
   }
 }
 
+function packagedApplicationRoot(
+  outputPaths: string[],
+  platform: string,
+): string {
+  if (outputPaths.length !== 1) {
+    throw new Error(
+      `Expected exactly one packaged application root; found ${outputPaths.length}.`,
+    );
+  }
+  const outputPath = outputPaths[0]!;
+  if (platform === 'darwin') {
+    return outputPath.endsWith('.app')
+      ? outputPath
+      : path.join(outputPath, `${releaseManifest.product.name}.app`);
+  }
+  if (platform === 'win32') {
+    return outputPath;
+  }
+  throw new Error(`Unsupported packaged application platform ${platform}.`);
+}
+
 const config: ForgeConfig = {
   outDir: forgeOutDir,
   packagerConfig: {
     asar: true,
     extraResource: [
-      ...releaseManifest.requiredResources.map(
-        (resource: { path: string }) => path.resolve(resource.path),
-      ),
+      ...packagedRequiredResources,
       path.resolve('out/runtime-notices'),
     ],
     icon: path.resolve('assets/icon'),
@@ -97,6 +167,14 @@ const config: ForgeConfig = {
   rebuildConfig: {},
   hooks: {
     async postPackage(_forgeConfig, { arch, platform, outputPaths }) {
+      const compilationProof = webpackCompilationProof.proofForBundleRoot(
+        path.resolve('.webpack'),
+      );
+      const webpackProof = await verifyWebpackBundleLicenseCoverage({
+        root: path.resolve('.'),
+        bundleRoot: path.resolve('.webpack', arch),
+        compilationProof,
+      });
       if (platform === 'darwin') {
         await Promise.all(
           outputPaths.map(async (outputPath) => {
@@ -106,17 +184,63 @@ const config: ForgeConfig = {
             if (!existsSync(appPath)) {
               throw new Error(`Packaged app was not found at ${appPath}.`);
             }
-            await execFileAsync('/usr/bin/xattr', ['-cr', appPath]);
-            await execFileAsync('/usr/bin/codesign', [
-              '--verify',
-              '--deep',
-              '--strict',
-              appPath,
-            ]);
+            await execFileAsync('/usr/bin/xattr', ['-cr', appPath], {
+              timeout: POST_PACKAGE_COMMAND_TIMEOUT_MS,
+            });
+            await execFileAsync(
+              '/usr/bin/codesign',
+              ['--verify', '--deep', '--strict', appPath],
+              { timeout: POST_PACKAGE_COMMAND_TIMEOUT_MS },
+            );
           }),
         );
       }
-      await publishPackagedOutput(outputPaths, `${platform}-${arch}`);
+      const targetId = `${platform}-${arch}`;
+      if (
+        process.env.HTML_WRITER_RELEASE_TARGET &&
+        process.env.HTML_WRITER_RELEASE_TARGET !== targetId
+      ) {
+        throw new Error(
+          `Forge packaged ${targetId} while the parent requested ${process.env.HTML_WRITER_RELEASE_TARGET}.`,
+        );
+      }
+      const target = releaseManifest.targets.find(
+        (candidate: { id: string }) => candidate.id === targetId,
+      );
+      if (!target) {
+        throw new Error(`Forge packaged unsupported target ${targetId}.`);
+      }
+      const applicationRoot = packagedApplicationRoot(outputPaths, platform);
+      const nativeApplicationTree = await captureNativeApplicationTree({
+        applicationRoot,
+        target,
+        product: releaseManifest.product,
+      });
+      packagedApplicationProofs.set(targetId, {
+        applicationRoot,
+        nativeApplicationTree,
+      });
+      if (process.env[COMPILER_PROOF_CAPTURE_ENV] === '1') {
+        const received = Reflect.apply(process.emit, process, [
+          COMPILER_PROOF_MESSAGE_TYPE,
+          {
+            type: COMPILER_PROOF_MESSAGE_TYPE,
+            targetId,
+            compiler: {
+              schemaVersion: compilationProof.schemaVersion,
+              assets: compilationProof.assets,
+              carriers: webpackProof.compilationProofFiles,
+            },
+            nativeApplicationTree,
+          },
+        ]) as boolean;
+        if (!received) {
+          throw new Error(
+            'The trusted Forge parent did not receive the compiler/native proof.',
+          );
+        }
+      }
+      await publishPackagedOutput(outputPaths, targetId);
     },
     async postMake(_forgeConfig, makeResults) {
       const firstResult = makeResults[0];
@@ -133,6 +257,30 @@ const config: ForgeConfig = {
       ) {
         throw new Error('One Forge run may finalize only one native target.');
       }
+      const packagedProof = packagedApplicationProofs.get(targetId);
+      if (!packagedProof) {
+        throw new Error(
+          `Forge has no post-package native application proof for ${targetId}.`,
+        );
+      }
+      const target = releaseManifest.targets.find(
+        (candidate: { id: string }) => candidate.id === targetId,
+      );
+      if (!target) {
+        throw new Error(`Forge made unsupported target ${targetId}.`);
+      }
+      await assertNativeApplicationTree({
+        applicationRoot: packagedProof.applicationRoot,
+        target,
+        product: releaseManifest.product,
+        expected: packagedProof.nativeApplicationTree,
+      });
+      await verifyMakerResultProvenance({
+        root: path.resolve('.'),
+        platform: firstResult.platform,
+        makeResults,
+        contract: makerProvenance,
+      });
       const artifacts = await finalizeReleaseArtifacts({
         manifest: releaseManifest,
         targetId,
@@ -168,25 +316,12 @@ const config: ForgeConfig = {
       ['darwin'],
     ),
     new MakerZIP({}, ['darwin', 'win32']),
-    new MakerSquirrel(
-      {
-        name: 'HTMLWriter',
-        exe: `${releaseManifest.product.executableName}.exe`,
-        setupExe: releaseManifest.targets
-          .find((target: { id: string }) => target.id === 'win32-x64')
-          .artifacts.find((artifact: { kind: string }) => artifact.kind === 'squirrel')
-          .fileName,
-        setupIcon: path.resolve('assets/icon.ico'),
-        noMsi: true,
-      },
-      ['win32'],
-    ),
   ],
   plugins: [
     new WebpackPlugin({
-      mainConfig,
+      mainConfig: auditedMainConfig,
       renderer: {
-        config: rendererConfig,
+        config: auditedRendererConfig,
         entryPoints: [
           {
             html: './src/index.html',
@@ -220,5 +355,13 @@ const config: ForgeConfig = {
     }),
   ],
 };
+
+assertConfiguredMakerProvenance(config.makers, makerProvenance, {
+  root: path.resolve('.'),
+  expectedClasses: {
+    dmg: MakerDMG,
+    zip: MakerZIP,
+  },
+});
 
 export default config;

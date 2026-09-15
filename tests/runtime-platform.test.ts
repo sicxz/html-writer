@@ -4,12 +4,15 @@ import { describe, expect, it, vi } from "vitest";
 import {
   buildApplicationMenuTemplate,
   deriveApplicationMenuState,
-  desktopPlatformFromNode,
-  formatShortcutLabel,
   pathsReferToSameLocation,
   windowChromeOptions,
   type RuntimeMenuHandlers,
 } from "../src/main/runtime-platform";
+import {
+  desktopPlatformFromNode,
+  formatShortcutLabel,
+} from "../src/shared/desktop-platform";
+import { dispatchPrimarySaveAction } from "../src/shared/document-actions";
 
 function handlers(): RuntimeMenuHandlers {
   return {
@@ -22,6 +25,9 @@ function handlers(): RuntimeMenuHandlers {
     showAbout: vi.fn(),
     runEditorCommand: vi.fn(),
     sendEditorShortcut: vi.fn(),
+    resetDocumentZoom: vi.fn(),
+    zoomDocumentIn: vi.fn(),
+    zoomDocumentOut: vi.fn(),
   };
 }
 
@@ -69,12 +75,82 @@ describe("runtime platform adapter", () => {
     );
   });
 
-  it("compares Windows paths case-insensitively without weakening macOS semantics", () => {
+  it("uses filesystem identity for case-only Windows paths", async () => {
+    const upper = String.raw`C:\Users\Writer\Draft.HTML`;
+    const lower = "c:/users/writer/draft.html";
+    const sameFile = vi.fn(async () => ({ dev: 7n, ino: 11n }));
+    const distinctFiles = vi
+      .fn()
+      .mockResolvedValueOnce({ dev: 7n, ino: 11n })
+      .mockResolvedValueOnce({ dev: 7n, ino: 12n });
+
+    await expect(
+      pathsReferToSameLocation(upper, lower, "windows", sameFile),
+    ).resolves.toBe(true);
+    await expect(
+      pathsReferToSameLocation(upper, lower, "windows", distinctFiles),
+    ).resolves.toBe(false);
+    await expect(
+      pathsReferToSameLocation(upper, lower, "windows", async () => {
+        throw Object.assign(new Error("missing"), { code: "ENOENT" });
+      }),
+    ).resolves.toBe(false);
+    await expect(
+      pathsReferToSameLocation(upper, lower, "windows", async () => {
+        throw Object.assign(new Error("denied"), { code: "EACCES" });
+      }),
+    ).rejects.toThrow(/denied/i);
+    await expect(
+      pathsReferToSameLocation(upper, lower, "windows", async () => ({
+        dev: 0n,
+        ino: 0n,
+      })),
+    ).resolves.toBe(true);
+    await expect(
+      pathsReferToSameLocation(upper, lower, "macos", sameFile),
+    ).resolves.toBe(false);
+  });
+
+  it("accepts exact path spellings without touching the filesystem", async () => {
+    const readIdentity = vi.fn();
+
+    await expect(
+      pathsReferToSameLocation(
+        String.raw`C:\Users\Writer\Draft.html`,
+        "C:/Users/Writer/Draft.html",
+        "windows",
+        readIdentity,
+      ),
+    ).resolves.toBe(true);
+    expect(readIdentity).not.toHaveBeenCalled();
+  });
+
+  it("blocks a case-only Windows alias when filesystem identity is unavailable", async () => {
     const upper = String.raw`C:\Users\Writer\Draft.HTML`;
     const lower = "c:/users/writer/draft.html";
 
-    expect(pathsReferToSameLocation(upper, lower, "windows")).toBe(true);
-    expect(pathsReferToSameLocation(upper, lower, "macos")).toBe(false);
+    await expect(
+      pathsReferToSameLocation(upper, lower, "windows", async () => ({
+        dev: 0n,
+        ino: 0n,
+      })),
+    ).resolves.toBe(true);
+    await expect(
+      pathsReferToSameLocation(
+        upper,
+        String.raw`C:\Users\Writer\Different.HTML`,
+        "windows",
+        async () => ({ dev: 0n, ino: 0n }),
+      ),
+    ).resolves.toBe(false);
+    await expect(
+      pathsReferToSameLocation(
+        String.raw`C:\Users\Writer\Draft.html`,
+        "c:/users/writer/draft.html. ",
+        "windows",
+        async () => ({ dev: 0n, ino: 0n }),
+      ),
+    ).resolves.toBe(true);
   });
 });
 
@@ -145,6 +221,85 @@ describe("application menu platform contract", () => {
     ).toBe("Command+S");
   });
 
+  it.each([
+    { state: "dirty" as const, expected: "save" },
+    { state: "conflict" as const, expected: "save-copy" },
+  ])(
+    "routes the native Save accelerator for a $state document to $expected",
+    ({ state, expected }) => {
+      const calls: string[] = [];
+      const menuHandlers = handlers();
+      menuHandlers.save = () => {
+        dispatchPrimarySaveAction(true, state, {
+          save: () => calls.push("save"),
+          saveCopy: () => calls.push("save-copy"),
+        });
+      };
+      const template = buildApplicationMenuTemplate(
+        "macos",
+        "HTML Writer",
+        menuHandlers,
+      );
+      const save = submenu(template[1]!).find(
+        (item) => item.id === "file-save",
+      );
+
+      expect(save?.accelerator).toBe("Command+S");
+      expect(save?.click).toBeTypeOf("function");
+      (save?.click as () => void)();
+      expect(calls).toEqual([expected]);
+    },
+  );
+
+  it.each([
+    {
+      platform: "macos" as const,
+      expectedAccelerators: ["Command+0", "Command+Plus", "Command+Minus"],
+    },
+    {
+      platform: "windows" as const,
+      expectedAccelerators: ["Ctrl+0", "Ctrl+Plus", "Ctrl+Minus"],
+    },
+  ])(
+    "routes $platform zoom commands explicitly to the document handlers",
+    ({ platform, expectedAccelerators }) => {
+      const menuHandlers = handlers();
+      const template = buildApplicationMenuTemplate(
+        platform,
+        "HTML Writer",
+        menuHandlers,
+      );
+      const view = submenu(
+        template.find((item) => item.label?.replace("&", "") === "View")!,
+      );
+      const zoomItems = [
+        view.find((item) => item.id === "view-actual-size"),
+        view.find((item) => item.id === "view-zoom-in"),
+        view.find((item) => item.id === "view-zoom-out"),
+      ];
+
+      expect(zoomItems.map((item) => item?.label)).toEqual([
+        "Actual Size",
+        "Zoom In",
+        "Zoom Out",
+      ]);
+      expect(zoomItems.map((item) => item?.accelerator)).toEqual(
+        expectedAccelerators,
+      );
+      expect(roles(view)).not.toEqual(
+        expect.arrayContaining(["resetZoom", "zoomIn", "zoomOut"]),
+      );
+
+      for (const item of zoomItems) {
+        expect(item?.click).toBeTypeOf("function");
+        (item?.click as () => void)();
+      }
+      expect(menuHandlers.resetDocumentZoom).toHaveBeenCalledOnce();
+      expect(menuHandlers.zoomDocumentIn).toHaveBeenCalledOnce();
+      expect(menuHandlers.zoomDocumentOut).toHaveBeenCalledOnce();
+    },
+  );
+
   it("derives live command state and preview labeling from the active document", () => {
     const editing = deriveApplicationMenuState(
       {
@@ -161,6 +316,7 @@ describe("application menu platform contract", () => {
     );
 
     expect(editing.enabled["file-save"]).toBe(true);
+    expect(editing.save.label).toBe("Save");
     expect(editing.enabled["edit-undo"]).toBe(true);
     expect(editing.enabled["edit-redo"]).toBe(false);
     expect(editing.enabled["edit-bold"]).toBe(true);
@@ -176,6 +332,7 @@ describe("application menu platform contract", () => {
       state: "saved",
     });
     expect(previewing.enabled["edit-bold"]).toBe(false);
+    expect(previewing.save.label).toBe("Save");
     expect(previewing.preview).toEqual({
       checked: true,
       label: "Return to Edit",
@@ -194,6 +351,7 @@ describe("application menu platform contract", () => {
         find: false,
         replace: false,
         preview: false,
+        saveLabel: "Save",
       },
     },
     {
@@ -212,6 +370,7 @@ describe("application menu platform contract", () => {
         find: true,
         replace: false,
         preview: false,
+        saveLabel: "Save",
       },
     },
     {
@@ -230,6 +389,7 @@ describe("application menu platform contract", () => {
         find: false,
         replace: false,
         preview: false,
+        saveLabel: "Save",
       },
     },
     {
@@ -248,6 +408,7 @@ describe("application menu platform contract", () => {
         find: true,
         replace: false,
         preview: true,
+        saveLabel: "Save",
       },
     },
     {
@@ -259,13 +420,14 @@ describe("application menu platform contract", () => {
         state: "conflict" as const,
       },
       expected: {
-        save: false,
+        save: true,
         saveAs: true,
         exportPdf: true,
         format: true,
         find: true,
         replace: true,
         preview: true,
+        saveLabel: "Save a Copy…",
       },
     },
   ])("keeps menu commands safe for $label", ({ document, expected }) => {
@@ -290,6 +452,7 @@ describe("application menu platform contract", () => {
         state.enabled["edit-find-previous"],
       replace: state.enabled["edit-replace"],
       preview: state.enabled["view-preview"],
+      saveLabel: state.save.label,
     }).toEqual(expected);
   });
 });

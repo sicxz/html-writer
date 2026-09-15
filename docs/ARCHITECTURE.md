@@ -26,7 +26,7 @@ flowchart LR
 | Document view | Render one instrumented document and collect edits from mapped content islands | Application privileges, navigation, popups, forms, frames, permissions, or page-authored scripts |
 | Conversion worker | Parse and transform a supplied content snapshot away from the UI thread | Filesystem publication or durable authority over a destination |
 
-The bootstrap entry point is [`src/main-entry.ts`](../src/main-entry.ts). It handles short Squirrel install, update, and uninstall lifecycle invocations without initializing editor services; on a normal launch it loads [`src/main.ts`](../src/main.ts), which starts the application. Shared request and result shapes live in [`src/shared/contracts.ts`](../src/shared/contracts.ts).
+The main-process entry point is [`src/main.ts`](../src/main.ts). It applies platform identity and starts the application. Shared request and result shapes live in [`src/shared/contracts.ts`](../src/shared/contracts.ts).
 
 ## Application shell
 
@@ -41,6 +41,8 @@ The main process validates both the sender and payload for IPC requests. Rendere
 An opened document is displayed in its own `WebContentsView` and Electron session. [`src/main/protocol.ts`](../src/main/protocol.ts) serves documents and passive local assets through `html-writer://` only after decoding and canonicalizing the path and proving that its real path remains inside the selected workspace. Backup directories, traversal, ambiguous encoding, escaping symbolic links, unsupported MIME types, and missing files are rejected.
 
 The document content security policy disables scripts, connections, objects, frames, workers, forms, base URLs, and navigation. Inline styles remain available because preserving the existing appearance is part of the editor's purpose. The separate document session denies permissions and active requests. It permits credential-free HTTPS `GET` requests only for passive images, stylesheets, fonts, and media; request credentials and cookies are removed, response cookies are discarded, and the session cache is disabled.
+
+Declarative Shadow DOM is rejected at the document-model boundary. A template with an activating `shadowrootmode` makes the document read-only, and the rendered copy omits that activating attribute while the source bytes remain unchanged. This is necessary because a closed shadow root would attach before the preload could inspect, search, or neutralize its native controls.
 
 [`src/editor-preload.ts`](../src/editor-preload.ts) is application code in the isolated preload world. It manages selection, editing commands, find and replace, and patch collection. Page-authored JavaScript does not run.
 

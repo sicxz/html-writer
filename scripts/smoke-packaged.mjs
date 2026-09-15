@@ -22,15 +22,22 @@ import { promisify } from "node:util";
 import { execFile } from "node:child_process";
 
 import { loadReleaseManifest } from "./lib/release-manifest.mjs";
+import { loadNativeBuildProofFiles } from "./lib/native-build-proof.mjs";
+import { verifyWebpackBundleLicenseCoverage } from "./production-licenses.mjs";
 import {
   assertNativeTarget,
   assertPackagedPreviewVisibility,
+  createPackagedAppLaunchInvocation,
+  createPackagedAppLaunchEnvironment,
   getPackagedSmokeWindowSizes,
   inspectPreparedApplication,
   parseSmokeArguments,
   prepareReleaseArtifact,
   resolveReleaseArtifacts,
-  sha256File,
+  runCleanupSteps,
+  runWithCleanupPreservingFailure,
+  snapshotReleaseArtifact,
+  terminateWindowsProcessTree,
 } from "./lib/smoke-package.mjs";
 import {
   createSmokeResult,
@@ -98,7 +105,11 @@ async function isMacScreenLocked() {
   if (process.platform !== "darwin") {
     return false;
   }
-  const { stdout } = await execFileAsync("ioreg", ["-n", "Root", "-d1"]);
+  const { stdout } = await execFileAsync(
+    "/usr/sbin/ioreg",
+    ["-n", "Root", "-d1"],
+    { timeout: 30_000 },
+  );
   return /"CGSSessionScreenIsLocked"\s*=\s*Yes/.test(stdout);
 }
 
@@ -211,17 +222,33 @@ async function evaluate(client, expression) {
   return response.result?.value;
 }
 
-async function stopApplication(child) {
-  if (child.exitCode !== null || child.signalCode !== null) {
+async function stopApplication(child, closed) {
+  if (process.platform === "win32") {
+    await terminateWindowsProcessTree(child, closed);
     return;
   }
-  const exited = new Promise((resolve) => child.once("exit", resolve));
-  child.kill("SIGTERM");
-  await Promise.race([exited, delay(3_000)]);
+  if (child.exitCode === null && child.signalCode === null) {
+    child.kill("SIGTERM");
+  }
+  if (
+    await Promise.race([
+      closed.then(() => true),
+      delay(3_000).then(() => false),
+    ])
+  ) {
+    return;
+  }
   if (child.exitCode === null && child.signalCode === null) {
     child.kill("SIGKILL");
-    await exited;
   }
+  const closedAfterKill = await Promise.race([
+    closed.then(() => true),
+    delay(3_000).then(() => false),
+  ]);
+  assert(
+    closedAfterKill,
+    `The packaged application process did not close (PID ${String(child.pid)}).`,
+  );
 }
 
 async function runBehaviorSmoke({
@@ -230,8 +257,10 @@ async function runBehaviorSmoke({
   screenshotPath,
   packageLabel,
 }) {
+  const appLaunchEnvironment =
+    createPackagedAppLaunchEnvironment(launchEnvironment);
   const temporaryBase =
-    launchEnvironment.TEMP ?? launchEnvironment.TMP ?? os.tmpdir();
+    appLaunchEnvironment.TEMP ?? appLaunchEnvironment.TMP ?? os.tmpdir();
   await mkdir(temporaryBase, { recursive: true });
   const temporaryRoot = await mkdtemp(
     path.join(temporaryBase, "html-writer-packaged-smoke-"),
@@ -274,12 +303,15 @@ async function runBehaviorSmoke({
   };
   const dialogCapability = randomBytes(32).toString("hex");
   let child;
+  let childClosed;
   let shellClient;
   let documentClient;
   let processOutput = "";
 
-  try {
-    await cp(
+  return runWithCleanupPreservingFailure(
+    async () => {
+      try {
+        await cp(
       path.join(repositoryRoot, "fixtures", "sample-workspace"),
       workspacePath,
       { recursive: true },
@@ -499,26 +531,21 @@ async function runBehaviorSmoke({
     );
 
     const debuggingPort = await reserveLoopbackPort();
+    const initialLaunch = createPackagedAppLaunchInvocation({
+      inheritedEnvironment: launchEnvironment,
+      platform: process.platform,
+      temporaryRoot,
+      smokeRoot: await realpath(temporaryRoot),
+      userDataPath,
+      debuggingPort,
+      dialogCapability,
+    });
     child = spawn(
       executablePath,
-      [
-        `--user-data-dir=${userDataPath}`,
-        `--remote-debugging-port=${debuggingPort}`,
-        "--remote-debugging-address=127.0.0.1",
-        `--remote-allow-origins=http://127.0.0.1:${debuggingPort}`,
-        "--enable-logging=stderr",
-      ],
-      {
-        cwd: repositoryRoot,
-        env: {
-          ...launchEnvironment,
-          ELECTRON_ENABLE_LOGGING: "1",
-          HTML_WRITER_SMOKE_ROOT: await realpath(temporaryRoot),
-          HTML_WRITER_SMOKE_DIALOG_CAPABILITY: dialogCapability,
-        },
-        stdio: ["ignore", "pipe", "pipe"],
-      },
+      initialLaunch.arguments,
+      initialLaunch.options,
     );
+    childClosed = new Promise((resolve) => child.once("close", resolve));
     const rememberOutput = (chunk) => {
       processOutput = `${processOutput}${chunk.toString("utf8")}`.slice(-16_000);
     };
@@ -1228,8 +1255,12 @@ async function runBehaviorSmoke({
       screenLocked,
       shellVisibility,
       documentVisibility: previewViewport.visibility,
+      nativeWindowState: await evaluate(
+        shellClient,
+        "window.htmlWriterSmoke?.getWindowState()",
+      ),
     });
-    if (visibilityEvidence.fullyVisible) {
+    if (visibilityEvidence.displayVisibility === "visible") {
       previewViewport = await waitFor(
         "the Preview document viewport to match its shell canvas",
         async () => {
@@ -1281,13 +1312,15 @@ async function runBehaviorSmoke({
         )}`,
       );
       console.warn(
-        `Waiving only the Preview visibility check because macOS reported ` +
+        `macOS reported ` +
           `the shell as ${shellVisibility} and document view as ` +
           `${previewViewport.visibility} while the screen was locked. ` +
-          `The contained shell canvas and non-collapsed Preview DOM were still verified.`,
+          `The main process independently confirmed that the application window ` +
+          `was shown, not minimized, and its Preview view was enabled; contained ` +
+          `canvas and non-collapsed Preview DOM geometry were also verified.`,
       );
     }
-    if (visibilityEvidence.fullyVisible) {
+    if (visibilityEvidence.displayVisibility === "visible") {
       assert(
         previewViewport.width >= 400 &&
           previewViewport.height >= 300 &&
@@ -2502,8 +2535,9 @@ async function runBehaviorSmoke({
     shellClient.close();
     documentClient = undefined;
     shellClient = undefined;
-    await stopApplication(child);
+    await stopApplication(child, childClosed);
     child = undefined;
+    childClosed = undefined;
 
     await writeFile(
       dialogQueuePath,
@@ -2526,26 +2560,21 @@ async function runBehaviorSmoke({
     );
 
     const restartPort = await reserveLoopbackPort();
+    const restartLaunch = createPackagedAppLaunchInvocation({
+      inheritedEnvironment: launchEnvironment,
+      platform: process.platform,
+      temporaryRoot,
+      smokeRoot: await realpath(temporaryRoot),
+      userDataPath,
+      debuggingPort: restartPort,
+      dialogCapability,
+    });
     child = spawn(
       executablePath,
-      [
-        `--user-data-dir=${userDataPath}`,
-        `--remote-debugging-port=${restartPort}`,
-        "--remote-debugging-address=127.0.0.1",
-        `--remote-allow-origins=http://127.0.0.1:${restartPort}`,
-        "--enable-logging=stderr",
-      ],
-      {
-        cwd: repositoryRoot,
-        env: {
-          ...launchEnvironment,
-          ELECTRON_ENABLE_LOGGING: "1",
-          HTML_WRITER_SMOKE_ROOT: await realpath(temporaryRoot),
-          HTML_WRITER_SMOKE_DIALOG_CAPABILITY: dialogCapability,
-        },
-        stdio: ["ignore", "pipe", "pipe"],
-      },
+      restartLaunch.arguments,
+      restartLaunch.options,
     );
+    childClosed = new Promise((resolve) => child.once("close", resolve));
     child.stdout.on("data", rememberOutput);
     child.stderr.on("data", rememberOutput);
     const restartTargetsUrl = `http://127.0.0.1:${restartPort}/json/list`;
@@ -2839,9 +2868,10 @@ async function runBehaviorSmoke({
       windowsLongPathEvidence.status === "covered"
         ? `${windowsLongPathEvidence.absoluteLength}-character Windows path opened, `
         : "";
-    const previewVisibilitySummary = visibilityEvidence.fullyVisible
-      ? "Preview stayed visible"
-      : "Preview passed the locked-screen visibility policy";
+    const previewVisibilitySummary =
+      visibilityEvidence.displayVisibility === "visible"
+        ? "Preview stayed visible"
+        : "Preview native surfaces stayed visible while the host screen was locked";
 
     console.log(
       `Packaged smoke passed for ${packageLabel}: ${previewVisibilitySummary}, ` +
@@ -2855,20 +2885,31 @@ async function runBehaviorSmoke({
         `and 1 preserved ` +
         `page script remained inert.`,
     );
-  } catch (error) {
-    if (processOutput.trim()) {
-      console.error("Packaged application output:");
-      console.error(processOutput.trim());
-    }
-    throw error;
-  } finally {
-    documentClient?.close();
-    shellClient?.close();
-    if (child) {
-      await stopApplication(child);
-    }
-    await rm(temporaryRoot, { recursive: true, force: true });
-  }
+    return visibilityEvidence;
+      } catch (error) {
+        if (processOutput.trim()) {
+          console.error("Packaged application output:");
+          console.error(processOutput.trim());
+        }
+        throw error;
+      }
+    },
+    () =>
+      runCleanupSteps([
+        async () => {
+          if (child && childClosed) {
+            await stopApplication(child, childClosed);
+          }
+        },
+        () => {
+          documentClient?.close();
+        },
+        () => {
+          shellClient?.close();
+        },
+        () => rm(temporaryRoot, { recursive: true, force: true }),
+      ]),
+  );
 }
 
 async function run() {
@@ -2879,6 +2920,31 @@ async function run() {
   const manifest = await loadReleaseManifest(
     path.join(repositoryRoot, "release-manifest.json"),
   );
+  const requestedTarget = manifest.targets.find(
+    (candidate) => candidate.id === arguments_.targetId,
+  );
+  assert(requestedTarget, `Unsupported release target ${arguments_.targetId}.`);
+  const { buildProof, nativeTreeManifest } =
+    await loadNativeBuildProofFiles({
+      buildProofPath: arguments_.compilerProofPath,
+      buildProofSha256: arguments_.compilerProofSha256,
+      nativeTreePath: arguments_.nativeTreePath,
+      nativeTreeSha256: arguments_.nativeTreeSha256,
+      expectedTarget: requestedTarget,
+      expectedProduct: manifest.product,
+      confinementRoot: repositoryRoot,
+    });
+  const compilationProof = {
+    schemaVersion: buildProof.compiler.schemaVersion,
+    assets: buildProof.compiler.assets,
+  };
+  const webpackProof = await verifyWebpackBundleLicenseCoverage({
+    root: repositoryRoot,
+    bundleRoot: arguments_.webpackBundleDirectory,
+    compilationProof,
+    compilationProofFiles: buildProof.compiler.carriers,
+  });
+  const launchEnvironment = createPackagedAppLaunchEnvironment(process.env);
   const { target, artifacts } = await resolveReleaseArtifacts(
     manifest,
     arguments_.targetId,
@@ -2895,37 +2961,50 @@ async function run() {
     let prepared;
     let inspections;
     let artifactFacts;
-    try {
-      const details = await lstat(artifact.path);
-      assert(
-        details.isFile() && !details.isSymbolicLink() && details.size > 0,
-        `Release artifact is not a non-empty regular file: ${artifact.path}`,
-      );
-      const sha256 = await sha256File(artifact.path);
-      assert.match(sha256, /^[0-9a-f]{64}$/);
-      artifactFacts = { sha256, sizeBytes: details.size };
-      prepared = await prepareReleaseArtifact({
-        artifact,
-        target,
-        manifest,
-        temporaryRoot: artifactRoot,
-      });
-      inspections = await inspectPreparedApplication({
-        prepared,
-        artifact,
-        target,
-        manifest,
-      });
-      await runBehaviorSmoke({
-        executablePath: prepared.executablePath,
-        launchEnvironment: prepared.launchEnvironment,
-        screenshotPath: index === 0 ? arguments_.screenshotPath : undefined,
-        packageLabel: artifact.fileName,
-      });
-    } finally {
-      await prepared?.cleanup();
-      await rm(artifactRoot, { recursive: true, force: true });
-    }
+    await runWithCleanupPreservingFailure(
+      async () => {
+        const snapshot = await snapshotReleaseArtifact(
+          artifact,
+          artifactRoot,
+        );
+        const snapshottedArtifact = snapshot.artifact;
+        artifactFacts = {
+          sha256: snapshot.sha256,
+          sizeBytes: snapshot.sizeBytes,
+        };
+        prepared = await prepareReleaseArtifact({
+          artifact: snapshottedArtifact,
+          target,
+          manifest,
+          temporaryRoot: artifactRoot,
+        });
+        inspections = await inspectPreparedApplication({
+          prepared,
+          artifact: snapshottedArtifact,
+          target,
+          manifest,
+          webpackProof,
+          nativeTreeManifest,
+        });
+        const visibilityEvidence = await runBehaviorSmoke({
+          executablePath: prepared.executablePath,
+          launchEnvironment: {
+            ...launchEnvironment,
+            ...prepared.launchEnvironment,
+          },
+          screenshotPath: index === 0 ? arguments_.screenshotPath : undefined,
+          packageLabel: artifact.fileName,
+        });
+        artifactFacts.visibilityEvidence = visibilityEvidence;
+      },
+      () =>
+        runCleanupSteps([
+          async () => {
+            await prepared?.cleanup();
+          },
+          () => rm(artifactRoot, { recursive: true, force: true }),
+        ]),
+    );
     assert(prepared && inspections && artifactFacts);
     packageResults.push({
       fileName: artifact.fileName,

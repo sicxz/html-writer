@@ -5,7 +5,7 @@
   "required": ["schemaVersion", "exceptions"],
   "properties": {
     "$schema": { "type": "string" },
-    "schemaVersion": { "const": 1 },
+    "schemaVersion": { "const": 2 },
     "exceptions": {
       "type": "array",
       "items": {
@@ -15,6 +15,9 @@
           "advisory",
           "package",
           "dependencyPath",
+          "lockfileNode",
+          "lockfileFlags",
+          "lockfileGraphSha256",
           "reachability",
           "compensatingControl",
           "owner",
@@ -24,7 +27,44 @@
         "properties": {
           "advisory": { "type": "string", "pattern": "^GHSA-[a-z0-9-]+$" },
           "package": { "type": "string", "minLength": 1 },
-          "dependencyPath": { "type": "string", "minLength": 1 },
+          "dependencyPath": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "version", "selector", "relationship"],
+              "properties": {
+                "name": { "type": "string", "minLength": 1 },
+                "version": { "type": "string", "minLength": 1 },
+                "selector": { "type": "string", "minLength": 1 },
+                "relationship": {
+                  "enum": [
+                    "dependency",
+                    "devDependency",
+                    "optionalDependency",
+                    "peerDependency"
+                  ]
+                }
+              }
+            }
+          },
+          "lockfileNode": { "type": "string", "minLength": 1 },
+          "lockfileFlags": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["dev", "optional", "devOptional", "peer"],
+            "properties": {
+              "dev": { "type": "boolean" },
+              "optional": { "type": "boolean" },
+              "devOptional": { "type": "boolean" },
+              "peer": { "type": "boolean" }
+            }
+          },
+          "lockfileGraphSha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
           "reachability": { "type": "string", "minLength": 1 },
           "compensatingControl": { "type": "string", "minLength": 1 },
           "owner": { "type": "string", "minLength": 1 },

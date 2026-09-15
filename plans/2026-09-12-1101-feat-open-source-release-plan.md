@@ -3,13 +3,23 @@ title: Open Source Cross-Platform Release - Plan
 type: feat
 date: 2026-09-12
 artifact_contract: ce-unified-plan/v1
-artifact_readiness: implementation-ready
+artifact_readiness: superseded
 product_contract_source: ce-plan-bootstrap
 execution: code
 deepened: 2026-09-12
+superseded: 2026-09-13
 ---
 
 # Open Source Cross-Platform Release - Plan
+
+> **Historical plan:** The implemented release contract supersedes the Windows
+> installer portions below. HTML Writer now publishes a native-tested Windows
+> x64 portable ZIP only; Squirrel was removed after its embedded dependency
+> notices could not be established well enough for redistribution. Treat
+> [`docs/DISTRIBUTION.md`](../docs/DISTRIBUTION.md) and
+> [`docs/RELEASING.md`](../docs/RELEASING.md) as the current distribution and
+> release contracts. Restoring any installer requires a new license-provenance,
+> security, install, update, and uninstall review.
 
 ## Goal Capsule
 

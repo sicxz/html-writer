@@ -1,6 +1,6 @@
 # Distribution guide
 
-Status as of 2026-09-12: `0.2.0-beta.1` is an unsigned/ad-hoc-signed preview candidate. The repository defines macOS arm64, macOS x64, and Windows x64 artifacts, but none should be described as supported until the exact package passes its native CI and packaged-app smoke and is attached to a GitHub release.
+Release status for `0.2.0-beta.1`: this is an unsigned/ad-hoc-signed preview candidate. The repository defines macOS arm64, macOS x64, and Windows x64 artifacts, but none should be described as supported until the exact package passes its native CI and packaged-app smoke and is attached to a GitHub release.
 
 This guide separates four distribution tracks because each has different identity, signing, packaging, and review requirements.
 
@@ -9,7 +9,7 @@ This guide separates four distribution tracks because each has different identit
 | Track | Intended artifact | Identity and trust | Additional work before release | Current status |
 | --- | --- | --- | --- | --- |
 | GitHub preview — macOS | arm64 and x64 DMG; ZIP alternative | Ad-hoc app signature; not Developer ID signed or notarized | Native build and smoke for each architecture, checksum publication, clean-machine first-launch check, and release attachment verification | Candidate |
-| GitHub preview — Windows | x64 Squirrel Setup executable; portable ZIP alternative | Unsigned; SmartScreen warning is expected and enterprise policy may block launch | Native build and smoke, checksum publication, clean-machine install and portable-launch checks, and release attachment verification | Candidate |
+| GitHub preview — Windows | x64 portable ZIP | Unsigned; SmartScreen warning is expected and enterprise policy may block launch | Native build and smoke, checksum publication, clean-machine extraction and launch checks, and release attachment verification | Candidate |
 | Signed stable — macOS | arm64 and x64 DMG; ZIP if retained | Developer ID Application signature, hardened runtime, secure timestamp, Apple notarization, and stapled ticket | Signing identity and protected credentials, signing/notarization configuration, signature and Gatekeeper verification, and native regression pass | Not configured |
 | Signed stable — Windows | Signed x64 installer and application executables | Consistent trusted publisher signature and timestamp; SmartScreen reputation still develops over time | Signing provider and protected credentials, sign every shipped PE file and installer, verify signatures, and run clean-machine install/uninstall tests | Not configured |
 | Mac App Store | A separate Electron MAS build submitted through App Store Connect | Apple Development for device testing; Apple Distribution for submission; App Sandbox and reviewed entitlements | Apple Developer Program, identifiers and profiles, MAS packaging, persistent file-access redesign, App Store metadata/privacy/screenshots, upload, and App Review | Deferred; requires a separate validation track |
@@ -21,10 +21,11 @@ The canonical target and filename list lives in [`release-manifest.json`](../rel
 - `HTML-Writer-0.2.0-beta.1-macOS-arm64.zip`
 - `HTML-Writer-0.2.0-beta.1-macOS-x64.dmg`
 - `HTML-Writer-0.2.0-beta.1-macOS-x64.zip`
-- `HTML-Writer-0.2.0-beta.1-Windows-x64-Setup.exe`
 - `HTML-Writer-0.2.0-beta.1-Windows-x64-portable.zip`
 
 Linux, Windows Arm, universal macOS, 32-bit, MSI, and MSIX are not current release targets.
+
+The beta intentionally omits the previously evaluated Squirrel installer. Its bundled legacy payload did not provide a complete, independently verifiable redistribution record for every embedded component. Do not restore that artifact from an old configuration or build cache; any future installer must enter through the same fail-closed dependency, license, native-build, and smoke-review process as the application itself.
 
 ## Direct GitHub preview
 
@@ -35,7 +36,7 @@ A preview release is publishable only when all of these are true for every attac
 1. The tag and package version are exactly `0.2.0-beta.1`.
 2. `npm ci`, `npm run check`, `npm run assets:verify`, both audit commands, and `npm run release:preflight` pass from the tagged source.
 3. The package is produced on its matching operating system and CPU architecture.
-4. `npm run smoke:packaged -- --target-id <target> --artifact-dir <artifact-directory> --result <result-file>` passes against the final packaged artifacts for that target.
+4. After Forge applies fuses and signing, the native workflow captures one canonical application-tree sidecar for the target. It records the application-root mode, every descendant path and type, symlink targets, file sizes and SHA-256 digests, and macOS permission bits; Windows mode values are normalized because ZIP extraction does not preserve POSIX permissions. A compact build proof binds the target, the sidecar's exact name/size/digest, the compiler-emitted assets, and every embedded compiler-proof carrier by canonical path/size/digest. The package candidates, sidecar, build proof, runtime assets, and source maps then cross an immutable artifact boundary whose name carries both proof digests. A fresh same-platform job verifies the canonical serialized proofs and requires the application extracted from every ZIP or mounted DMG to match the same post-package tree exactly. It also restricts the mounted DMG root to the application and the maker's reviewed `Applications` link and volume presentation metadata. Timestamps, ownership, and extended attributes are not part of the portable tree comparison. Inside the application, the packaged ASAR's Webpack inventory—including renderer HTML and JavaScript—must match the compiler proof byte for byte; outside that inventory, only the byte-identical reviewed `package.json` is permitted. For local rehearsal, use the proof-and-smoke `npm run make` command documented in the README.
 5. Artifact filenames and contents match the release manifest.
 6. SHA-256 checksums are generated from the final, immutable files and published with them.
 7. A clean machine or VM completes the documented first-launch, open, edit, save, backup, find, conversion, PDF, and close flows appropriate to that platform.
@@ -66,7 +67,7 @@ Signing and notarization credentials belong in a protected release environment. 
 
 ### Windows
 
-The current Windows maker produces a Squirrel Setup executable and a portable ZIP but supplies no Windows signing configuration. A stable direct build should use one consistent, identity-validated publisher through Microsoft Artifact Signing or another CA-trusted code-signing provider, timestamp signatures, and sign the installer plus every shipped PE file that requires a publisher signature.
+The current Windows maker produces one portable ZIP and supplies no Windows signing configuration. A stable direct build should choose an installer format, use one consistent identity-validated publisher through Microsoft Artifact Signing or another CA-trusted code-signing provider, timestamp signatures, and sign the installer plus every shipped PE file that requires a publisher signature. The portable ZIP can remain as an alternative after its application executables are signed.
 
 Verification must inspect the final files after packaging; modifying a signed file can invalidate its signature. `Get-AuthenticodeSignature` or `signtool verify /pa /all /v` can provide machine-readable evidence in CI, followed by clean Windows install, uninstall, and portable-launch tests.
 
@@ -112,13 +113,13 @@ Both require an active Partner Center developer account and a reserved product n
 
 MSIX is Microsoft's recommended starting point for Store distribution. The Store supplies signing and CDN hosting, and the package gains Store-managed installation and updates. Adopting it would require adding an MSIX packaging target, reserving and applying the Store identity, mapping the current application ID and executable behavior, and validating install, update, uninstall, local-file access, PDF export, and protocol/network restrictions on Windows.
 
-The current Squirrel artifact is not an MSIX package and cannot be relabeled as one. Choosing MSIX is therefore a packaging project, not a release-note change.
+The current portable ZIP is not an MSIX package and cannot be relabeled as one. Choosing MSIX is therefore a packaging project, not a release-note change.
 
 ### Hosted EXE submission
 
 The Store also accepts traditional EXE or MSI installers. For this route, Microsoft's [MSI/EXE package requirements](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msi/app-package-requirements) require a versioned HTTPS direct-download URL, a standalone installer, silent installation, and a trusted code-signing chain for the installer and its PE files. The publisher continues to host each immutable installer version.
 
-Before choosing this route, test whether the generated Squirrel Setup artifact meets every current silent-install, offline, uninstall, update, and Store certification requirement. Do not assume eligibility from the `.exe` extension alone.
+Before choosing this route, add a real installer and test it against every current silent-install, offline, uninstall, update, and Store certification requirement. The portable ZIP is not a hosted-installer submission.
 
 Microsoft compares these routes in [Choose a distribution path for your Windows app](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/choose-distribution-path). The project should record the chosen route before adding Store-specific identity or update behavior.
 
@@ -140,7 +141,7 @@ Promote from preview to signed stable only when:
 
 - the signing identity is project-controlled and documented;
 - the final artifact passes platform signature and trust assessment;
-- native install, upgrade, uninstall, portable launch where applicable, editing, backup, conversion, PDF, and unsaved-close tests pass;
+- native install, upgrade, and uninstall tests pass when the format provides them; portable launch, editing, backup, conversion, PDF, and unsaved-close tests pass;
 - release assets and checksums match the tagged source and manifest; and
 - the README and release notes no longer require unsigned-preview instructions for that target.
 

@@ -13,13 +13,15 @@ import path from "node:path";
 
 import {
   hashFile,
+  isCanonicalReceiptDateTime,
   nativeReceiptFileName,
   validateNativeReleaseReceipt,
   verifyNativeReceiptArtifacts,
 } from "./release-receipt.mjs";
+import { isExplicitlyRedistributedPackage } from "../production-licenses.mjs";
 
 export const RELEASE_BUNDLE_RECEIPT_SCHEMA =
-  "https://raw.githubusercontent.com/sicxz/html-writer/main/config/release-bundle-receipt.schema.json";
+  "https://raw.githubusercontent.com/sicxz/html-writer/v0.2.0-beta.1/config/release-bundle-receipt.schema.json";
 
 const digestPattern = /^[a-f0-9]{64}$/;
 const shaPattern = /^[a-f0-9]{40,64}$/;
@@ -33,6 +35,16 @@ function assert(condition, message) {
 
 function isObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function assertExactKeys(value, expectedKeys, label) {
+  assert(isObject(value), `${label} must be an object.`);
+  const actual = Object.keys(value).sort();
+  const expected = [...expectedKeys].sort();
+  assert(
+    JSON.stringify(actual) === JSON.stringify(expected),
+    `${label} must contain exactly ${expected.join(", ")}.`,
+  );
 }
 
 function normalizeLockPath(lockPath) {
@@ -127,12 +139,13 @@ export function generateCycloneDxSbom(packageLock) {
     const name = packageNameFromLockPath(lockPath, packageInfo);
     const isPackagedElectronRuntime =
       lockPath === "node_modules/electron" && name === "electron";
+    const isRedistributedRuntime = isExplicitlyRedistributedPackage(lockPath);
     const component = {
       type: "library",
       "bom-ref": references.get(lockPath),
       name,
       version: packageInfo.version,
-      scope: isPackagedElectronRuntime
+      scope: isRedistributedRuntime
         ? "required"
         : packageInfo.dev
         ? "excluded"
@@ -170,11 +183,29 @@ export function generateCycloneDxSbom(packageLock) {
 
   const dependencyEntries = [["", root], ...entries].map(
     ([lockPath, packageInfo]) => {
-      const dependencies = [...packageDependencyNames(packageInfo)]
+      const dependencyPaths = [...packageDependencyNames(packageInfo)]
         .map((dependencyName) =>
           resolveLockedDependency(packageLock.packages, lockPath, dependencyName),
         )
-        .filter(Boolean)
+        .filter(Boolean);
+      if (lockPath === "") {
+        for (const dependencyName of Object.keys(
+          packageInfo.devDependencies ?? {},
+        )) {
+          const dependencyPath = resolveLockedDependency(
+            packageLock.packages,
+            lockPath,
+            dependencyName,
+          );
+          if (
+            dependencyPath &&
+            isExplicitlyRedistributedPackage(dependencyPath)
+          ) {
+            dependencyPaths.push(dependencyPath);
+          }
+        }
+      }
+      const dependencies = dependencyPaths
         .map((dependencyPath) => references.get(dependencyPath))
         .filter(Boolean)
         .sort();
@@ -309,11 +340,11 @@ function findUniqueFile(paths, fileName) {
 }
 
 export function validateAggregateReceipt(receipt, manifest, options = {}) {
-  assert(isObject(receipt), "aggregate receipt must be an object.");
+  assertExactKeys(receipt, ["$schema", "schemaVersion", "state", "source", "workflow", "targets", "artifacts", "materials", "createdAt"], "aggregate receipt");
   assert(receipt.$schema === RELEASE_BUNDLE_RECEIPT_SCHEMA, "aggregate receipt schema is not canonical.");
   assert(receipt.schemaVersion === 1, "aggregate receipt schemaVersion must be 1.");
   assert(receipt.state === "assembled-candidate", "aggregate receipt state is invalid.");
-  assert(isObject(receipt.source), "aggregate source must be an object.");
+  assertExactKeys(receipt.source, ["repository", "tag", "commit", "version"], "aggregate source");
   assert(receipt.source.version === manifest.product.version, "aggregate version differs from the manifest.");
   assert(receipt.source.tag === `v${manifest.product.version}`, "aggregate tag differs from the manifest.");
   assert(shaPattern.test(receipt.source.commit), "aggregate source commit is invalid.");
@@ -324,11 +355,18 @@ export function validateAggregateReceipt(receipt, manifest, options = {}) {
   if (options.repository) {
     assert(receipt.source.repository === options.repository, "aggregate repository does not match.");
   }
-  assert(isObject(receipt.workflow), "aggregate workflow must be an object.");
-  assert(/^[1-9][0-9]*$/.test(receipt.workflow.runId), "aggregate workflow run ID is invalid.");
+  assertExactKeys(receipt.workflow, ["runId", "runAttempt", "draftAssemblyActor", "event"], "aggregate workflow");
+  assert(
+    typeof receipt.workflow.runId === "string" &&
+      /^[1-9][0-9]*$/.test(receipt.workflow.runId),
+    "aggregate workflow run ID is invalid.",
+  );
   assert(Number.isInteger(receipt.workflow.runAttempt) && receipt.workflow.runAttempt > 0, "aggregate workflow attempt is invalid.");
   assert(typeof receipt.workflow.draftAssemblyActor === "string" && receipt.workflow.draftAssemblyActor.length > 0, "aggregate workflow actor is missing.");
   assert(receipt.workflow.event === "push", "aggregate workflow event must be push.");
+  if (options.workflowRunId !== undefined) {
+    assert(receipt.workflow.runId === String(options.workflowRunId), "aggregate workflow run ID does not match.");
+  }
 
   assert(Array.isArray(receipt.targets) && receipt.targets.length === manifest.targets.length, "aggregate receipt must contain every target receipt.");
   const targetIds = new Set();
@@ -336,6 +374,7 @@ export function validateAggregateReceipt(receipt, manifest, options = {}) {
     validateNativeReleaseReceipt(nativeReceipt, manifest, {
       commit: receipt.source.commit,
       targetId: nativeReceipt?.target?.id,
+      workflowRunId: receipt.workflow.runId,
     });
     assert(nativeReceipt.build.repository === receipt.source.repository, "native receipt repository differs from aggregate source.");
     assert(!targetIds.has(nativeReceipt.target.id), `aggregate target ${nativeReceipt.target.id} is duplicated.`);
@@ -357,6 +396,9 @@ export function validateAggregateReceipt(receipt, manifest, options = {}) {
   const actualArtifacts = [...receipt.artifacts].sort((left, right) =>
     left.fileName.localeCompare(right.fileName),
   );
+  for (const artifact of actualArtifacts) {
+    assertExactKeys(artifact, ["targetId", "kind", "fileName", "sha256", "sizeBytes", "signingClass", "smokeStatus", "visibilityEvidence", "verificationResults"], "aggregate artifact");
+  }
   assert(JSON.stringify(actualArtifacts) === JSON.stringify(expectedArtifacts), "aggregate artifacts differ from native receipts.");
 
   const metadata = releaseMetadataNames(manifest);
@@ -366,13 +408,17 @@ export function validateAggregateReceipt(receipt, manifest, options = {}) {
     [metadata.dependencyInventory, "dependency-inventory"],
   ]);
   for (const material of receipt.materials) {
+    assertExactKeys(material, ["kind", "fileName", "sha256", "sizeBytes"], "aggregate material");
     assert(expectedMaterials.get(material.fileName) === material.kind, `${material.fileName} is not a canonical material.`);
     assert(digestPattern.test(material.sha256), `${material.fileName} has an invalid digest.`);
     assert(Number.isSafeInteger(material.sizeBytes) && material.sizeBytes > 0, `${material.fileName} has an invalid size.`);
     expectedMaterials.delete(material.fileName);
   }
   assert(expectedMaterials.size === 0, "aggregate receipt omitted a required material.");
-  assert(!Number.isNaN(Date.parse(receipt.createdAt)), "aggregate createdAt must be an ISO date-time.");
+  assert(
+    isCanonicalReceiptDateTime(receipt.createdAt),
+    "aggregate createdAt must be a canonical UTC ISO date-time.",
+  );
   return receipt;
 }
 
@@ -443,12 +489,12 @@ export async function assembleReleaseBundle({
     const receiptName = nativeReceiptFileName(manifest, target.id);
     const receiptPath = findUniqueFile(inputPaths, receiptName);
     const receipt = JSON.parse(await readFile(receiptPath, "utf8"));
-    validateNativeReleaseReceipt(receipt, manifest, { commit, targetId: target.id });
+    validateNativeReleaseReceipt(receipt, manifest, { commit, targetId: target.id, workflowRunId });
     assert(receipt.build.repository === repository, `${target.id} receipt repository does not match.`);
     const artifactPaths = target.artifacts.map((artifact) =>
       findUniqueFile(inputPaths, artifact.fileName),
     );
-    await verifyNativeReceiptArtifacts({ receipt, manifest, artifactPaths, commit });
+    await verifyNativeReceiptArtifacts({ receipt, manifest, artifactPaths, commit, workflowRunId });
     nativeReceipts.push(receipt);
     artifactSources.push(...artifactPaths);
   }
@@ -522,7 +568,7 @@ export async function assembleReleaseBundle({
       materials,
       createdAt,
     };
-    validateAggregateReceipt(aggregateReceipt, manifest, { commit, repository });
+    validateAggregateReceipt(aggregateReceipt, manifest, { commit, repository, workflowRunId });
     await writeFile(
       path.join(stagingRoot, metadataNames.releaseReceipt),
       `${JSON.stringify(aggregateReceipt, null, 2)}\n`,

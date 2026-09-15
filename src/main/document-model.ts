@@ -164,6 +164,7 @@ const DROP_WITH_CONTENT_TAGS = new Set([
 ]);
 
 type ElementNode = DefaultTreeAdapterTypes.Element;
+type TemplateNode = DefaultTreeAdapterTypes.Template;
 type ChildNode = DefaultTreeAdapterTypes.ChildNode;
 type TextNode = DefaultTreeAdapterTypes.TextNode;
 
@@ -254,6 +255,31 @@ function isTextNode(node: DefaultTreeAdapterTypes.Node): node is TextNode {
 
 function childNodes(node: DefaultTreeAdapterTypes.Node): readonly ChildNode[] {
   return "childNodes" in node ? node.childNodes : [];
+}
+
+function isTemplateNode(
+  node: DefaultTreeAdapterTypes.Node,
+): node is TemplateNode {
+  return (
+    isElement(node) &&
+    node.namespaceURI === HTML_NAMESPACE &&
+    node.tagName === "template" &&
+    "content" in node
+  );
+}
+
+/**
+ * Template descendants live on a separate document fragment in parse5's
+ * default tree. Security scans must traverse that fragment as well as ordinary
+ * childNodes or nested declarative shadow roots would be missed.
+ */
+function parsedTreeChildren(
+  node: DefaultTreeAdapterTypes.Node,
+): readonly DefaultTreeAdapterTypes.Node[] {
+  if (isTemplateNode(node)) {
+    return [...node.childNodes, ...node.content.childNodes];
+  }
+  return childNodes(node);
 }
 
 function isCustomElement(tagName: string): boolean {
@@ -573,24 +599,117 @@ function instrumentSource(
   return applyChangedSourceRanges(source, patches);
 }
 
+interface DeclarativeShadowDomResult {
+  readonly found: boolean;
+  readonly instrumentedHtml: string;
+}
+
+function serializedAttributeName(
+  attribute: ElementNode["attrs"][number],
+): string {
+  return attribute.prefix
+    ? `${attribute.prefix}:${attribute.name}`
+    : attribute.name;
+}
+
+/**
+ * Declarative Shadow DOM is attached by Chromium while the document is parsed,
+ * before the isolated editor preload can discover or neutralize it. A closed
+ * root would therefore leave visible content and native controls outside the
+ * editor's locking and find surfaces.
+ *
+ * Rebuild each activating template's complete start tag instead of deleting
+ * only parse5's winning attribute. HTML parsing discards duplicate attributes;
+ * removing just the first `shadowrootmode` could expose a duplicate as active
+ * when Chromium parses the instrumented copy. Rebuilding from parsed attributes
+ * removes the active attribute and every discarded duplicate in one bounded
+ * source-range patch. This modifies only the rendered copy.
+ */
+function neutralizeDeclarativeShadowDom(
+  source: string,
+  document: DefaultTreeAdapterTypes.Document,
+): DeclarativeShadowDomResult {
+  const patches: SourceRangePatch[] = [];
+  let found = false;
+  let hasUnmappableTemplate = false;
+  const pending: DefaultTreeAdapterTypes.Node[] = [document];
+
+  while (pending.length > 0) {
+    const node = pending.pop()!;
+    if (isTemplateNode(node)) {
+      const shadowRootMode = node.attrs.find(
+        (attribute) => attribute.name.toLowerCase() === "shadowrootmode",
+      )?.value;
+      if (
+        shadowRootMode !== undefined &&
+        (shadowRootMode.toLowerCase() === "open" ||
+          shadowRootMode.toLowerCase() === "closed")
+      ) {
+        found = true;
+        const startTag = node.sourceCodeLocation?.startTag;
+        if (
+          !startTag ||
+          !Number.isSafeInteger(startTag.startOffset) ||
+          !Number.isSafeInteger(startTag.endOffset) ||
+          startTag.startOffset < 0 ||
+          startTag.endOffset <= startTag.startOffset ||
+          startTag.endOffset > source.length ||
+          !sourceTagMatches(source, startTag.startOffset, "template")
+        ) {
+          hasUnmappableTemplate = true;
+        } else {
+          const safeAttributes = node.attrs
+            .filter(
+              (attribute) =>
+                attribute.name.toLowerCase() !== "shadowrootmode",
+            )
+            .map(
+              (attribute) =>
+                ` ${serializedAttributeName(attribute)}="${escapeAttribute(attribute.value)}"`,
+            )
+            .join("");
+          patches.push({
+            id: `neutralize-shadow-root-${startTag.startOffset.toString(36)}`,
+            startOffset: startTag.startOffset,
+            endOffset: startTag.endOffset,
+            expectedSource: source.slice(startTag.startOffset, startTag.endOffset),
+            replacement: `<template${safeAttributes}>`,
+          });
+        }
+      }
+    }
+    pending.push(...parsedTreeChildren(node));
+  }
+
+  if (!found) {
+    return { found: false, instrumentedHtml: source };
+  }
+
+  if (hasUnmappableTemplate) {
+    return { found: true, instrumentedHtml: escapeHtmlText(source) };
+  }
+
+  try {
+    return {
+      found: true,
+      instrumentedHtml: applyChangedSourceRanges(source, patches),
+    };
+  } catch {
+    // Rendering the source as escaped text is the final fail-closed fallback if
+    // an unexpected source-location mismatch prevents surgical neutralization.
+    return { found: true, instrumentedHtml: escapeHtmlText(source) };
+  }
+}
+
 /**
  * Parses source into stable, non-overlapping editable islands.
  *
  * Invalid bytes or ambiguous source locations never produce editable ranges;
- * callers can still render `source`, but must keep the document read-only.
+ * callers can still render the fail-closed `instrumentedHtml` copy, but must
+ * keep the document read-only.
  */
 export function buildDocumentModel(input: string | Uint8Array): DocumentModel {
   const decoded = decodeSource(input);
-  if (!decoded.validUtf8) {
-    return {
-      source: decoded.source,
-      instrumentedHtml: decoded.source,
-      islands: [],
-      readOnly: true,
-      readOnlyReason: "The document is not valid UTF-8 and cannot be edited safely.",
-    };
-  }
-
   let document: DefaultTreeAdapterTypes.Document;
   try {
     document = parse(decoded.source, { sourceCodeLocationInfo: true });
@@ -600,7 +719,35 @@ export function buildDocumentModel(input: string | Uint8Array): DocumentModel {
       instrumentedHtml: decoded.source,
       islands: [],
       readOnly: true,
-      readOnlyReason: "The document could not be parsed with reliable source locations.",
+      readOnlyReason: decoded.validUtf8
+        ? "The document could not be parsed with reliable source locations."
+        : "The document is not valid UTF-8 and cannot be edited safely.",
+    };
+  }
+
+  const declarativeShadowDom = neutralizeDeclarativeShadowDom(
+    decoded.source,
+    document,
+  );
+
+  if (!decoded.validUtf8) {
+    return {
+      source: decoded.source,
+      instrumentedHtml: declarativeShadowDom.instrumentedHtml,
+      islands: [],
+      readOnly: true,
+      readOnlyReason: "The document is not valid UTF-8 and cannot be edited safely.",
+    };
+  }
+
+  if (declarativeShadowDom.found) {
+    return {
+      source: decoded.source,
+      instrumentedHtml: declarativeShadowDom.instrumentedHtml,
+      islands: [],
+      readOnly: true,
+      readOnlyReason:
+        "The document contains declarative Shadow DOM. Its shadow templates are disabled in Preview because they cannot be inspected safely, so editing is unavailable.",
     };
   }
 
@@ -733,6 +880,7 @@ function buildIslandSourceContext(island: EditableIsland): IslandSourceModel {
 function collectSubmittedSourceNodeMatches(
   root: ElementNode,
   sourceContext: IslandSourceModel,
+  permittedGeneratedWrapper?: ElementNode,
 ): ReadonlyMap<ElementNode, SourceElementRecord> {
   const submittedNodeIds = new Set<string>();
   const submittedSourceNodes = new Map<ElementNode, SourceElementRecord>();
@@ -795,10 +943,16 @@ function collectSubmittedSourceNodeMatches(
       unmarkedSubmittedTags.add(tagName);
     }
 
+    const isPermittedGeneratedWrapper =
+      node === permittedGeneratedWrapper &&
+      nearestSourceParent === undefined &&
+      !hasUnmappedAncestor;
     const childSourceParent = matchedHere ? node : nearestSourceParent;
     const childHasUnmappedAncestor = matchedHere
       ? hasUnmappedAncestor
-      : hasUnmappedAncestor || id === undefined || submittedNodeIds.has(id);
+      : hasUnmappedAncestor ||
+        (!isPermittedGeneratedWrapper &&
+          (id === undefined || submittedNodeIds.has(id)));
     for (const child of node.childNodes) {
       visit(
         child,
@@ -1275,6 +1429,47 @@ function compatibleRoot(originalTagName: string, submittedTagName: string): bool
 }
 
 /**
+ * Converting a mapped paragraph or heading to a list introduces one structural
+ * wrapper around its former children. Permit only the exact shape emitted by
+ * the editor: a UL/OL with one direct, unmarked LI and no sibling text,
+ * comments, or elements. The wrapper itself is still serialized through the
+ * normal sanitizer, so none of its renderer-provided attributes survive.
+ */
+function convertedListItemWrapper(
+  originalTagName: string,
+  root: ElementNode,
+): ElementNode | undefined {
+  if (
+    !INTERCHANGEABLE_BLOCK_TAGS.has(originalTagName) ||
+    !LIST_CONTAINER_TAGS.has(root.tagName.toLowerCase()) ||
+    root.childNodes.length !== 1
+  ) {
+    return undefined;
+  }
+
+  const candidate = root.childNodes[0]!;
+  if (
+    !isElement(candidate) ||
+    candidate.namespaceURI !== HTML_NAMESPACE ||
+    candidate.tagName.toLowerCase() !== "li" ||
+    sourceMarkerValue(candidate) !== undefined
+  ) {
+    return undefined;
+  }
+  return candidate;
+}
+
+function isBlockToListConversion(
+  originalTagName: string,
+  submittedTagName: string,
+): boolean {
+  return (
+    INTERCHANGEABLE_BLOCK_TAGS.has(originalTagName) &&
+    LIST_CONTAINER_TAGS.has(submittedTagName)
+  );
+}
+
+/**
  * Validates and sanitizes one editor-provided `outerHTML` value. Only a safe
  * link href may enter source as an attribute. The mapped root's original
  * attributes are copied byte-for-byte from source and therefore remain locked.
@@ -1317,9 +1512,25 @@ export function sanitizeIslandSubmission(
   }
 
   const originalSourceContext = buildIslandSourceContext(island);
+  const permittedGeneratedWrapper = convertedListItemWrapper(
+    island.tagName,
+    root,
+  );
+  if (
+    isBlockToListConversion(island.tagName, submittedTagName) &&
+    [...originalSourceContext.nodesById.values()].some(
+      (record) => record.required,
+    ) &&
+    !permittedGeneratedWrapper
+  ) {
+    throw new Error(
+      "A block containing locked source nodes can become a list only through one direct list-item wrapper.",
+    );
+  }
   const submittedSourceNodes = collectSubmittedSourceNodeMatches(
     root,
     originalSourceContext,
+    permittedGeneratedWrapper,
   );
   const sourceContext: IslandSourceContext = {
     ...originalSourceContext,

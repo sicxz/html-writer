@@ -48,10 +48,6 @@
       "arch": "x64",
       "artifacts": [
         {
-          "kind": "squirrel",
-          "fileName": "HTML-Writer-0.2.0-beta.1-Windows-x64-Setup.exe"
-        },
-        {
           "kind": "zip",
           "fileName": "HTML-Writer-0.2.0-beta.1-Windows-x64-portable.zip"
         }

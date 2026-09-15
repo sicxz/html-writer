@@ -49,18 +49,21 @@ jobs:
       - name: Typecheck and test
         run: npm run check
 
-  native-package:
-    name: Native package — ${{ matrix.target }}
+  native-build:
+    name: Native build — ${{ matrix.target }}
     needs: quality
     strategy:
       fail-fast: false
       matrix:
         include:
           - target: darwin-arm64
+            arch: arm64
             runner: macos-15
           - target: darwin-x64
+            arch: x64
             runner: macos-15-intel
           - target: win32-x64
+            arch: x64
             runner: windows-2025
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 55
@@ -81,26 +84,105 @@ jobs:
       - name: Install the exact dependency graph
         run: npm ci
 
-      - name: Verify the native target contract
-        run: npm run release:preflight -- --target "${{ matrix.target }}"
-
       - name: Build the exact native packages
-        run: npm run make -- --target="${{ matrix.target }}"
+        id: build
+        run: >-
+          npm run make --
+          --target="${{ matrix.target }}"
+          --compiler-proof-result="out/compiler-proof/${{ matrix.target }}.json"
 
-      - name: Smoke the exact upload candidates
+      - name: Freeze the compiler/native-bound candidates
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ci-native-build-${{ matrix.target }}-${{ steps.build.outputs.compiler-proof-sha256 }}-${{ steps.build.outputs.native-tree-sha256 }}
+          path: |
+            out/release/${{ matrix.target }}/
+            out/compiler-proof/${{ matrix.target }}.json
+            out/compiler-proof/${{ matrix.target }}.native-application-tree.json
+            .webpack/${{ matrix.arch }}/
+          if-no-files-found: error
+          include-hidden-files: true
+          compression-level: 0
+          retention-days: 7
+
+  native-package:
+    name: Native package — ${{ matrix.target }}
+    needs:
+      - quality
+      - native-build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: darwin-arm64
+            arch: arm64
+            runner: macos-15
+          - target: darwin-x64
+            arch: x64
+            runner: macos-15-intel
+          - target: win32-x64
+            arch: x64
+            runner: windows-2025
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Check out the candidate without persisted credentials
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Use the locked Node.js release
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Install the exact dependency graph
+        run: npm ci
+
+      - name: Resolve the immutable compiler/native-proof artifact
+        id: compiler-proof
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          artifact_name="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" --jq '.artifacts | map(select(.name | startswith("ci-native-build-${{ matrix.target }}-"))) | if length == 1 then .[0].name else error("expected exactly one compiler-proof artifact") end')"
+          if [[ ! "${artifact_name}" =~ ^ci-native-build-${{ matrix.target }}-([a-f0-9]{64})-([a-f0-9]{64})$ ]]; then
+            echo 'Compiler/native-proof artifact name is not canonical.' >&2
+            exit 1
+          fi
+          echo "artifact-name=${artifact_name}" >> "${GITHUB_OUTPUT}"
+          echo "sha256=${BASH_REMATCH[1]}" >> "${GITHUB_OUTPUT}"
+          echo "native-tree-sha256=${BASH_REMATCH[2]}" >> "${GITHUB_OUTPUT}"
+
+      - name: Download the immutable compiler/native-bound candidates
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: ${{ steps.compiler-proof.outputs.artifact-name }}
+          path: out/native-build
+
+      - name: Smoke the immutable upload candidates
         run: >-
           node scripts/smoke-packaged.mjs
           --target-id "${{ matrix.target }}"
-          --artifact-dir "out/release/${{ matrix.target }}"
-          --result "out/release/${{ matrix.target }}/smoke-result.json"
+          --artifact-dir "out/native-build/out/release/${{ matrix.target }}"
+          --result "out/native-build/out/release/${{ matrix.target }}/smoke-result.json"
+          --compiler-proof-file "out/native-build/out/compiler-proof/${{ matrix.target }}.json"
+          --compiler-proof-sha256 "${{ steps.compiler-proof.outputs.sha256 }}"
+          --native-tree-file "out/native-build/out/compiler-proof/${{ matrix.target }}.native-application-tree.json"
+          --native-tree-sha256 "${{ steps.compiler-proof.outputs.native-tree-sha256 }}"
+          --webpack-bundle-dir "out/native-build/.webpack/${{ matrix.arch }}"
 
       - name: Create the digest-bound native receipt
         run: >-
           node scripts/create-release-receipt.mjs
           --target "${{ matrix.target }}"
           --commit "${{ github.sha }}"
-          --artifacts "out/release/${{ matrix.target }}"
-          --smoke "out/release/${{ matrix.target }}/smoke-result.json"
+          --artifacts "out/native-build/out/release/${{ matrix.target }}"
+          --smoke "out/native-build/out/release/${{ matrix.target }}/smoke-result.json"
           --repository "${{ github.repository }}"
           --workflow-run "${{ github.run_id }}"
           --workflow-attempt "${{ github.run_attempt }}"
@@ -110,7 +192,7 @@ jobs:
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: ci-native-${{ matrix.target }}-${{ github.sha }}
-          path: out/release/${{ matrix.target }}/
+          path: out/native-build/out/release/${{ matrix.target }}/
           if-no-files-found: error
           compression-level: 0
           retention-days: 7

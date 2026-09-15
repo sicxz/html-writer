@@ -1,3 +1,5 @@
+import { stat } from "node:fs/promises";
+
 import type {
   BrowserWindowConstructorOptions,
   MenuItemConstructorOptions,
@@ -10,6 +12,8 @@ import type {
   EditorCommand,
   EditorShortcut,
 } from "../shared/contracts";
+import { derivePrimarySaveAction } from "../shared/document-actions";
+import { isMissingFileError } from "./file-system";
 
 export interface RuntimeMenuHandlers {
   openFile(): void;
@@ -21,6 +25,9 @@ export interface RuntimeMenuHandlers {
   showAbout(): void;
   runEditorCommand(command: EditorCommand): void;
   sendEditorShortcut(shortcut: EditorShortcut): void;
+  resetDocumentZoom(): void;
+  zoomDocumentIn(): void;
+  zoomDocumentOut(): void;
 }
 
 interface RuntimeMenuDocument {
@@ -38,20 +45,27 @@ interface RuntimeMenuSelection {
 
 export interface RuntimeApplicationMenuState {
   enabled: Record<string, boolean>;
+  save: {
+    label: "Save" | "Save a Copy…";
+  };
   preview: {
     checked: boolean;
     label: "Enter Preview" | "Return to Edit";
   };
 }
 
-export function desktopPlatformFromNode(platform: string): DesktopPlatform {
-  if (platform === "darwin") {
-    return "macos";
-  }
-  if (platform === "win32") {
-    return "windows";
-  }
-  return "other";
+interface RuntimePathIdentity {
+  dev: bigint | number;
+  ino: bigint | number;
+}
+
+type RuntimePathIdentityReader = (
+  filePath: string,
+) => Promise<RuntimePathIdentity>;
+
+async function readPathIdentity(filePath: string): Promise<RuntimePathIdentity> {
+  const details = await stat(filePath, { bigint: true });
+  return { dev: details.dev, ino: details.ino };
 }
 
 export function windowChromeOptions(
@@ -68,37 +82,47 @@ export function windowChromeOptions(
     : {};
 }
 
-export function formatShortcutLabel(
-  platform: DesktopPlatform,
-  shortcut: { key: string; shift?: boolean; alt?: boolean },
-): string {
-  if (platform === "macos") {
-    return (
-      (shortcut.alt ? "⌥" : "") +
-      (shortcut.shift ? "⇧" : "") +
-      "⌘" +
-      shortcut.key
-    );
-  }
-  return [
-    "Ctrl",
-    ...(shortcut.alt ? ["Alt"] : []),
-    ...(shortcut.shift ? ["Shift"] : []),
-    shortcut.key,
-  ].join("+");
-}
-
-export function pathsReferToSameLocation(
+export async function pathsReferToSameLocation(
   first: string,
   second: string,
   platform: DesktopPlatform,
-): boolean {
+  identityReader: RuntimePathIdentityReader = readPathIdentity,
+): Promise<boolean> {
   if (platform !== "windows") {
     return first === second;
   }
-  const canonicalize = (value: string): string =>
-    value.replaceAll("/", "\\").toLowerCase();
-  return canonicalize(first) === canonicalize(second);
+  const normalizeSeparators = (value: string): string =>
+    value.replaceAll("/", "\\");
+  const normalizeWindowsAlias = (value: string): string =>
+    normalizeSeparators(value)
+      .split("\\")
+      .map((segment) =>
+        segment.normalize("NFC").replace(/[ .]+$/u, "").toLowerCase(),
+      )
+      .join("\\");
+  if (normalizeSeparators(first) === normalizeSeparators(second)) {
+    return true;
+  }
+  try {
+    const [firstIdentity, secondIdentity] = await Promise.all([
+      identityReader(first),
+      identityReader(second),
+    ]);
+    const isUnavailable = ({ dev, ino }: RuntimePathIdentity): boolean =>
+      (dev === 0 || dev === 0n) && (ino === 0 || ino === 0n);
+    if (isUnavailable(firstIdentity) || isUnavailable(secondIdentity)) {
+      return normalizeWindowsAlias(first) === normalizeWindowsAlias(second);
+    }
+    return (
+      firstIdentity.dev === secondIdentity.dev &&
+      firstIdentity.ino === secondIdentity.ino
+    );
+  } catch (error) {
+    if (isMissingFileError(error)) {
+      return false;
+    }
+    throw error;
+  }
 }
 
 function primaryAccelerator(
@@ -226,9 +250,27 @@ function viewMenu(
         click: () => handlers.sendEditorShortcut("toggle-mode"),
       },
       { type: "separator" },
-      { role: "resetZoom" },
-      { role: "zoomIn" },
-      { role: "zoomOut" },
+      {
+        id: "view-actual-size",
+        label: "Actual Size",
+        accelerator: primaryAccelerator(platform, "0"),
+        enabled: false,
+        click: handlers.resetDocumentZoom,
+      },
+      {
+        id: "view-zoom-in",
+        label: "Zoom In",
+        accelerator: primaryAccelerator(platform, "Plus"),
+        enabled: false,
+        click: handlers.zoomDocumentIn,
+      },
+      {
+        id: "view-zoom-out",
+        label: "Zoom Out",
+        accelerator: primaryAccelerator(platform, "Minus"),
+        enabled: false,
+        click: handlers.zoomDocumentOut,
+      },
       { type: "separator" },
       {
         role: "togglefullscreen",
@@ -333,11 +375,11 @@ export function deriveApplicationMenuState(
   const writable =
     hasDocument && !document.readOnly && document.state !== "missing";
   const editable = writable && document.mode === "edit";
-  const canSave =
-    writable &&
-    document.dirty &&
-    document.state !== "saving" &&
-    document.state !== "conflict";
+  const primarySave = derivePrimarySaveAction(
+    hasDocument,
+    document?.state ?? "saved",
+  );
+  const canSave = writable && !primarySave.disabled;
 
   return {
     enabled: {
@@ -359,6 +401,12 @@ export function deriveApplicationMenuState(
       "edit-replace": editable && document.state !== "saving",
       "view-preview":
         hasDocument && !document.readOnly && document.state !== "missing",
+      "view-actual-size": hasDocument && document.state !== "missing",
+      "view-zoom-in": hasDocument && document.state !== "missing",
+      "view-zoom-out": hasDocument && document.state !== "missing",
+    },
+    save: {
+      label: primarySave.label,
     },
     preview: {
       checked: document?.mode === "preview",

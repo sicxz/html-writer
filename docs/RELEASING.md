@@ -9,7 +9,7 @@ Version `0.2.0-beta.1` is the only tag accepted by the current workflow. Every s
 - [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on pull requests, protected `main`, and manual rehearsals. Pull requests receive no secrets and only a read-only token.
 - [`.github/workflows/release.yml`](../.github/workflows/release.yml) runs for `v*` tags so unsupported and stable tags fail visibly. All build and aggregation jobs are read-only. Only the final `release-preview` job receives `contents: write`.
 - Every third-party action is pinned to a reviewed, full commit SHA. Dependabot proposes npm and Actions updates; changing a pin requires reviewing the upstream release and commit first.
-- Every native job runs `npm ci`, builds on its claimed native host, and smokes both exact upload candidates. Packaging success alone is not release evidence.
+- Every native job runs `npm ci`, builds on its claimed native host, captures a digest-bound post-package application-tree sidecar after fuses and signing, and smokes every exact upload candidate against it in a fresh job. Packaging success alone is not release evidence.
 - The draft is assembled only after all three native jobs pass. It is re-downloaded and verified byte for byte before the workflow finishes.
 - A published tag, release, or asset is never replaced. Only an unpublished draft for the same protected tag and source SHA may be repaired.
 
@@ -20,13 +20,14 @@ See GitHub's documentation for [Node.js CI](https://docs.github.com/en/actions/t
 Complete and record these settings before creating any release tag:
 
 1. While the repository is private, audit every reachable ref and hosted surface for confidential material and verify redistribution rights for every bundled visual asset. Resolve the Code of Conduct reporting channel. Save the sanitized evidence and GO/NO-GO decision locally at `.private-release-receipts/v0.2.0-beta.1/public-readiness.md`; this ignored receipt must never be committed or contain secrets.
-2. Make the repository public. GitHub artifact attestations for this project depend on public-repository support.
-3. Protect `main`. Require pull requests, resolved conversations, and every `HTML Writer CI` job: quality plus `darwin-arm64`, `darwin-x64`, and `win32-x64` native package jobs. Block force pushes and deletion.
-4. Add a `v*` tag ruleset. Restrict tag creation to the release owner and block tag updates and deletion. Do not grant GitHub Actions permission to create or move tags.
-5. Create a protected environment named `release-preview`. Add a required maintainer reviewer, prevent self-review when the account plan supports it, and restrict deployment to protected tags.
-6. Leave the repository's default workflow token permission read-only. Permit individual workflows to request a narrow permission in YAML.
-7. Enable immutable releases, private vulnerability reporting, dependency graph, Dependabot alerts, and secret scanning wherever the account supports them.
-8. Set Actions to allow only approved actions and reusable workflows, including the exact pinned GitHub-owned actions used here.
+2. After the private rehearsal passes on the exact pull-request head, merge the contributor-ready release pull request into private `main`. Wait for the complete `HTML Writer CI` push run on that exact merge commit. Do not expose the old default branch, which does not contain the public license or project policies.
+3. While still private, restrict merge methods and Actions, retain a read-only default workflow token, enable immutable releases, and remove reviewed obsolete `ci-native-*` artifacts. Permit individual workflows to request only their narrow declared permissions.
+4. Make the repository public. GitHub artifact attestations and the required repository controls for this project depend on public-repository support.
+5. Immediately protect `main`. Require pull requests, resolved conversations, and every `HTML Writer CI` job: quality plus `darwin-arm64`, `darwin-x64`, and `win32-x64` native package jobs. Block force pushes and deletion.
+6. Add a `v*` tag ruleset. Restrict tag creation to the release owner and block tag updates and deletion. Do not grant GitHub Actions permission to create or move tags.
+7. Create a protected environment named `release-preview`. Add a required maintainer reviewer and restrict deployment to protected tags. For the initial single-maintainer preview, leave self-review prevention disabled so the maintainer who pushes the protected tag can approve the draft-release job. Enable self-review prevention after a second trusted release reviewer is available.
+8. Enable private vulnerability reporting, dependency graph, Dependabot alerts, secret scanning, push protection, and CodeQL wherever the account supports them.
+9. Restrict Actions to approved actions and reusable workflows, including the exact pinned GitHub-owned actions used here, and require full commit-SHA pins.
 
 Keep the repository, branch-rule, tag-rule, environment, Actions-permission, and immutable-release API responses with the same ignored readiness receipt. Store only sanitized responses, or their hashes, beside it. Recheck the receipt immediately before tagging. Account-tier limitations must be written down; they are not silently treated as passing controls.
 
@@ -40,16 +41,15 @@ The following values must agree before a tag is allowed:
 - an exact `0.2.0-beta.1` heading in `CHANGELOG.md`
 - tag `v0.2.0-beta.1`
 
-The six binary names are fixed:
+The five binary names are fixed:
 
 - `HTML-Writer-0.2.0-beta.1-macOS-arm64.dmg`
 - `HTML-Writer-0.2.0-beta.1-macOS-arm64.zip`
 - `HTML-Writer-0.2.0-beta.1-macOS-x64.dmg`
 - `HTML-Writer-0.2.0-beta.1-macOS-x64.zip`
-- `HTML-Writer-0.2.0-beta.1-Windows-x64-Setup.exe`
 - `HTML-Writer-0.2.0-beta.1-Windows-x64-portable.zip`
 
-Each target also produces a native receipt. Aggregation adds `SHA256SUMS.txt`, a CycloneDX 1.6 SBOM, a generated locked-dependency inventory, and `HTML-Writer-0.2.0-beta.1-release-receipt.json`. The aggregate receipt embeds all three native receipts, source SHA and tag, workflow identifiers, canonical artifact hashes and sizes, signature classes, and smoke facts. It records an assembled candidate; workflow logs and the draft re-download are the subsequent draft-verification evidence.
+Each target also produces a native receipt. Its per-package `native-tree` result means that the application found in that exact artifact matched the target-bound, post-package tree sidecar before launch; it does not claim preservation of timestamps, ownership, or extended attributes. Aggregation adds `SHA256SUMS.txt`, a CycloneDX 1.6 SBOM, a generated locked-dependency inventory, and `HTML-Writer-0.2.0-beta.1-release-receipt.json`. The aggregate receipt embeds all three native receipts, source SHA and tag, workflow identifiers, canonical artifact hashes and sizes, signature classes, per-package display/native-window evidence, and smoke facts. It records an assembled candidate; workflow logs and the draft re-download are the subsequent draft-verification evidence.
 
 The generated dependency inventory is an audit aid, not a substitute for the license and notice files packaged with the app.
 
@@ -66,27 +66,30 @@ This rehearsal does not produce attestations or a release. Those controls are re
 
 ## What the native smoke proves
 
-All packages must prove package inspection, direct-file isolation, Preview, Edit, Find/Replace, formatting, save and backup, restart persistence, blocked script/popup/permission/unsafe-link attempts, PDF export, Markdown export, and Markdown import.
+All packages must prove package inspection, direct-file isolation, Preview, Edit, Find/Replace, formatting, save and backup, restart persistence, blocked script/popup/permission/unsafe-link attempts, PDF export, Markdown export, and Markdown import. After fuses and platform signing, the Forge parent captures a canonical application tree. The sidecar records the application-root mode, every descendant path and type, every symlink target, and every file size and SHA-256 digest. macOS permission bits are exact; Windows mode values are deliberately `null` because extraction does not preserve POSIX modes. Symlinks must resolve within the application and cannot be broken or cyclic.
+
+The build job uploads the compact compiler/native proof, canonical tree sidecar, compiler-emitted runtime assets and source maps, and packages together under an immutable artifact name containing both proof digests. The compact proof binds the target, sidecar name/size/digest, compiler assets, and canonical embedded compiler-proof carrier paths/sizes/digests. It is intentionally bounded rather than carrying the full Electron tree through an environment variable. After both makers finish, the source application must still match the captured tree, and a fresh job verifies the canonical proof bytes before it inspects or launches a candidate. Every mounted-DMG or extracted-ZIP application must then match the same tree byte for byte, type for type, symlink target for symlink target, and—on macOS—permission for permission. Timestamps, ownership, and extended attributes are intentionally excluded from this portable comparison.
+
+The fresh job also confirms the uploaded compiler output against the exact asset proof, including its source maps. The ASAR must contain the exact non-map Webpack runtime subset—including renderer HTML and JavaScript—and no source maps. Its only file outside `.webpack` is a byte-identical copy of the reviewed `package.json`, whose entry point must remain `.webpack/main`. Compiler-proof carriers inside the ASAR must use their content-derived canonical filenames and serialized bytes and must exactly match the carrier records in the external proof.
+
+Every package receipt records whether both application surfaces were display-visible. A locked macOS runner may instead record `screen-locked`, but only after the main process independently proves the native window is shown, not minimized, and its document view is enabled. Windows cannot use this exception, and a hidden native window never passes.
 
 ### macOS arm64 and x64
 
-The job separately opens the application mounted from the exact DMG and a freshly extracted application from the exact ZIP. It checks version, architecture, packaged project resources and licenses, the distinct Electron `LICENSE` and Chromium `LICENSES.chromium.html` runtime notices, Electron fuses, ad-hoc signature classification, exact-package launch, and the complete behavior suite. A result from a loose Forge package directory does not count.
+The job separately opens the application mounted from the exact DMG and a freshly extracted application from the exact ZIP. Both application trees must match the same post-package sidecar. The mounted DMG root may contain only `HTML Writer.app`, the expected `/Applications` link, `.DS_Store`, `.VolumeIcon.icns`, and `.background/dmg-background.tiff`, with the reviewed entry types. The job also checks version, architecture, packaged project resources and licenses, the distinct Electron `LICENSE` and Chromium `LICENSES.chromium.html` runtime notices, Electron fuses, ad-hoc signature classification, exact-package launch, and the complete behavior suite. A result from a loose Forge package directory does not count.
 
 The preview is ad-hoc signed, not Developer ID signed or notarized. Release notes and installation docs must say so plainly. Never advise users to disable Gatekeeper globally.
 
 ### Windows x64
 
-The job installs the exact Squirrel `Setup.exe` into an isolated runner profile, locates and launches the installed executable, verifies the Start Menu shortcut and its App User Model ID, completes the behavior suite, and exercises the real uninstaller. It requires removal of the application payload, package cache, shortcuts, and uninstall registration. The accepted Squirrel 2.0.1 terminal state is an absent install root or a root containing the required `.dead` tombstone and, optionally, the `Update.exe` executable that performed the uninstall; any other install-root entry blocks the release. The shortcut identity must equal the runtime identity `com.squirrel.HTMLWriter.HTML Writer`; a mismatch also blocks the installer.
-
-The job independently extracts and launches the exact portable ZIP and repeats package and behavior proof there. Passing the installer does not imply that the portable package passed, or vice versa.
+The job extracts the exact portable ZIP into an isolated runner directory, locates and launches the packaged x64 executable, checks version, architecture, packaged project resources and licenses, the distinct Electron and Chromium runtime notices, Electron fuses, unsigned signature classification, and the complete behavior suite. A result from a loose Forge package directory does not count.
 
 The preview is unsigned. SmartScreen may warn. Never advise users to disable SmartScreen globally.
 
 ## Cut the prerelease
 
-1. Merge the reviewed release pull request into protected `main`.
-2. Wait for that exact commit's complete `HTML Writer CI` push run to succeed.
-3. From a clean checkout of that commit, run:
+1. Confirm the reviewed release pull request was merged into private `main` during one-time setup and that the complete `HTML Writer CI` push run succeeded on that exact commit.
+2. From a clean checkout of that commit, run:
 
    ```sh
    npm ci
@@ -97,23 +100,30 @@ The preview is unsigned. SmartScreen may warn. Never advise users to disable Sma
    npm run release:preflight
    ```
 
-4. Compare the live repository settings with the ignored readiness receipt. Update its comparison timestamp and sanitized evidence hashes. Stop if `main`, `v*`, `release-preview`, workflow-token, or immutable-release protections have weakened.
-5. Create the protected annotated tag at the reviewed merge commit and push only that explicit tag:
+3. Compare the live repository settings with the ignored readiness receipt. Update its comparison timestamp and sanitized evidence hashes. Stop if `main`, `v*`, `release-preview`, workflow-token, or immutable-release protections have weakened.
+4. Create the protected annotated tag at the reviewed merge commit and push only that explicit tag:
 
    ```sh
    git tag -a v0.2.0-beta.1 REVIEWED_MAIN_COMMIT -m "HTML Writer 0.2.0-beta.1"
    git push origin refs/tags/v0.2.0-beta.1
    ```
 
-6. Watch `HTML Writer prerelease`. The candidate gate requires the tag commit to equal the current `main` head and to have an earlier successful `main` CI run.
-7. Review and approve the `release-preview` environment deployment only after the native receipts, aggregate job, and attestation job pass.
-8. Confirm the final job says the re-downloaded draft is valid. Automation intentionally stops there.
+   The release gate rejects lightweight tags. The tag ref must be an annotated
+   tag object that matches the push event exactly. Its independently peeled
+   commit must match protected `main`. Treat the candidate gate as a short
+   release freeze: do not advance `main` until it passes. The gate reads
+   protected `main` immediately before and after the successful-CI lookup and
+   rejects the candidate if either read differs from the peeled tag commit.
+
+5. Watch `HTML Writer prerelease`. The candidate gate requires the tag commit to equal the current `main` head and to have an earlier successful `main` CI run.
+6. Review and approve the `release-preview` environment deployment only after the native receipts, aggregate job, and attestation job pass.
+7. Confirm the final job says the re-downloaded draft is valid. Automation intentionally stops there.
 
 Do not create a tag until the current `main` commit is the reviewed release commit. Do not move or recreate a failed tag.
 
 ## Review the draft
 
-Download the complete draft into a new empty directory. There must be exactly the six binaries, three native receipts, aggregate receipt, CycloneDX SBOM, dependency inventory, and checksum file named by the release manifest and helpers.
+Download the complete draft into a new empty directory. There must be exactly the five binaries, three native receipts, aggregate receipt, CycloneDX SBOM, dependency inventory, and checksum file named by the release manifest and helpers.
 
 On macOS or Linux, verify every checksum:
 
@@ -121,7 +131,7 @@ On macOS or Linux, verify every checksum:
 shasum -a 256 -c SHA256SUMS.txt
 ```
 
-On Windows PowerShell, verify the six binaries against the values in `SHA256SUMS.txt`:
+On Windows PowerShell, verify the five binaries against the values in `SHA256SUMS.txt`:
 
 ```powershell
 Get-Content .\SHA256SUMS.txt | ForEach-Object {
@@ -135,7 +145,7 @@ Verify GitHub provenance for representative assets, then repeat for the full set
 
 ```sh
 gh attestation verify HTML-Writer-0.2.0-beta.1-macOS-arm64.dmg --repo sicxz/html-writer
-gh attestation verify HTML-Writer-0.2.0-beta.1-Windows-x64-Setup.exe --repo sicxz/html-writer
+gh attestation verify HTML-Writer-0.2.0-beta.1-Windows-x64-portable.zip --repo sicxz/html-writer
 ```
 
 Open every native receipt and confirm:
@@ -145,8 +155,9 @@ Open every native receipt and confirm:
 - there is one entry for each target artifact;
 - hashes and sizes match the downloaded files;
 - macOS says `ad-hoc` and Windows says `unsigned`;
-- every exact package says `passed` for smoke and lists the full behavior proof, including the distinct packaged Electron and Chromium runtime notices;
-- the Squirrel installer includes `squirrel-aumid` proof.
+- every package lists `native-tree`, meaning its exact extracted or mounted application matched the bound post-package tree;
+- every package records `nativeWindowVisible: true`, with display visibility either `visible` or, only for a locked macOS runner, `screen-locked`;
+- every exact package says `passed` for smoke and lists the full behavior proof, including the distinct packaged Electron and Chromium runtime notices.
 
 Review the release title and warnings. Confirm `prerelease=true`, `draft=true`, and that the release is not marked latest. Then publish manually as a prerelease with “Set as latest release” disabled.
 

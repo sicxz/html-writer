@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
 
+import { parse, type DefaultTreeAdapterTypes } from "parse5";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -8,6 +9,35 @@ import {
   buildDocumentModel,
   sanitizeIslandSubmission,
 } from "../src/main/document-model";
+
+function activeDeclarativeShadowRootModes(html: string): string[] {
+  const modes: string[] = [];
+  const pending: DefaultTreeAdapterTypes.Node[] = [parse(html)];
+
+  while (pending.length > 0) {
+    const node = pending.pop()!;
+    if (
+      "tagName" in node &&
+      node.namespaceURI === "http://www.w3.org/1999/xhtml" &&
+      node.tagName === "template"
+    ) {
+      const mode = node.attrs
+        .find((attribute) => attribute.name === "shadowrootmode")
+        ?.value.toLowerCase();
+      if (mode === "open" || mode === "closed") {
+        modes.push(mode);
+      }
+      if ("content" in node) {
+        pending.push(...node.content.childNodes);
+      }
+    }
+    if ("childNodes" in node) {
+      pending.push(...node.childNodes);
+    }
+  }
+
+  return modes;
+}
 
 describe("buildDocumentModel", () => {
   it("fails closed to read-only when the source is not valid UTF-8", () => {
@@ -177,6 +207,97 @@ describe("buildDocumentModel", () => {
     );
     expect(first.source).toBe(source);
     expect(first.source).not.toContain("data-hw-island");
+  });
+
+  it.each([
+    [
+      "unquoted open mode",
+      "<div><template shadowrootmode=open><button>Hidden control</button></template></div>",
+    ],
+    [
+      "mixed-case quoted closed mode",
+      '<section><TEMPLATE ShAdOwRoOtMoDe = "CLOSED"><input value="Hidden"></TEMPLATE></section>',
+    ],
+    [
+      "character-reference mode value",
+      "<article><template shadowrootmode='op&#101;n'><p>Hidden copy</p></template></article>",
+    ],
+  ])(
+    "fails closed and neutralizes declarative Shadow DOM for %s",
+    (_description, source) => {
+      const model = buildDocumentModel(source);
+
+      expect(model.readOnly).toBe(true);
+      expect(model.readOnlyReason).toMatch(/declarative Shadow DOM/i);
+      expect(model.islands).toEqual([]);
+      expect(model.source).toBe(source);
+      expect(model.instrumentedHtml).not.toBe(source);
+      expect(activeDeclarativeShadowRootModes(model.instrumentedHtml)).toEqual([]);
+    },
+  );
+
+  it("neutralizes nested declarative shadow roots, including discarded duplicate attributes", () => {
+    const source =
+      '<div><template shadowrootmode=open SHADOWROOTMODE=closed data-shell="outer">' +
+      '<section><template data-shell="inner" SHADOWROOTMODE="closed">' +
+      "<button>Hidden control</button></template></section></template></div>";
+
+    const model = buildDocumentModel(source);
+
+    expect(model.readOnly).toBe(true);
+    expect(model.readOnlyReason).toMatch(/declarative Shadow DOM/i);
+    expect(model.source).toBe(source);
+    expect(model.instrumentedHtml).toContain('<template data-shell="outer">');
+    expect(model.instrumentedHtml).toContain('<template data-shell="inner">');
+    expect(activeDeclarativeShadowRootModes(model.instrumentedHtml)).toEqual([]);
+  });
+
+  it("preserves the original UTF-8 bytes while neutralizing only the rendered copy", () => {
+    const source =
+      '\uFEFF<!doctype html><div><template shadowrootmode="open">Hidden</template></div>';
+    const bytes = Buffer.from(source, "utf8");
+
+    const model = buildDocumentModel(bytes);
+
+    expect(model.readOnly).toBe(true);
+    expect(Buffer.from(model.source, "utf8")).toEqual(bytes);
+    expect(model.instrumentedHtml).not.toBe(model.source);
+    expect(activeDeclarativeShadowRootModes(model.instrumentedHtml)).toEqual([]);
+  });
+
+  it("does not mistake comments, script data, or escaped visible text for Shadow DOM", () => {
+    const source =
+      '<script>const example = "<template shadowrootmode=open>";</script>' +
+      "<!-- <template shadowrootmode=closed> -->" +
+      "<p>&lt;template shadowrootmode='open'&gt; is documentation.</p>";
+
+    const model = buildDocumentModel(source);
+
+    expect(model.readOnly).toBe(false);
+    expect(model.readOnlyReason).toBeUndefined();
+    expect(model.islands).toHaveLength(1);
+    expect(model.source).toBe(source);
+    expect(model.instrumentedHtml).toContain(
+      '<script>const example = "<template shadowrootmode=open>";</script>',
+    );
+    expect(model.instrumentedHtml).toContain(
+      "<!-- <template shadowrootmode=closed> -->",
+    );
+    expect(activeDeclarativeShadowRootModes(model.instrumentedHtml)).toEqual([]);
+  });
+
+  it("leaves non-activating template attributes byte-for-byte unchanged", () => {
+    const source =
+      '<template shadowrootmode="manual" data-example="safe"><p>Inert</p></template>';
+
+    const model = buildDocumentModel(source);
+
+    expect(model.readOnly).toBe(false);
+    expect(model.readOnlyReason).toBeUndefined();
+    expect(model.islands).toEqual([]);
+    expect(model.source).toBe(source);
+    expect(model.instrumentedHtml).toBe(source);
+    expect(activeDeclarativeShadowRootModes(model.instrumentedHtml)).toEqual([]);
   });
 });
 
@@ -465,6 +586,163 @@ describe("sanitizeIslandSubmission", () => {
 
     expect(bulleted.replacement).toBe(
       '<ul class="steps"><li>First item</li><li>Second item</li></ul>',
+    );
+  });
+
+  it.each([
+    ["p", "ul"],
+    ["h3", "ol"],
+  ] as const)(
+    "permits the editor's single-item <%s>-to-<%s> conversion around locked descendants",
+    (originalTag, listTag) => {
+      const source =
+        `<${originalTag} class='title' data-root = "kept">Before ` +
+        `<span class='pill' style = "color:red">Label ` +
+        `<author-note data-tone = 'quiet'>note</author-note></span> ` +
+        `<img src='/hero.png' class="hero" style = "width:100%"> after</${originalTag}>`;
+      const model = buildDocumentModel(source);
+      const island = model.islands[0]!;
+      const contents = model.instrumentedHtml
+        .replace(/^<[^>]+>/u, "")
+        .replace(new RegExp(`</${originalTag}>$`, "u"), "")
+        .replace("Before ", "Updated ");
+      const submitted =
+        `<${listTag} data-hw-island="${island.id}" class="pasted" onclick="bad()">` +
+        `<li class="pasted" style="color:red" onclick="bad()">${contents}</li>` +
+        `</${listTag}>`;
+
+      const patch = sanitizeIslandSubmission(model, island.id, submitted);
+
+      expect(patch.replacement).toBe(
+        `<${listTag} class='title' data-root = "kept"><li>Updated ` +
+          `<span class='pill' style = "color:red">Label ` +
+          `<author-note data-tone = 'quiet'>note</author-note></span> ` +
+          `<img src='/hero.png' class="hero" style = "width:100%"> after</li></${listTag}>`,
+      );
+      expect(patch.replacement).not.toMatch(
+        /data-hw-|class="pasted"|onclick="bad\(\)"/u,
+      );
+    },
+  );
+
+  it("rejects multiple list-item wrappers around a converted block's source-owned nodes", () => {
+    const source =
+      '<p>Before <span class="source">locked</span> after</p>';
+    const model = buildDocumentModel(source);
+    const island = model.islands[0]!;
+    const sourceSpan = /<span\b[^>]*>locked<\/span>/u.exec(
+      model.instrumentedHtml,
+    )?.[0];
+    expect(sourceSpan).toBeTruthy();
+
+    expect(() =>
+      sanitizeIslandSubmission(
+        model,
+        island.id,
+        `<ul data-hw-island="${island.id}"><li>Before ${sourceSpan}</li>` +
+          "<li>after</li></ul>",
+      ),
+    ).toThrow(/list-item wrapper|wrapped|identity|structure/i);
+
+    expect(() =>
+      sanitizeIslandSubmission(
+        model,
+        island.id,
+        `<ul data-hw-island="${island.id}">Before ${sourceSpan} after</ul>`,
+      ),
+    ).toThrow(/list-item wrapper/i);
+  });
+
+  it("rejects a nested generated wrapper around converted source-owned nodes", () => {
+    const source =
+      '<p>Before <span class="source">locked</span> after</p>';
+    const model = buildDocumentModel(source);
+    const island = model.islands[0]!;
+    const contents = model.instrumentedHtml
+      .replace(/^<[^>]+>/u, "")
+      .replace(/<\/p>$/u, "");
+
+    expect(() =>
+      sanitizeIslandSubmission(
+        model,
+        island.id,
+        `<ol data-hw-island="${island.id}"><li><strong>${contents}</strong></li></ol>`,
+      ),
+    ).toThrow(/wrapped|identity|structure/i);
+  });
+
+  it("rejects reordered, duplicated, missing, or reparented source nodes in a converted list", () => {
+    const source =
+      `<p>First <span class="source">label <author-note data-kind="note">note</author-note></span>` +
+      ` middle <img src="/hero.png" class="hero"> last</p>`;
+    const model = buildDocumentModel(source);
+    const island = model.islands[0]!;
+    const span = /<span\b[^>]*>.*<\/span>/u.exec(model.instrumentedHtml)?.[0];
+    const custom = /<author-note\b[^>]*>note<\/author-note>/u.exec(
+      model.instrumentedHtml,
+    )?.[0];
+    const image = /<img\b[^>]*>/u.exec(model.instrumentedHtml)?.[0];
+    expect(span).toBeTruthy();
+    expect(custom).toBeTruthy();
+    expect(image).toBeTruthy();
+    const list = (contents: string) =>
+      `<ul data-hw-island="${island.id}"><li>${contents}</li></ul>`;
+
+    expect(() =>
+      sanitizeIslandSubmission(
+        model,
+        island.id,
+        list(`First ${image} middle ${span} last`),
+      ),
+    ).toThrow(/order|position|structure/i);
+
+    expect(() =>
+      sanitizeIslandSubmission(
+        model,
+        island.id,
+        list(`First ${span}${span} middle ${image} last`),
+      ),
+    ).toThrow(/duplicate|identity/i);
+
+    expect(() =>
+      sanitizeIslandSubmission(
+        model,
+        island.id,
+        list(`First ${span} middle last`),
+      ),
+    ).toThrow(/lost|preserve|identity/i);
+
+    const spanWithoutCustom = span!.replace(custom!, "");
+    expect(() =>
+      sanitizeIslandSubmission(
+        model,
+        island.id,
+        list(`First ${spanWithoutCustom}${custom} middle ${image} last`),
+      ),
+    ).toThrow(/parent|position|structure/i);
+  });
+
+  it("sanitizes generated list-wrapper attributes and hostile added markup", () => {
+    const source = '<p class="source-root">Keep <span class="source">this</span>.</p>';
+    const model = buildDocumentModel(source);
+    const island = model.islands[0]!;
+    const span = /<span\b[^>]*>this<\/span>/u.exec(model.instrumentedHtml)?.[0];
+    expect(span).toBeTruthy();
+
+    const patch = sanitizeIslandSubmission(
+      model,
+      island.id,
+      `<ul data-hw-island="${island.id}" class="pasted" style="color:red" onclick="bad()">` +
+        `<li class="pasted" style="background:url(javascript:bad)" onclick="bad()">` +
+        `<script>alert(1)</script>Keep ${span}` +
+        `<a href="javascript:alert(1)" onmouseover="bad()"> readable</a>.</li></ul>`,
+    );
+
+    expect(patch.replacement).toBe(
+      `<ul class="source-root"><li>Keep <span class="source">this</span> readable.</li></ul>`,
+    );
+    expect(patch.replacement).not.toMatch(
+      /data-hw-|pasted|style=|on\w+=|script|javascript:/iu,
     );
   });
 

@@ -1,11 +1,38 @@
 {
   "$schema": "./build-audit-exceptions.schema.json",
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "exceptions": [
     {
       "advisory": "GHSA-jmr9-qjv8-65gv",
       "package": "extract-zip",
-      "dependencyPath": "@electron/packager > extract-zip",
+      "dependencyPath": [
+        {
+          "name": "@electron-forge/shared-types",
+          "version": "7.11.2",
+          "selector": "^7.11.2",
+          "relationship": "devDependency"
+        },
+        {
+          "name": "@electron/packager",
+          "version": "18.4.4",
+          "selector": "^18.3.5",
+          "relationship": "dependency"
+        },
+        {
+          "name": "extract-zip",
+          "version": "2.0.1",
+          "selector": "^2.0.0",
+          "relationship": "dependency"
+        }
+      ],
+      "lockfileNode": "node_modules/extract-zip",
+      "lockfileFlags": {
+        "dev": true,
+        "optional": false,
+        "devOptional": false,
+        "peer": false
+      },
+      "lockfileGraphSha256": "1e4ce9f8c51506158c4449f33a5a624e7ceca8bc66cba002b55d1dcf3661dd93",
       "reachability": "Used only while packaging a pinned Electron distribution; HTML Writer never passes user archives to this dependency.",
       "compensatingControl": "The Electron version and npm graph are locked, Electron downloads are checksum-verified, and every native package is inspected and behavior-smoked before release.",
       "owner": "Travis Masingale",
@@ -15,7 +42,34 @@
     {
       "advisory": "GHSA-7pqw-9j4j-h8q3",
       "package": "extract-zip",
-      "dependencyPath": "@electron/packager > extract-zip",
+      "dependencyPath": [
+        {
+          "name": "@electron-forge/shared-types",
+          "version": "7.11.2",
+          "selector": "^7.11.2",
+          "relationship": "devDependency"
+        },
+        {
+          "name": "@electron/packager",
+          "version": "18.4.4",
+          "selector": "^18.3.5",
+          "relationship": "dependency"
+        },
+        {
+          "name": "extract-zip",
+          "version": "2.0.1",
+          "selector": "^2.0.0",
+          "relationship": "dependency"
+        }
+      ],
+      "lockfileNode": "node_modules/extract-zip",
+      "lockfileFlags": {
+        "dev": true,
+        "optional": false,
+        "devOptional": false,
+        "peer": false
+      },
+      "lockfileGraphSha256": "1e4ce9f8c51506158c4449f33a5a624e7ceca8bc66cba002b55d1dcf3661dd93",
       "reachability": "Used only while packaging a pinned Electron distribution; HTML Writer never passes user archives to this dependency.",
       "compensatingControl": "The Electron version and npm graph are locked, Electron downloads are checksum-verified, and every native package is inspected and behavior-smoked before release.",
       "owner": "Travis Masingale",
@@ -25,7 +79,40 @@
     {
       "advisory": "GHSA-w3rx-r6r6-pgpr",
       "package": "image-size",
-      "dependencyPath": "@electron-forge/maker-dmg > electron-installer-dmg > appdmg > image-size",
+      "dependencyPath": [
+        {
+          "name": "@electron-forge/maker-dmg",
+          "version": "7.11.2",
+          "selector": "^7.11.2",
+          "relationship": "devDependency"
+        },
+        {
+          "name": "electron-installer-dmg",
+          "version": "5.0.1",
+          "selector": "^5.0.1",
+          "relationship": "optionalDependency"
+        },
+        {
+          "name": "appdmg",
+          "version": "0.6.6",
+          "selector": "^0.6.4",
+          "relationship": "optionalDependency"
+        },
+        {
+          "name": "image-size",
+          "version": "0.7.5",
+          "selector": "^0.7.4",
+          "relationship": "dependency"
+        }
+      ],
+      "lockfileNode": "node_modules/image-size",
+      "lockfileFlags": {
+        "dev": true,
+        "optional": true,
+        "devOptional": false,
+        "peer": false
+      },
+      "lockfileGraphSha256": "84fbfb365856b53ce8e7980fa521e6d3e5f6e040c223e4770fbee14a43457516",
       "reachability": "The DMG maker reads only reviewed, checked-in PNG and ICNS brand assets; it does not inspect user-selected files.",
       "compensatingControl": "Brand assets are integrity-checked before packaging, DMG generation runs on an ephemeral native runner, and final artifacts are inspected before publication.",
       "owner": "Travis Masingale",
@@ -35,7 +122,40 @@
     {
       "advisory": "GHSA-5p2g-fcmc-qvqq",
       "package": "image-size",
-      "dependencyPath": "@electron-forge/maker-dmg > electron-installer-dmg > appdmg > image-size",
+      "dependencyPath": [
+        {
+          "name": "@electron-forge/maker-dmg",
+          "version": "7.11.2",
+          "selector": "^7.11.2",
+          "relationship": "devDependency"
+        },
+        {
+          "name": "electron-installer-dmg",
+          "version": "5.0.1",
+          "selector": "^5.0.1",
+          "relationship": "optionalDependency"
+        },
+        {
+          "name": "appdmg",
+          "version": "0.6.6",
+          "selector": "^0.6.4",
+          "relationship": "optionalDependency"
+        },
+        {
+          "name": "image-size",
+          "version": "0.7.5",
+          "selector": "^0.7.4",
+          "relationship": "dependency"
+        }
+      ],
+      "lockfileNode": "node_modules/image-size",
+      "lockfileFlags": {
+        "dev": true,
+        "optional": true,
+        "devOptional": false,
+        "peer": false
+      },
+      "lockfileGraphSha256": "84fbfb365856b53ce8e7980fa521e6d3e5f6e040c223e4770fbee14a43457516",
       "reachability": "The DMG maker reads only reviewed, checked-in PNG and ICNS brand assets; it does not inspect user-selected files.",
       "compensatingControl": "Brand assets are integrity-checked before packaging, DMG generation runs on an ephemeral native runner, and final artifacts are inspected before publication.",
       "owner": "Travis Masingale",

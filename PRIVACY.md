@@ -11,13 +11,23 @@ server that receives your documents.
 HTML Writer reads files and folders you select. It writes edited documents,
 exports, converted assets, and PDFs only when you choose a destination or
 confirm a save. Before replacing an existing document, it keeps up to ten
-pre-save copies in a `.html-writer-backups` directory beside that document.
+pre-save copies under
+`<workspace>/.html-writer-backups/<relative-document-path>/`. For a direct-file
+workspace, the selected file's parent directory is the workspace.
 
-The app also stores the following in Electron's per-user application-data
-directory on your computer:
+The app intentionally stores the following in Electron's per-user
+application-data directory on your computer:
 
 - recent file and workspace paths in `preferences.json`; and
 - custom template packs under `templates/`.
+
+Electron and Chromium can also create ordinary local runtime/profile state in
+that directory, including preference and local-state files, caches, networking
+state, and browser-storage databases. Some of those files may be empty or may
+contain only runtime bookkeeping. HTML Writer does not use them for an account,
+telemetry, advertising, or cloud synchronization. Its untrusted-document
+session is non-persistent and has its request cache disabled, but the desktop
+runtime can still maintain unrelated shell and GPU cache files on the computer.
 
 These files stay local as far as HTML Writer is concerned. If you select a
 folder managed by iCloud, OneDrive, Dropbox, another sync service, backup
@@ -49,13 +59,15 @@ does not currently offer a per-document offline toggle.
 You control the documents, exports, asset folders, and `.html-writer-backups`
 directories in your filesystem and can delete them with your operating-system
 tools. Recent paths and custom templates can be removed by deleting HTML
-Writer's application-data directory after quitting the app. HTML Writer does
-not currently provide an in-app clear-all-data command.
+Writer's application-data directory after quitting the app:
 
-On Windows, uninstalling the Setup build may leave Squirrel's small
-`%LOCALAPPDATA%\HTMLWriter` directory containing `Update.exe` and a `.dead`
-tombstone. After HTML Writer and its installer have exited, you can remove that
-directory with your normal filesystem tools if it remains.
+- macOS: `~/Library/Application Support/HTML Writer/`
+- Windows: `%APPDATA%\HTML Writer\`
+
+Deleting that directory clears HTML Writer's preferences, installed custom
+templates, and Electron/Chromium runtime profile state; it does not delete
+documents, exports, or sibling backup folders. HTML Writer does not currently
+provide an in-app clear-all-data command.
 
 Privacy-sensitive bugs should be reported privately using
 [SECURITY.md](SECURITY.md). Update this document whenever storage, networking,

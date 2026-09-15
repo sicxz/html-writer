@@ -4,7 +4,7 @@ import { rules } from './webpack.rules';
 
 const mainConfig: Configuration = {
   entry: {
-    index: './src/main-entry.ts',
+    index: './src/main.ts',
     conversionWorker: './src/conversion-worker.ts',
   },
   module: {

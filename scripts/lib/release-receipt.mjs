@@ -1,19 +1,20 @@
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { lstat } from "node:fs/promises";
+import { lstat, open } from "node:fs/promises";
 import path from "node:path";
 
+import { sameFileIdentity } from "./file-identity.mjs";
 import { getReleaseTarget } from "./release-manifest.mjs";
 import { COMPLETED_SMOKE_BEHAVIORS } from "./smoke-result.mjs";
 
 export const NATIVE_RECEIPT_SCHEMA =
-  "https://raw.githubusercontent.com/sicxz/html-writer/main/config/native-release-receipt.schema.json";
+  "https://raw.githubusercontent.com/sicxz/html-writer/v0.2.0-beta.1/config/native-release-receipt.schema.json";
 
 export const REQUIRED_SMOKE_BEHAVIORS = COMPLETED_SMOKE_BEHAVIORS;
 
 export const REQUIRED_PACKAGE_VERIFICATIONS = Object.freeze([
   "artifact-digest",
   "canonical-name",
+  "native-tree",
   "architecture",
   "version",
   "resources",
@@ -23,15 +24,6 @@ export const REQUIRED_PACKAGE_VERIFICATIONS = Object.freeze([
   "signature-class",
   "exact-package-launch",
   "behavior-suite",
-]);
-
-export const REQUIRED_SQUIRREL_PACKAGE_VERIFICATIONS = Object.freeze([
-  "installer-signature-class",
-  "squirrel-installed",
-  "start-menu-shortcut",
-  "desktop-shortcut",
-  "squirrel-aumid",
-  "squirrel-uninstalled",
 ]);
 
 const REQUIRED_ARCHIVE_PACKAGE_VERIFICATIONS = Object.freeze([
@@ -49,14 +41,13 @@ export function requiredPackageVerificationResults(target, artifact) {
   const kindSpecific =
     artifact.kind === "dmg"
       ? REQUIRED_DMG_PACKAGE_VERIFICATIONS
-      : artifact.kind === "squirrel"
-        ? REQUIRED_SQUIRREL_PACKAGE_VERIFICATIONS
-        : artifact.kind === "zip"
-          ? [
-              ...REQUIRED_ARCHIVE_PACKAGE_VERIFICATIONS,
-              ...(target.platform === "darwin" ? ["application-id"] : []),
-            ]
-          : [];
+      : artifact.kind === "zip"
+        ? [
+            ...REQUIRED_ARCHIVE_PACKAGE_VERIFICATIONS,
+            ...(target.platform === "darwin" ? ["application-id"] : []),
+          ]
+        : undefined;
+  assert(kindSpecific, `unsupported package kind ${artifact.kind}.`);
   return [...REQUIRED_PACKAGE_VERIFICATIONS, ...kindSpecific];
 }
 
@@ -65,6 +56,8 @@ const digestPattern = /^[a-f0-9]{64}$/;
 const positiveIntegerString = /^[1-9][0-9]*$/;
 const exactVersionPattern =
   /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+const canonicalReceiptDateTimePattern =
+  /^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z$/;
 
 function assert(condition, message) {
   if (!condition) {
@@ -74,6 +67,27 @@ function assert(condition, message) {
 
 function isObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+export function isCanonicalReceiptDateTime(value) {
+  if (
+    typeof value !== "string" ||
+    !canonicalReceiptDateTimePattern.test(value)
+  ) {
+    return false;
+  }
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString() === value;
+}
+
+function assertExactKeys(value, expectedKeys, label) {
+  assert(isObject(value), `${label} must be an object.`);
+  const actual = Object.keys(value).sort();
+  const expected = [...expectedKeys].sort();
+  assert(
+    JSON.stringify(actual) === JSON.stringify(expected),
+    `${label} must contain exactly ${expected.join(", ")}.`,
+  );
 }
 
 function validateUniqueStrings(value, label) {
@@ -86,8 +100,33 @@ function validateUniqueStrings(value, label) {
   return value;
 }
 
+function validateVisibilityEvidence(value, target, label) {
+  assertExactKeys(
+    value,
+    ["displayVisibility", "nativeWindowVisible"],
+    `${label} visibility evidence`,
+  );
+  assert(
+    value.nativeWindowVisible === true,
+    `${label} native window must be visible.`,
+  );
+  const allowedDisplayVisibility =
+    target.platform === "darwin"
+      ? ["visible", "screen-locked"]
+      : ["visible"];
+  assert(
+    allowedDisplayVisibility.includes(value.displayVisibility),
+    `${label} display visibility is invalid for ${target.id}.`,
+  );
+  return value;
+}
+
 function expectedSigningClass(target) {
   return target.platform === "darwin" ? "ad-hoc" : "unsigned";
+}
+
+function expectedRunnerOs(target) {
+  return target.platform === "darwin" ? "macOS" : "Windows";
 }
 
 export function nativeReceiptFileName(manifest, targetId) {
@@ -95,22 +134,52 @@ export function nativeReceiptFileName(manifest, targetId) {
   return `${manifest.product.artifactBaseName}-${manifest.product.version}-${targetId}-receipt.json`;
 }
 
-export async function hashFile(filePath) {
-  const details = await lstat(filePath);
-  if (!details.isFile() || details.isSymbolicLink()) {
+export async function hashFile(filePath, { openFile = open } = {}) {
+  const beforeOpen = await lstat(filePath, { bigint: true });
+  if (!beforeOpen.isFile() || beforeOpen.isSymbolicLink()) {
     throw new Error(`Release input must be a regular file: ${filePath}`);
   }
-  if (details.size < 1) {
+  if (beforeOpen.size < 1n) {
     throw new Error(`Release input is empty: ${filePath}`);
   }
-  const digest = createHash("sha256");
-  await new Promise((resolve, reject) => {
-    const input = createReadStream(filePath);
-    input.once("error", reject);
-    input.on("data", (chunk) => digest.update(chunk));
-    input.once("end", resolve);
-  });
-  return { sha256: digest.digest("hex"), sizeBytes: details.size };
+  if (beforeOpen.size > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new Error(`Release input is too large: ${filePath}`);
+  }
+
+  const inputFile = await openFile(filePath, "r");
+  try {
+    const opened = await inputFile.stat({ bigint: true });
+    const afterOpen = await lstat(filePath, { bigint: true });
+    if (
+      !sameFileIdentity(beforeOpen, opened) ||
+      !sameFileIdentity(opened, afterOpen)
+    ) {
+      throw new Error(`Release input changed while being hashed: ${filePath}`);
+    }
+
+    const digest = createHash("sha256");
+    await new Promise((resolve, reject) => {
+      const input = inputFile.createReadStream({ autoClose: false });
+      input.once("error", reject);
+      input.on("data", (chunk) => digest.update(chunk));
+      input.once("end", resolve);
+    });
+
+    const afterRead = await inputFile.stat({ bigint: true });
+    const afterReadPath = await lstat(filePath, { bigint: true });
+    if (
+      !sameFileIdentity(opened, afterRead) ||
+      !sameFileIdentity(afterRead, afterReadPath)
+    ) {
+      throw new Error(`Release input changed while being hashed: ${filePath}`);
+    }
+    return {
+      sha256: digest.digest("hex"),
+      sizeBytes: Number(opened.size),
+    };
+  } finally {
+    await inputFile.close();
+  }
 }
 
 export function validatePackagedSmokeResult(smokeResult, manifest, targetId) {
@@ -171,6 +240,11 @@ export function validatePackagedSmokeResult(smokeResult, manifest, targetId) {
       packageResult.smokeStatus === "passed",
       `packaged smoke did not pass ${artifact.fileName}.`,
     );
+    validateVisibilityEvidence(
+      packageResult.visibilityEvidence,
+      target,
+      `packaged smoke package ${artifact.fileName}`,
+    );
     const results = validateUniqueStrings(
       packageResult.verificationResults,
       `${artifact.fileName} verificationResults`,
@@ -188,20 +262,20 @@ export function validatePackagedSmokeResult(smokeResult, manifest, targetId) {
 }
 
 export function validateNativeReleaseReceipt(receipt, manifest, options = {}) {
-  assert(isObject(receipt), "document must be an object.");
+  assertExactKeys(receipt, ["$schema", "schemaVersion", "product", "source", "target", "build", "smoke", "artifacts", "createdAt"], "document");
   assert(receipt.$schema === NATIVE_RECEIPT_SCHEMA, "$schema is not canonical.");
   assert(receipt.schemaVersion === 1, "schemaVersion must be 1.");
-  assert(isObject(receipt.product), "product must be an object.");
+  assertExactKeys(receipt.product, ["name", "version", "applicationId"], "product");
   assert(receipt.product.name === manifest.product.name, "product name differs from the manifest.");
   assert(receipt.product.version === manifest.product.version, "version differs from the manifest.");
   assert(receipt.product.applicationId === manifest.product.applicationId, "application ID differs from the manifest.");
-  assert(isObject(receipt.source), "source must be an object.");
+  assertExactKeys(receipt.source, ["commit"], "source");
   assert(shaPattern.test(receipt.source.commit), "source commit must be a full hexadecimal SHA.");
   if (options.commit) {
     assert(receipt.source.commit === options.commit, "source commit does not match.");
   }
 
-  assert(isObject(receipt.target), "target must be an object.");
+  assertExactKeys(receipt.target, ["id", "platform", "arch", "signingClass"], "target");
   const target = getReleaseTarget(manifest, receipt.target.id);
   if (options.targetId) {
     assert(receipt.target.id === options.targetId, "target ID does not match.");
@@ -211,19 +285,27 @@ export function validateNativeReleaseReceipt(receipt, manifest, options = {}) {
   assert(receipt.target.arch === target.arch, "target architecture differs from the manifest.");
   assert(receipt.target.signingClass === signingClass, "target signing class is invalid.");
 
-  assert(isObject(receipt.build), "build must be an object.");
+  assertExactKeys(receipt.build, ["repository", "workflowRunId", "workflowRunAttempt", "runnerOs", "nodeVersion", "electronVersion", "electronForgeVersion"], "build");
   assert(/^[^/]+\/[^/]+$/.test(receipt.build.repository), "build repository is invalid.");
-  assert(positiveIntegerString.test(receipt.build.workflowRunId), "workflow run ID is invalid.");
+  assert(
+    typeof receipt.build.workflowRunId === "string" &&
+      positiveIntegerString.test(receipt.build.workflowRunId),
+    "workflow run ID is invalid.",
+  );
+  if (options.workflowRunId !== undefined) {
+    assert(receipt.build.workflowRunId === String(options.workflowRunId), "workflow run ID does not match.");
+  }
   assert(Number.isInteger(receipt.build.workflowRunAttempt) && receipt.build.workflowRunAttempt > 0, "workflow attempt is invalid.");
   for (const key of ["runnerOs", "nodeVersion", "electronVersion", "electronForgeVersion"]) {
     assert(typeof receipt.build[key] === "string" && receipt.build[key].length > 0, `build ${key} is required.`);
   }
+  assert(receipt.build.runnerOs === expectedRunnerOs(target), "runner OS does not match the target.");
   assert(
     exactVersionPattern.test(receipt.build.electronForgeVersion),
     "build electronForgeVersion must be an exact version.",
   );
 
-  assert(isObject(receipt.smoke), "smoke must be an object.");
+  assertExactKeys(receipt.smoke, ["status", "completedBehaviors"], "smoke");
   assert(receipt.smoke.status === "passed", "smoke status must be passed.");
   const completedBehaviors = validateUniqueStrings(receipt.smoke.completedBehaviors, "smoke completedBehaviors");
   for (const behavior of REQUIRED_SMOKE_BEHAVIORS) {
@@ -235,14 +317,27 @@ export function validateNativeReleaseReceipt(receipt, manifest, options = {}) {
   );
 
   assert(Array.isArray(receipt.artifacts) && receipt.artifacts.length === target.artifacts.length, "artifacts must match the target manifest.");
+  const expectedArtifactKinds =
+    target.platform === "darwin" ? ["dmg", "zip"] : ["zip"];
+  assert(
+    receipt.artifacts.every(
+      (artifact, index) => artifact?.kind === expectedArtifactKinds[index],
+    ),
+    `artifacts for ${target.id} must use canonical order ${expectedArtifactKinds.join(", ")}.`,
+  );
   const artifactReceipts = new Map();
   for (const artifact of receipt.artifacts) {
-    assert(isObject(artifact), "artifact receipt must be an object.");
+    assertExactKeys(artifact, ["kind", "fileName", "sha256", "sizeBytes", "signingClass", "smokeStatus", "visibilityEvidence", "verificationResults"], "artifact receipt");
     assert(typeof artifact.fileName === "string" && !artifactReceipts.has(artifact.fileName), "artifact names must be present and unique.");
     assert(digestPattern.test(artifact.sha256), `${artifact.fileName} has an invalid SHA-256 digest.`);
     assert(Number.isSafeInteger(artifact.sizeBytes) && artifact.sizeBytes > 0, `${artifact.fileName} has an invalid size.`);
     assert(artifact.signingClass === signingClass, `${artifact.fileName} has an invalid signing class.`);
     assert(artifact.smokeStatus === "passed", `${artifact.fileName} did not pass smoke.`);
+    validateVisibilityEvidence(
+      artifact.visibilityEvidence,
+      target,
+      `artifact ${artifact.fileName}`,
+    );
     const results = validateUniqueStrings(artifact.verificationResults, `${artifact.fileName} verificationResults`);
     for (const result of REQUIRED_PACKAGE_VERIFICATIONS) {
       assert(results.includes(result), `${artifact.fileName} omitted ${result}.`);
@@ -265,7 +360,10 @@ export function validateNativeReleaseReceipt(receipt, manifest, options = {}) {
       `${artifact.fileName} contains an unexpected verification result.`,
     );
   }
-  assert(!Number.isNaN(Date.parse(receipt.createdAt)), "createdAt must be an ISO date-time.");
+  assert(
+    isCanonicalReceiptDateTime(receipt.createdAt),
+    "createdAt must be a canonical UTC ISO date-time.",
+  );
   return receipt;
 }
 
@@ -305,6 +403,10 @@ export async function createNativeReleaseReceipt({
       ...facts,
       signingClass,
       smokeStatus: smokePackage.smokeStatus,
+      visibilityEvidence: {
+        displayVisibility: smokePackage.visibilityEvidence.displayVisibility,
+        nativeWindowVisible: smokePackage.visibilityEvidence.nativeWindowVisible,
+      },
       verificationResults: [...smokePackage.verificationResults],
     });
   }
@@ -347,10 +449,12 @@ export async function verifyNativeReceiptArtifacts({
   manifest,
   artifactPaths,
   commit,
+  workflowRunId,
 }) {
   validateNativeReleaseReceipt(receipt, manifest, {
     commit,
     targetId: receipt.target.id,
+    workflowRunId,
   });
   const pathsByName = new Map(
     artifactPaths.map((filePath) => [path.basename(filePath), filePath]),

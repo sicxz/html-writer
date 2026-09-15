@@ -50,7 +50,6 @@ body:
       options:
         - macOS DMG
         - macOS ZIP
-        - Windows installer
         - Windows portable ZIP
         - Development checkout
         - Other

@@ -41,7 +41,12 @@
           <span id="document-kind" class="sr-only">HTML</span>
           <span id="document-revision" class="sr-only">Revision unavailable</span>
           <span id="document-state" class="state-label" data-state="idle">No document</span>
-          <div class="segmented-control" aria-label="Document mode">
+          <div
+            id="mode-control"
+            class="segmented-control"
+            aria-label="Document mode"
+            aria-busy="false"
+          >
             <button id="edit-mode-button" type="button" aria-pressed="false" disabled>
               Edit
             </button>
@@ -206,11 +211,12 @@
               <span class="toolbar-glyph toolbar-glyph-underline" aria-hidden="true">U</span>
             </button>
             <button
+              id="link-format-button"
               type="button"
               data-command="link"
-              aria-label="Link"
-              aria-pressed="false"
-              title="Link"
+              aria-label="Add link"
+              aria-haspopup="dialog"
+              title="Add link"
               data-shortcut-key="K"
             >
               <svg viewBox="0 0 20 20" aria-hidden="true">
@@ -273,6 +279,54 @@
               </svg>
             </button>
           </div>
+
+          <section
+            id="workspace-warning-banner"
+            class="workspace-warning-banner"
+            role="region"
+            aria-labelledby="workspace-warning-title"
+            tabindex="0"
+            hidden
+          >
+            <div class="workspace-warning-heading">
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M10 3.5 17 16.5H3L10 3.5Z"></path>
+                <path d="M10 7.5v4.25M10 14.25h.01"></path>
+              </svg>
+              <strong id="workspace-warning-title">Workspace warnings</strong>
+              <span id="workspace-warning-count"></span>
+            </div>
+            <ul id="workspace-warning-list"></ul>
+          </section>
+
+          <section
+            id="document-conflict-banner"
+            class="document-conflict-banner"
+            role="region"
+            aria-labelledby="document-conflict-title"
+            hidden
+          >
+            <div class="document-conflict-copy">
+              <strong id="document-conflict-title">This file changed outside HTML Writer.</strong>
+              <span>Your edits are still here. Keep them in a copy, or reload the version on disk.</span>
+            </div>
+            <div class="document-conflict-actions">
+              <button
+                id="save-conflict-copy-button"
+                class="button button-compact"
+                type="button"
+              >
+                Save a Copy…
+              </button>
+              <button
+                id="discard-conflict-button"
+                class="button button-danger-quiet button-compact"
+                type="button"
+              >
+                Discard My Changes and Reload
+              </button>
+            </div>
+          </section>
 
           <section
             id="find-panel"

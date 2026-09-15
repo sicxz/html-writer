@@ -17,9 +17,13 @@ following [SECURITY.md](SECURITY.md), not through a public issue.
 
 By participating, you agree to follow [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
+Unless you explicitly state otherwise, a contribution intentionally submitted
+for inclusion in HTML Writer is provided under the project's [MIT License](LICENSE).
+Only submit work that you have the right to contribute under those terms.
+
 ## Development setup
 
-You need Node.js 22 or newer and the npm version declared in `package.json`.
+You need Node.js 22.12 or newer and the npm version declared in `package.json`.
 Clone the repository and install exactly what the lockfile specifies:
 
 ```sh
@@ -34,12 +38,14 @@ npm run check
 npm run assets:verify
 npm run audit:production
 npm run audit:build
+npm run release:preflight
 ```
 
-`npm run make` builds for the current host operating system. Native packages
-must be built and smoked on the platform they claim to support. A macOS build
-is not evidence that Windows works, and package creation alone is not evidence
-that the application works.
+`npm run make` builds only for the current host operating system. A release
+candidate must also pass the proof-bound packaged smoke described in the
+[README](README.md#build-from-source) on the platform and CPU architecture it
+claims to support. A macOS build is not evidence that Windows works, and
+package creation alone is not evidence that the application works.
 
 ## Non-negotiable safety rules
 

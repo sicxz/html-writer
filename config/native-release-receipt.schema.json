@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/sicxz/html-writer/main/config/native-release-receipt.schema.json",
+  "$id": "https://raw.githubusercontent.com/sicxz/html-writer/v0.2.0-beta.1/config/native-release-receipt.schema.json",
   "title": "HTML Writer native release receipt",
   "$defs": {
     "behaviorId": {
@@ -33,10 +33,11 @@
         "sizeBytes",
         "signingClass",
         "smokeStatus",
+        "visibilityEvidence",
         "verificationResults"
       ],
       "properties": {
-        "kind": { "enum": ["dmg", "zip", "squirrel"] },
+        "kind": { "enum": ["dmg", "zip"] },
         "fileName": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]+$"
@@ -45,6 +46,17 @@
         "sizeBytes": { "type": "integer", "minimum": 1 },
         "signingClass": { "enum": ["ad-hoc", "unsigned"] },
         "smokeStatus": { "const": "passed" },
+        "visibilityEvidence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["displayVisibility", "nativeWindowVisible"],
+          "properties": {
+            "displayVisibility": {
+              "enum": ["visible", "screen-locked"]
+            },
+            "nativeWindowVisible": { "const": true }
+          }
+        },
         "verificationResults": {
           "type": "array",
           "uniqueItems": true,
@@ -60,12 +72,13 @@
             "kind": { "const": "dmg" },
             "signingClass": { "const": "ad-hoc" },
             "verificationResults": {
-              "minItems": 14,
-              "maxItems": 14,
+              "minItems": 15,
+              "maxItems": 15,
               "items": {
                 "enum": [
                   "artifact-digest",
                   "canonical-name",
+                  "native-tree",
                   "architecture",
                   "version",
                   "application-id",
@@ -93,12 +106,13 @@
             "kind": { "const": "zip" },
             "signingClass": { "const": "ad-hoc" },
             "verificationResults": {
-              "minItems": 14,
-              "maxItems": 14,
+              "minItems": 15,
+              "maxItems": 15,
               "items": {
                 "enum": [
                   "artifact-digest",
                   "canonical-name",
+                  "native-tree",
                   "architecture",
                   "version",
                   "application-id",
@@ -125,13 +139,19 @@
           "properties": {
             "kind": { "const": "zip" },
             "signingClass": { "const": "unsigned" },
+            "visibilityEvidence": {
+              "properties": {
+                "displayVisibility": { "const": "visible" }
+              }
+            },
             "verificationResults": {
-              "minItems": 13,
-              "maxItems": 13,
+              "minItems": 14,
+              "maxItems": 14,
               "items": {
                 "enum": [
                   "artifact-digest",
                   "canonical-name",
+                  "native-tree",
                   "architecture",
                   "version",
                   "resources",
@@ -141,42 +161,6 @@
                   "signature-class",
                   "archive-metadata",
                   "zip-extraction",
-                  "exact-package-launch",
-                  "behavior-suite"
-                ]
-              }
-            }
-          }
-        }
-      ]
-    },
-    "squirrelArtifact": {
-      "allOf": [
-        { "$ref": "#/$defs/artifactBase" },
-        {
-          "properties": {
-            "kind": { "const": "squirrel" },
-            "signingClass": { "const": "unsigned" },
-            "verificationResults": {
-              "minItems": 17,
-              "maxItems": 17,
-              "items": {
-                "enum": [
-                  "artifact-digest",
-                  "canonical-name",
-                  "architecture",
-                  "version",
-                  "resources",
-                  "licenses",
-                  "runtime-notices",
-                  "fuses",
-                  "signature-class",
-                  "installer-signature-class",
-                  "squirrel-installed",
-                  "start-menu-shortcut",
-                  "desktop-shortcut",
-                  "squirrel-aumid",
-                  "squirrel-uninstalled",
                   "exact-package-launch",
                   "behavior-suite"
                 ]
@@ -202,7 +186,7 @@
   ],
   "properties": {
     "$schema": {
-      "const": "https://raw.githubusercontent.com/sicxz/html-writer/main/config/native-release-receipt.schema.json"
+      "const": "https://raw.githubusercontent.com/sicxz/html-writer/v0.2.0-beta.1/config/native-release-receipt.schema.json"
     },
     "schemaVersion": { "const": 1 },
     "product": {
@@ -210,9 +194,9 @@
       "additionalProperties": false,
       "required": ["name", "version", "applicationId"],
       "properties": {
-        "name": { "type": "string", "minLength": 1 },
-        "version": { "type": "string", "minLength": 1 },
-        "applicationId": { "type": "string", "minLength": 1 }
+        "name": { "const": "HTML Writer" },
+        "version": { "const": "0.2.0-beta.1" },
+        "applicationId": { "const": "io.github.sicxz.htmlwriter" }
       }
     },
     "source": {
@@ -281,7 +265,7 @@
         "electronVersion": { "type": "string", "minLength": 1 },
         "electronForgeVersion": {
           "type": "string",
-          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?$"
+          "pattern": "^(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
         }
       }
     },
@@ -302,18 +286,21 @@
     },
     "artifacts": {
       "type": "array",
-      "minItems": 2,
+      "minItems": 1,
       "maxItems": 2,
       "items": {
         "oneOf": [
           { "$ref": "#/$defs/dmgArtifact" },
           { "$ref": "#/$defs/macZipArtifact" },
-          { "$ref": "#/$defs/windowsZipArtifact" },
-          { "$ref": "#/$defs/squirrelArtifact" }
+          { "$ref": "#/$defs/windowsZipArtifact" }
         ]
       }
     },
-    "createdAt": { "type": "string", "format": "date-time" }
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+    }
   },
   "allOf": [
     {
@@ -321,7 +308,7 @@
         "properties": {
           "target": {
             "properties": {
-              "id": { "enum": ["darwin-arm64", "darwin-x64"] }
+              "id": { "const": "darwin-arm64" }
             },
             "required": ["id"]
           }
@@ -330,10 +317,96 @@
       },
       "then": {
         "properties": {
+          "build": {
+            "properties": {
+              "runnerOs": { "const": "macOS" }
+            },
+            "required": ["runnerOs"]
+          },
           "artifacts": {
+            "minItems": 2,
+            "maxItems": 2,
             "prefixItems": [
-              { "$ref": "#/$defs/dmgArtifact" },
-              { "$ref": "#/$defs/macZipArtifact" }
+              {
+                "allOf": [
+                  { "$ref": "#/$defs/dmgArtifact" },
+                  {
+                    "properties": {
+                      "fileName": {
+                        "const": "HTML-Writer-0.2.0-beta.1-macOS-arm64.dmg"
+                      }
+                    },
+                    "required": ["fileName"]
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  { "$ref": "#/$defs/macZipArtifact" },
+                  {
+                    "properties": {
+                      "fileName": {
+                        "const": "HTML-Writer-0.2.0-beta.1-macOS-arm64.zip"
+                      }
+                    },
+                    "required": ["fileName"]
+                  }
+                ]
+              }
+            ],
+            "items": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "target": {
+            "properties": { "id": { "const": "darwin-x64" } },
+            "required": ["id"]
+          }
+        },
+        "required": ["target"]
+      },
+      "then": {
+        "properties": {
+          "build": {
+            "properties": {
+              "runnerOs": { "const": "macOS" }
+            },
+            "required": ["runnerOs"]
+          },
+          "artifacts": {
+            "minItems": 2,
+            "maxItems": 2,
+            "prefixItems": [
+              {
+                "allOf": [
+                  { "$ref": "#/$defs/dmgArtifact" },
+                  {
+                    "properties": {
+                      "fileName": {
+                        "const": "HTML-Writer-0.2.0-beta.1-macOS-x64.dmg"
+                      }
+                    },
+                    "required": ["fileName"]
+                  }
+                ]
+              },
+              {
+                "allOf": [
+                  { "$ref": "#/$defs/macZipArtifact" },
+                  {
+                    "properties": {
+                      "fileName": {
+                        "const": "HTML-Writer-0.2.0-beta.1-macOS-x64.zip"
+                      }
+                    },
+                    "required": ["fileName"]
+                  }
+                ]
+              }
             ],
             "items": false
           }
@@ -352,10 +425,29 @@
       },
       "then": {
         "properties": {
+          "build": {
+            "properties": {
+              "runnerOs": { "const": "Windows" }
+            },
+            "required": ["runnerOs"]
+          },
           "artifacts": {
+            "minItems": 1,
+            "maxItems": 1,
             "prefixItems": [
-              { "$ref": "#/$defs/squirrelArtifact" },
-              { "$ref": "#/$defs/windowsZipArtifact" }
+              {
+                "allOf": [
+                  { "$ref": "#/$defs/windowsZipArtifact" },
+                  {
+                    "properties": {
+                      "fileName": {
+                        "const": "HTML-Writer-0.2.0-beta.1-Windows-x64-portable.zip"
+                      }
+                    },
+                    "required": ["fileName"]
+                  }
+                ]
+              }
             ],
             "items": false
           }

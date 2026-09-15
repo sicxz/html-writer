@@ -2,7 +2,10 @@ import { randomUUID } from "node:crypto";
 import { copyFile, mkdir, open, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 
-import { getReleaseTarget } from "./release-manifest.mjs";
+import {
+  getReleaseTarget,
+  isSafeRelativePath,
+} from "./release-manifest.mjs";
 
 export function containsForbiddenArchivePath(entry) {
   const normalized = String(entry).replaceAll("\\", "/");
@@ -104,8 +107,52 @@ async function readZipCentralDirectory(zipPath) {
   }
 }
 
-export async function verifyReleaseZip(zipPath) {
+function assertSafeWindowsArchiveEntryPath(entryPath) {
+  for (const segment of entryPath.split("/")) {
+    if (/[<>:"\\|?*\u0000-\u001f]/u.test(segment) || /[ .]$/u.test(segment)) {
+      throw new Error(`Release ZIP contains an unsafe Windows ZIP path: ${entryPath}`);
+    }
+    const baseName = segment
+      .split(".", 1)[0]
+      .replace(/[ .]+$/u, "")
+      .normalize("NFC")
+      .toLowerCase();
+    if (
+      /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]|conin\$|conout\$|clock\$)$/u.test(
+        baseName,
+      )
+    ) {
+      throw new Error(`Release ZIP contains an unsafe Windows ZIP path: ${entryPath}`);
+    }
+  }
+}
+
+function normalizeWindowsArchiveEntryPath(entryPath) {
+  return entryPath
+    .split("/")
+    .map((segment) => segment.normalize("NFC").replace(/[ .]+$/u, "").toLowerCase())
+    .join("/");
+}
+
+export async function verifyReleaseZip(zipPath, target = {}) {
   const entries = listZipEntries(await readZipCentralDirectory(zipPath));
+  const seenEntries = new Set();
+  for (const entry of entries) {
+    const entryPath = entry.endsWith("/") ? entry.slice(0, -1) : entry;
+    if (!isSafeRelativePath(entryPath)) {
+      throw new Error(`Release ZIP contains an unsafe ZIP path: ${entry}`);
+    }
+    const normalizedEntry = target.platform === "win32"
+      ? normalizeWindowsArchiveEntryPath(entryPath)
+      : entryPath.normalize("NFC").toLowerCase();
+    if (seenEntries.has(normalizedEntry)) {
+      throw new Error(`Release ZIP contains duplicate archive entry: ${entry}`);
+    }
+    if (target.platform === "win32") {
+      assertSafeWindowsArchiveEntryPath(entryPath);
+    }
+    seenEntries.add(normalizedEntry);
+  }
   const forbidden = entries.filter(containsForbiddenArchivePath);
   if (forbidden.length > 0) {
     throw new Error(
@@ -122,9 +169,6 @@ export function classifyMakerArtifact(artifactPath) {
   }
   if (name.endsWith(".zip")) {
     return "zip";
-  }
-  if (name.endsWith("setup.exe")) {
-    return "squirrel";
   }
   return undefined;
 }
@@ -200,7 +244,7 @@ export async function finalizeReleaseArtifacts({
         throw new Error(`Release artifact is not a file: ${artifact.source}`);
       }
       if (artifact.kind === "zip") {
-        await verifyReleaseZip(stagedPath);
+        await verifyReleaseZip(stagedPath, target);
       }
     }
 

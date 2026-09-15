@@ -1,6 +1,6 @@
 # Support
 
-HTML Writer is a community-maintained open-source project. Support is provided
+HTML Writer is a maintainer-led open-source project. Support is provided
 on a best-effort basis; there is no guaranteed response time.
 
 ## Before opening an issue

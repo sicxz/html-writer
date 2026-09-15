@@ -16,3 +16,6 @@
 *.woff binary
 *.woff2 binary
 *.zip binary
+
+# Vendored license texts are content-addressed and must retain upstream bytes.
+third_party/licenses/npm/*.txt text eol=lf whitespace=-blank-at-eof

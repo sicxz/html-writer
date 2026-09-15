@@ -1,4 +1,15 @@
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import {
+  mkdir,
+  mkdtemp,
+  open,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { EventEmitter } from "node:events";
 import os from "node:os";
 import path from "node:path";
 
@@ -11,73 +22,111 @@ import * as smokePackageModule from "../scripts/lib/smoke-package.mjs";
 import * as smokeResultModule from "../scripts/lib/smoke-result.mjs";
 
 const {
+  assertWindowsPortableInventory,
+  assertPackagedProductionLicenses,
   assertPackagedPreviewVisibility,
-  createAtMostOnceAsync,
-  createIsolatedWindowsProfile,
+  assertPackagedWebpackArchiveAssets,
+  assertCanonicalArchiveApplicationPayload,
+  assertMacDmgRootInventory,
+  assertMacZipRootInventory,
   createMacDmgMountLifecycle,
+  createNativeCommandRunner,
+  createCompilerProofMessageReceiver,
+  createPackagedAppLaunchInvocation,
+  createPackagedAppLaunchEnvironment,
   createWindowsPowerShellInvocation,
-  findInstalledWindowsApplicationExecutable,
-  getSquirrelAppUserModelId,
-  getSquirrelShortcutPaths,
   getPackagedSmokeWindowSizes,
-  getRemainingSquirrelUninstallArtifacts,
-  getSquirrelUninstallArtifacts,
-  inspectSquirrelArtifactForDiagnostics,
   lipoOutputMatchesTargetArchitecture,
-  parseWindowsShellState,
   parseSmokeArguments,
   prepareReleaseArtifact,
   readPortableExecutableArchitecture,
-  resolveWindowsShellState,
+  readPortableExecutableArchitectureFromFile,
   runCleanupSteps,
-  runWithFallbackPreservingFailure,
-  waitForSquirrelUpdateExecutable,
-  windowsPathIsInside,
+  runWithCleanupPreservingFailure,
+  selectCanonicalMacApplication,
+  snapshotReleaseArtifact,
+  terminateWindowsProcessTree,
 } = smokePackageModule;
-const {
-  REQUIRED_SMOKE_BEHAVIORS,
-  createSmokeResult,
-  validateSmokeResult,
-} = smokeResultModule;
+const { REQUIRED_SMOKE_BEHAVIORS, createSmokeResult, validateSmokeResult } =
+  smokeResultModule;
 
 const temporaryDirectories: string[] = [];
 
 afterEach(async () => {
   await Promise.all(
-    temporaryDirectories.splice(0).map((directory) =>
-      rm(directory, { recursive: true, force: true }),
-    ),
+    temporaryDirectories
+      .splice(0)
+      .map((directory) => rm(directory, { recursive: true, force: true })),
   );
 });
 
 describe("packaged smoke command contract", () => {
+  it("rejects a symbolic-link packaged production-license root", async () => {
+    const resources = await mkdtemp(
+      path.join(os.tmpdir(), "html-writer-packaged-license-link-"),
+    );
+    temporaryDirectories.push(resources);
+    await mkdir(path.join(resources, "third_party"), { recursive: true });
+    await symlink(
+      path.resolve("third_party", "licenses"),
+      path.join(resources, "third_party", "licenses"),
+      "dir",
+    );
+
+    await expect(assertPackagedProductionLicenses(resources)).rejects.toThrow(
+      /must resolve through real directories/i,
+    );
+  });
+
   it("requires an explicit target, artifact directory, and result path", () => {
     expect(
-      parseSmokeArguments([
-        "--target-id",
-        "darwin-arm64",
-        "--artifact-dir",
-        "out/release/darwin-arm64",
-        "--result",
-        "out/smoke/darwin-arm64/smoke-result.json",
-      ], "/repo"),
+      parseSmokeArguments(
+        [
+          "--target-id",
+          "darwin-arm64",
+          "--artifact-dir",
+          "out/release/darwin-arm64",
+          "--result",
+          "out/smoke/darwin-arm64/smoke-result.json",
+          "--compiler-proof-file",
+          "out/compiler-proof/darwin-arm64.json",
+          "--compiler-proof-sha256",
+          "a".repeat(64),
+          "--native-tree-file",
+          "out/compiler-proof/darwin-arm64.native-application-tree.json",
+          "--native-tree-sha256",
+          "b".repeat(64),
+          "--webpack-bundle-dir",
+          ".webpack/arm64",
+        ],
+        "/repo",
+      ),
     ).toEqual({
       targetId: "darwin-arm64",
       artifactDirectory: "/repo/out/release/darwin-arm64",
       resultPath: "/repo/out/smoke/darwin-arm64/smoke-result.json",
       screenshotPath: undefined,
+      compilerProofPath: "/repo/out/compiler-proof/darwin-arm64.json",
+      compilerProofSha256: "a".repeat(64),
+      nativeTreePath:
+        "/repo/out/compiler-proof/darwin-arm64.native-application-tree.json",
+      nativeTreeSha256: "b".repeat(64),
+      webpackBundleDirectory: "/repo/.webpack/arm64",
     });
     expect(() => parseSmokeArguments([], "/repo")).toThrow(/target-id/i);
     expect(() =>
-      parseSmokeArguments([
-        "--target-id",
-        "darwin-arm64",
-        "--artifact-dir",
-        "artifacts",
-        "--result",
-        "result.json",
-        "--mystery",
-      ], "/repo"),
+      parseSmokeArguments(
+        [
+          "--target-id",
+          "darwin-arm64",
+          "--artifact-dir",
+          "artifacts",
+          "--result",
+          "result.json",
+          "--mystery",
+        ],
+        "/repo",
+      ),
     ).toThrow(/unknown/i);
   });
 
@@ -97,19 +146,80 @@ describe("packaged smoke command contract", () => {
     );
   });
 
+  it("reads Windows x64 architecture from an executable file header", async () => {
+    const directory = await mkdtemp(
+      path.join(os.tmpdir(), "html-writer-pe-header-"),
+    );
+    temporaryDirectories.push(directory);
+    const executablePath = path.join(directory, "HTML Writer.exe");
+    const executable = Buffer.alloc(134);
+    executable.write("MZ", 0, "ascii");
+    executable.writeUInt32LE(128, 0x3c);
+    executable.write("PE\0\0", 128, "binary");
+    executable.writeUInt16LE(0x8664, 132);
+    await writeFile(executablePath, executable);
+
+    await expect(
+      readPortableExecutableArchitectureFromFile(executablePath),
+    ).resolves.toBe("x64");
+  });
+
+  it("preserves PE validation errors when reading executable files", async () => {
+    const directory = await mkdtemp(
+      path.join(os.tmpdir(), "html-writer-invalid-pe-header-"),
+    );
+    temporaryDirectories.push(directory);
+    const truncatedPath = path.join(directory, "truncated.exe");
+    const invalidPath = path.join(directory, "invalid.exe");
+    await writeFile(truncatedPath, "MZ");
+    const invalid = Buffer.alloc(64);
+    invalid.write("MZ", 0, "ascii");
+    invalid.writeUInt32LE(64, 0x3c);
+    await writeFile(invalidPath, invalid);
+
+    await expect(
+      readPortableExecutableArchitectureFromFile(truncatedPath),
+    ).rejects.toThrow(/DOS header/i);
+    await expect(
+      readPortableExecutableArchitectureFromFile(invalidPath),
+    ).rejects.toThrow(/PE header/i);
+  });
+
+  it("reads a sparse large executable without loading it into memory", async () => {
+    const directory = await mkdtemp(
+      path.join(os.tmpdir(), "html-writer-sparse-pe-header-"),
+    );
+    temporaryDirectories.push(directory);
+    const executablePath = path.join(directory, "large.exe");
+    const executable = await open(executablePath, "w");
+    try {
+      const dosHeader = Buffer.alloc(64);
+      dosHeader.write("MZ", 0, "ascii");
+      dosHeader.writeUInt32LE(64, 0x3c);
+      await executable.write(dosHeader, 0, dosHeader.length, 0);
+      const peHeader = Buffer.alloc(6);
+      peHeader.write("PE\0\0", 0, "binary");
+      peHeader.writeUInt16LE(0x8664, 4);
+      await executable.write(peHeader, 0, peHeader.length, 64);
+      await executable.truncate(1024 * 1024 * 1024);
+    } finally {
+      await executable.close();
+    }
+
+    await expect(
+      readPortableExecutableArchitectureFromFile(executablePath),
+    ).resolves.toBe("x64");
+  });
+
   it("matches lipo architecture names to strict release targets", () => {
-    expect(lipoOutputMatchesTargetArchitecture("x86_64", "x64")).toBe(
-      true,
+    expect(lipoOutputMatchesTargetArchitecture("x86_64", "x64")).toBe(true);
+    expect(lipoOutputMatchesTargetArchitecture("arm64", "arm64")).toBe(true);
+    expect(lipoOutputMatchesTargetArchitecture("x86_64 arm64", "x64")).toBe(
+      false,
     );
-    expect(lipoOutputMatchesTargetArchitecture("arm64", "arm64")).toBe(
-      true,
+    expect(lipoOutputMatchesTargetArchitecture("x86_64 arm64", "arm64")).toBe(
+      false,
     );
-    expect(
-      lipoOutputMatchesTargetArchitecture("x86_64 arm64", "x64"),
-    ).toBe(false);
-    expect(
-      lipoOutputMatchesTargetArchitecture("x86_64 arm64", "arm64"),
-    ).toBe(false);
     expect(lipoOutputMatchesTargetArchitecture("arm64", "x64")).toBe(false);
     expect(lipoOutputMatchesTargetArchitecture("", "x64")).toBe(false);
   });
@@ -123,7 +233,8 @@ describe("packaged smoke command contract", () => {
       script,
       { HTML_WRITER_EXECUTABLE_PATH: executablePath },
       {
-        PATH: "C:\\Windows\\System32",
+        SystemRoot: "C:\\Windows",
+        PATH: "C:\\checkout;C:\\attacker-bin",
         PSModulePath: "C:\\Program Files\\PowerShell\\Modules",
         pSmOdUlEpAtH: "C:\\Poisoned\\Modules",
         HTML_WRITER_EXECUTABLE_PATH: "inherited-value-must-lose",
@@ -131,7 +242,9 @@ describe("packaged smoke command contract", () => {
       },
     );
 
-    expect(invocation.executable).toBe("powershell.exe");
+    expect(invocation.executable).toBe(
+      "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    );
     expect(invocation.arguments).toEqual([
       "-NoLogo",
       "-NoProfile",
@@ -149,8 +262,13 @@ describe("packaged smoke command contract", () => {
     expect(invocation.options.env.HTML_WRITER_EXECUTABLE_PATH).toBe(
       executablePath,
     );
-    expect(invocation.options.env.PATH).toBe("C:\\Windows\\System32");
-    expect(invocation.options.env.HTML_WRITER_SENTINEL).toBe("preserved");
+    expect(invocation.options.cwd).toBe("C:\\Windows\\System32");
+    expect(invocation.options.env).toEqual({
+      SystemRoot: "C:\\Windows",
+      WINDIR: "C:\\Windows",
+      PATH: "C:\\Windows\\System32",
+      HTML_WRITER_EXECUTABLE_PATH: executablePath,
+    });
     expect(
       Object.keys(invocation.options.env).filter(
         (name) => name.toLowerCase() === "psmodulepath",
@@ -159,140 +277,505 @@ describe("packaged smoke command contract", () => {
     expect(invocation.options.windowsHide).toBe(true);
   });
 
-  it("parses the real Windows shell folders independently of synthetic app data", () => {
-    const shellState = parseWindowsShellState(
-      JSON.stringify({
-        startMenuRoot:
-          "C:\\Users\\Runner Admin\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu",
-        desktopRoot: "C:\\Users\\Runner Admin\\Desktop",
-        uninstallRegistrationPresent: false,
-        topLevelUninstallKeyPresent: true,
-        topLevelUninstallKeyEmpty: false,
+  it("ignores fake Windows system tools in the checkout and inherited PATH", async () => {
+    const fakeTools = await mkdtemp(
+      path.join(os.tmpdir(), "html-writer-fake-windows-tools-"),
+    );
+    temporaryDirectories.push(fakeTools);
+    await Promise.all([
+      writeFile(path.join(fakeTools, "powershell.exe"), "fake PowerShell"),
+      writeFile(path.join(fakeTools, "taskkill.exe"), "fake taskkill"),
+    ]);
+
+    const invocation = createWindowsPowerShellInvocation(
+      "Write-Output 'trusted'",
+      {},
+      {
+        SystemRoot: "C:\\Windows",
+        PATH: `${fakeTools};C:\\Windows\\System32`,
+      },
+    );
+    expect(invocation.executable).toBe(
+      "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    );
+    expect(invocation.options.cwd).toBe("C:\\Windows\\System32");
+    expect(invocation.options.env.PATH).toBe("C:\\Windows\\System32");
+
+    expect(() =>
+      createWindowsPowerShellInvocation("Write-Output 'unsafe'", {}, {
+        SystemRoot: "C:\\checkout\\Windows",
+        PATH: fakeTools,
+      }),
+    ).toThrow(/system root is not canonical/i);
+  });
+
+  it("bounds native commands while preserving platform options", async () => {
+    const executeFile = vi.fn().mockResolvedValue({ stderr: "", stdout: "ok" });
+    const runNativeCommand = createNativeCommandRunner(executeFile);
+    const invocation = createWindowsPowerShellInvocation(
+      "Write-Output 'ok'",
+      { HTML_WRITER_SENTINEL: "present" },
+      { SystemRoot: "C:\\Windows", PATH: "C:\\attacker-bin" },
+    );
+
+    await runNativeCommand(
+      "Authenticode inspection",
+      invocation.executable,
+      invocation.arguments,
+      invocation.options,
+    );
+    await runNativeCommand("macOS architecture inspection", "/usr/bin/lipo", [
+      "-archs",
+      "/tmp/HTML Writer",
+    ]);
+
+    expect(executeFile).toHaveBeenNthCalledWith(
+      1,
+      "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      invocation.arguments,
+      expect.objectContaining({
+        env: expect.objectContaining({ HTML_WRITER_SENTINEL: "present" }),
+        cwd: "C:\\Windows\\System32",
+        timeout: 120_000,
+        windowsHide: true,
       }),
     );
+    expect(executeFile).toHaveBeenNthCalledWith(
+      2,
+      "/usr/bin/lipo",
+      ["-archs", "/tmp/HTML Writer"],
+      { timeout: 120_000 },
+    );
+  });
 
-    expect(shellState).toEqual({
-      startMenuRoot:
-        "C:\\Users\\Runner Admin\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu",
-      desktopRoot: "C:\\Users\\Runner Admin\\Desktop",
-      uninstallRegistrationPresent: false,
-      topLevelUninstallKeyPresent: true,
-      topLevelUninstallKeyEmpty: false,
+  it("preserves native timeout context and cleanup failures", async () => {
+    const timeoutError = Object.assign(new Error("process timed out"), {
+      code: "ETIMEDOUT",
     });
-    expect(() =>
-      parseWindowsShellState(
-        '{"startMenuRoot":"relative","desktopRoot":"","uninstallRegistrationPresent":false,"topLevelUninstallKeyPresent":false,"topLevelUninstallKeyEmpty":false}',
+    const cleanupError = new Error("cleanup failed");
+    const cleanup = vi.fn(async () => {
+      throw cleanupError;
+    });
+    const runNativeCommand = createNativeCommandRunner(
+      vi.fn().mockRejectedValue(timeoutError),
+    );
+
+    await expect(
+      runWithCleanupPreservingFailure(
+        () =>
+          runNativeCommand("macOS signature inspection", "/usr/bin/codesign", [
+            "--verify",
+            "/tmp/HTML Writer.app",
+          ]),
+        cleanup,
       ),
-    ).toThrow(/absolute Windows path/i);
-    expect(() => parseWindowsShellState("not json")).toThrow(
-      /shell state/i,
-    );
+    ).rejects.toMatchObject({
+      errors: [
+        expect.objectContaining({
+          cause: timeoutError,
+          message: expect.stringMatching(/macOS signature inspection/i),
+        }),
+        cleanupError,
+      ],
+    });
+    expect(cleanup).toHaveBeenCalledOnce();
   });
 
-  it("resolves shell folders and registry state through module-free PowerShell", async () => {
-    let invokedCommand = "";
-    let invokedEnvironment: Record<string, string> | undefined;
-    const environment = {
-      APPDATA: "C:\\isolated\\AppData\\Roaming",
-      USERPROFILE: "C:\\isolated",
-    };
-    const state = await resolveWindowsShellState(
-      async (
-        command: string,
-        _environmentOverrides: Record<string, string>,
-        inheritedEnvironment: Record<string, string>,
-      ) => {
-        invokedCommand = command;
-        invokedEnvironment = inheritedEnvironment;
-        return {
-          stdout: JSON.stringify({
-            startMenuRoot: "C:\\Users\\Renée\\Start Menu",
-            desktopRoot: "C:\\Users\\Renée\\Desktop",
-            uninstallRegistrationPresent: true,
-            topLevelUninstallKeyPresent: true,
-            topLevelUninstallKeyEmpty: false,
-          }),
-        };
-      },
-      environment,
-    );
-
-    expect(invokedCommand).toContain("[Environment]::GetFolderPath");
-    expect(invokedEnvironment).toBe(environment);
-    expect(invokedCommand).toContain(
-      "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\HTMLWriter",
-    );
-    expect(state.desktopRoot).toBe("C:\\Users\\Renée\\Desktop");
-    expect(state.uninstallRegistrationPresent).toBe(true);
-  });
-
-  it("creates the physical shell folders required by an isolated Windows profile", async () => {
+  it("accepts only portable ZIP artifacts for Windows smoke", async () => {
     const temporaryDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "html-writer-windows-profile-"),
+      path.join(os.tmpdir(), "html-writer-windows-adapter-"),
     );
     temporaryDirectories.push(temporaryDirectory);
 
-    const profile = await createIsolatedWindowsProfile(temporaryDirectory);
-
-    const directories = await Promise.all(
-      [
-        profile.localAppData,
-        profile.roamingAppData,
-        profile.startMenuDirectory,
-        profile.desktopDirectory,
-        profile.tempDirectory,
-      ].map((directory) => stat(directory)),
-    );
-    expect(directories.every((directory) => directory.isDirectory())).toBe(
-      true,
-    );
+    await expect(
+      prepareReleaseArtifact({
+        artifact: {
+          kind: "dmg",
+          path: path.join(temporaryDirectory, "HTML Writer.dmg"),
+        },
+        target: { id: "win32-x64", platform: "win32", arch: "x64" },
+        manifest: {
+          product: { name: "HTML Writer", executableName: "HTML Writer" },
+        },
+        temporaryRoot: temporaryDirectory,
+      }),
+    ).rejects.toThrow(/no native package adapter for win32-x64\/dmg/i);
   });
 
-  it("derives both Squirrel shortcut paths and its space-free identity", () => {
-    expect(
-      getSquirrelShortcutPaths(
-        {
-          startMenuRoot:
-            "C:\\Users\\Runner Admin\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu",
-          desktopRoot: "C:\\Users\\Runner Admin\\Desktop",
-          uninstallRegistrationPresent: false,
-          topLevelUninstallKeyPresent: false,
-          topLevelUninstallKeyEmpty: false,
+  it("forwards the macOS target before validating a ZIP payload", async () => {
+    const temporaryDirectory = await mkdtemp(
+      path.join(os.tmpdir(), "html-writer-macos-zip-target-"),
+    );
+    temporaryDirectories.push(temporaryDirectory);
+    const archivePath = path.join(temporaryDirectory, "candidate.zip");
+    const entryName = "Other.app/";
+    const entry = Buffer.alloc(46 + Buffer.byteLength(entryName));
+    entry.writeUInt32LE(0x02014b50, 0);
+    entry.writeUInt16LE(Buffer.byteLength(entryName), 28);
+    entry.write(entryName, 46, "utf8");
+    const endOfCentralDirectory = Buffer.alloc(22);
+    endOfCentralDirectory.writeUInt32LE(0x06054b50, 0);
+    endOfCentralDirectory.writeUInt16LE(1, 8);
+    endOfCentralDirectory.writeUInt16LE(1, 10);
+    endOfCentralDirectory.writeUInt32LE(entry.length, 12);
+    await writeFile(
+      archivePath,
+      Buffer.concat([entry, endOfCentralDirectory]),
+    );
+
+    await expect(
+      prepareReleaseArtifact({
+        artifact: { kind: "zip", path: archivePath },
+        target: { id: "darwin-arm64", platform: "darwin", arch: "arm64" },
+        manifest: {
+          product: { name: "HTML Writer", executableName: "HTML Writer" },
         },
-        "HTML Writer",
-        "Travis Masingale",
-      ),
-    ).toEqual([
-      {
-        label: "Start Menu shortcut",
-        path: "C:\\Users\\Runner Admin\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Travis Masingale\\HTML Writer.lnk",
-      },
-      {
-        label: "Desktop shortcut",
-        path: "C:\\Users\\Runner Admin\\Desktop\\HTML Writer.lnk",
-      },
+        temporaryRoot: temporaryDirectory,
+      }),
+    ).rejects.toThrow(/Expected exactly one canonical macOS application payload/i);
+  });
+});
+
+describe("Windows portable inventory", () => {
+  it("allows the application and normal Electron runtime files recursively", async () => {
+    const root = await mkdtemp(
+      path.join(os.tmpdir(), "html-writer-portable-inventory-"),
+    );
+    temporaryDirectories.push(root);
+    await Promise.all([
+      mkdir(path.join(root, "resources"), { recursive: true }),
+      mkdir(path.join(root, "swiftshader"), { recursive: true }),
     ]);
+    await Promise.all([
+      writeFile(path.join(root, "HTML Writer.exe"), "application"),
+      writeFile(path.join(root, "resources", "app.asar"), "archive"),
+      writeFile(path.join(root, "chrome_100_percent.pak"), "runtime"),
+      writeFile(path.join(root, "swiftshader", "libEGL.dll"), "runtime"),
+    ]);
+
+    await expect(assertWindowsPortableInventory(root)).resolves.toBeUndefined();
+    await expect(
+      assertWindowsPortableInventory(root, {
+        expectedExecutableName: "HTML Writer",
+      }),
+    ).resolves.toBe(path.join(root, "HTML Writer.exe"));
+  });
+
+  it("rejects zero, multiple, and noncanonical application executables", async () => {
+    const root = await mkdtemp(
+      path.join(os.tmpdir(), "html-writer-portable-identity-"),
+    );
+    temporaryDirectories.push(root);
+    await mkdir(path.join(root, "nested"), { recursive: true });
+
+    await expect(
+      assertWindowsPortableInventory(root, {
+        expectedExecutableName: "HTML Writer",
+      }),
+    ).rejects.toThrow(/exactly one.*application executable.*found 0/i);
+
+    await writeFile(path.join(root, "nested", "HTML Writer.exe"), "nested");
+    await expect(
+      assertWindowsPortableInventory(root, {
+        expectedExecutableName: "HTML Writer",
+      }),
+    ).rejects.toThrow(/canonical archive root/i);
+
+    await writeFile(path.join(root, "HTML Writer.exe"), "canonical");
+    await expect(
+      assertWindowsPortableInventory(root, {
+        expectedExecutableName: "HTML Writer",
+      }),
+    ).rejects.toThrow(/exactly one.*application executable.*found 2/i);
+  });
+
+  it.each([
+    "sEtUp.ExE",
+    "SQUIRREL.EXE",
+    "update.EXE",
+    "StubExecutable.ExE",
+    "HTML-Writer_ExecutionStub.EXE",
+    "reLeAsEs",
+    "HTML-Writer-0.2.0.nUpKg",
+  ])(
+    "rejects installer payload %s anywhere in the extracted tree",
+    async (name) => {
+      const root = await mkdtemp(
+        path.join(os.tmpdir(), "html-writer-portable-installer-payload-"),
+      );
+      temporaryDirectories.push(root);
+      const nested = path.join(root, "nested", "payload");
+      await mkdir(nested, { recursive: true });
+      await writeFile(path.join(nested, name), "installer payload");
+
+      await expect(assertWindowsPortableInventory(root)).rejects.toThrow(
+        /installer-only payload/i,
+      );
+    },
+  );
+
+  it.each([
+    [
+      "symbolic link",
+      {
+        isDirectory: () => false,
+        isFile: () => false,
+        isSymbolicLink: () => true,
+      },
+    ],
+    [
+      "special file",
+      {
+        isDirectory: () => false,
+        isFile: () => false,
+        isSymbolicLink: () => false,
+      },
+    ],
+  ])("rejects a %s without following it", async (_kind, entryState) => {
+    const inspectPath = vi.fn().mockResolvedValue(entryState);
+    const readDirectory = vi.fn().mockResolvedValue(["unsafe-entry"]);
+
+    await expect(
+      assertWindowsPortableInventory("/portable", {
+        inspectPath,
+        readDirectory,
+      }),
+    ).rejects.toThrow(/regular file or directory/i);
+    expect(readDirectory).toHaveBeenCalledOnce();
+    expect(inspectPath).toHaveBeenCalledOnce();
+  });
+});
+
+describe("portable archive application identity", () => {
+  const manifest = {
+    product: { name: "HTML Writer", executableName: "HTML Writer" },
+  };
+
+  it("accepts only the canonical macOS root bundle", () => {
     expect(
-      getSquirrelAppUserModelId("HTMLWriter", "HTML Writer.exe"),
-    ).toBe("com.squirrel.HTMLWriter.HTMLWriter");
-    expect(
-      windowsPathIsInside(
-        "C:\\isolated\\HTMLWriter",
-        "c:\\isolated\\HTMLWriter\\app-0.2.0-beta.1\\HTML Writer.exe",
+      assertCanonicalArchiveApplicationPayload(
+        [
+          "HTML Writer.app/Contents/MacOS/HTML Writer",
+          "HTML Writer.app/Contents/Frameworks/HTML Writer Helper.app/Contents/MacOS/HTML Writer Helper",
+        ],
+        { id: "darwin-arm64", platform: "darwin", arch: "arm64" },
+        manifest,
       ),
-    ).toBe(true);
+    ).toBe("HTML Writer.app");
+
+    for (const entries of [
+      ["README.txt"],
+      ["nested/HTML Writer.app/Contents/MacOS/HTML Writer"],
+      [
+        "HTML Writer.app/Contents/MacOS/HTML Writer",
+        "Other.app/Contents/MacOS/Other",
+      ],
+    ]) {
+      expect(() =>
+        assertCanonicalArchiveApplicationPayload(
+          entries,
+          { id: "darwin-arm64", platform: "darwin", arch: "arm64" },
+          manifest,
+        ),
+      ).toThrow(/macOS application payload/i);
+    }
+  });
+
+  it("accepts only one canonical Windows root executable entry", () => {
+    const target = { id: "win32-x64", platform: "win32", arch: "x64" };
     expect(
-      windowsPathIsInside(
-        "C:\\isolated\\HTMLWriter",
-        "C:\\isolated\\HTMLWriter-old\\HTML Writer.exe",
+      assertCanonicalArchiveApplicationPayload(
+        ["HTML Writer.exe", "resources/app.asar"],
+        target,
+        manifest,
       ),
-    ).toBe(false);
-    expect(
-      windowsPathIsInside(
-        "C:\\isolated\\HTMLWriter",
-        "D:\\isolated\\HTMLWriter\\HTML Writer.exe",
+    ).toBe("HTML Writer.exe");
+
+    for (const entries of [
+      ["resources/app.asar"],
+      ["nested/HTML Writer.exe", "resources/app.asar"],
+      ["html writer.exe", "resources/app.asar"],
+      ["HTML Writer.exe", "nested/HTML Writer.exe", "resources/app.asar"],
+    ]) {
+      expect(() =>
+        assertCanonicalArchiveApplicationPayload(entries, target, manifest),
+      ).toThrow(/Windows application payload/i);
+    }
+  });
+});
+
+describe("mounted macOS application identity", () => {
+  it("allows only the canonical app, Applications link, and exact DMG metadata", async () => {
+    const root = await mkdtemp(
+      path.join(os.tmpdir(), "html-writer-mounted-dmg-root-"),
+    );
+    temporaryDirectories.push(root);
+    await Promise.all([
+      mkdir(path.join(root, "HTML Writer.app")),
+      mkdir(path.join(root, ".background")),
+      writeFile(path.join(root, ".DS_Store"), "finder metadata"),
+      writeFile(path.join(root, ".VolumeIcon.icns"), "volume icon"),
+      symlink("/Applications", path.join(root, "Applications")),
+    ]);
+    await writeFile(
+      path.join(root, ".background", "dmg-background.tiff"),
+      "background",
+    );
+
+    await expect(
+      assertMacDmgRootInventory(root, "HTML Writer"),
+    ).resolves.toBeUndefined();
+    await writeFile(path.join(root, "extensionless-payload"), "malicious code");
+    await expect(
+      assertMacDmgRootInventory(root, "HTML Writer"),
+    ).rejects.toThrow(/explicit.*allowlist/i);
+  });
+
+  it("allows only the canonical app at a macOS ZIP extraction root", async () => {
+    const root = await mkdtemp(
+      path.join(os.tmpdir(), "html-writer-extracted-mac-root-"),
+    );
+    temporaryDirectories.push(root);
+    await mkdir(path.join(root, "HTML Writer.app"));
+    await expect(
+      assertMacZipRootInventory(root, "HTML Writer"),
+    ).resolves.toBeUndefined();
+    await writeFile(path.join(root, "extra-executable"), "malicious code");
+    await expect(
+      assertMacZipRootInventory(root, "HTML Writer"),
+    ).rejects.toThrow(/only the canonical application bundle/i);
+  });
+
+  it("accepts one canonical root app and ignores its helper apps", async () => {
+    const root = await mkdtemp(
+      path.join(os.tmpdir(), "html-writer-mounted-app-identity-"),
+    );
+    temporaryDirectories.push(root);
+    const appPath = path.join(root, "HTML Writer.app");
+    await mkdir(
+      path.join(
+        appPath,
+        "Contents",
+        "Frameworks",
+        "HTML Writer Helper.app",
       ),
-    ).toBe(false);
+      { recursive: true },
+    );
+
+    await expect(
+      selectCanonicalMacApplication(root, "HTML Writer"),
+    ).resolves.toBe(appPath);
+  });
+
+  it("rejects nested, duplicate, and symbolic-link app payloads", async () => {
+    const nestedRoot = await mkdtemp(
+      path.join(os.tmpdir(), "html-writer-mounted-app-nested-"),
+    );
+    temporaryDirectories.push(nestedRoot);
+    await mkdir(path.join(nestedRoot, "nested", "HTML Writer.app"), {
+      recursive: true,
+    });
+    await expect(
+      selectCanonicalMacApplication(nestedRoot, "HTML Writer"),
+    ).rejects.toThrow(/canonical macOS application payload/i);
+
+    const duplicateRoot = await mkdtemp(
+      path.join(os.tmpdir(), "html-writer-mounted-app-duplicate-"),
+    );
+    temporaryDirectories.push(duplicateRoot);
+    await Promise.all([
+      mkdir(path.join(duplicateRoot, "HTML Writer.app")),
+      mkdir(path.join(duplicateRoot, "Other.app")),
+    ]);
+    await expect(
+      selectCanonicalMacApplication(duplicateRoot, "HTML Writer"),
+    ).rejects.toThrow(/canonical macOS application payload/i);
+
+    const linkRoot = await mkdtemp(
+      path.join(os.tmpdir(), "html-writer-mounted-app-link-"),
+    );
+    temporaryDirectories.push(linkRoot);
+    await mkdir(path.join(linkRoot, "actual.app"));
+    await symlink(
+      path.join(linkRoot, "actual.app"),
+      path.join(linkRoot, "HTML Writer.app"),
+      "dir",
+    );
+    await expect(
+      selectCanonicalMacApplication(linkRoot, "HTML Writer"),
+    ).rejects.toThrow(/symbolic-link application payload/i);
+  });
+});
+
+describe("release artifact snapshots", () => {
+  it("binds the digest and bytes to one opened source across an A-to-B-to-A swap", async () => {
+    const root = await mkdtemp(
+      path.join(os.tmpdir(), "html-writer-artifact-snapshot-"),
+    );
+    temporaryDirectories.push(root);
+    const sourcePath = path.join(root, "candidate.zip");
+    const alternatePath = path.join(root, "alternate.zip");
+    const heldPath = path.join(root, "held.zip");
+    const snapshotRoot = path.join(root, "private");
+    const original = Buffer.from("artifact-A");
+    const alternate = Buffer.from("artifact-B");
+    await Promise.all([
+      writeFile(sourcePath, original),
+      writeFile(alternatePath, alternate),
+      mkdir(snapshotRoot, { mode: 0o700 }),
+    ]);
+    let sourceOpens = 0;
+
+    const snapshot = await snapshotReleaseArtifact(
+      { kind: "zip", fileName: "candidate.zip", path: sourcePath },
+      snapshotRoot,
+      {
+        openFile: async (...arguments_: Parameters<typeof open>) => {
+          const handle = await open(...arguments_);
+          if (arguments_[0] === sourcePath) {
+            sourceOpens += 1;
+            await rename(sourcePath, heldPath);
+            await rename(alternatePath, sourcePath);
+            await rename(sourcePath, alternatePath);
+            await rename(heldPath, sourcePath);
+          }
+          return handle;
+        },
+      },
+    );
+
+    expect(sourceOpens).toBe(1);
+    expect(snapshot.artifact.path).not.toBe(sourcePath);
+    await expect(readFile(snapshot.artifact.path)).resolves.toEqual(original);
+    expect(snapshot).toMatchObject({
+      sha256: createHash("sha256").update(original).digest("hex"),
+      sizeBytes: original.length,
+    });
+  });
+
+  it("fails closed on a snapshot destination collision", async () => {
+    const root = await mkdtemp(
+      path.join(os.tmpdir(), "html-writer-artifact-collision-"),
+    );
+    temporaryDirectories.push(root);
+    const sourcePath = path.join(root, "candidate.zip");
+    const snapshotRoot = path.join(root, "private");
+    await writeFile(sourcePath, "first bytes");
+    await mkdir(snapshotRoot, { mode: 0o700 });
+    const artifact = {
+      kind: "zip",
+      fileName: "candidate.zip",
+      path: sourcePath,
+    };
+
+    const first = await snapshotReleaseArtifact(artifact, snapshotRoot);
+    await writeFile(sourcePath, "second bytes");
+    await expect(
+      snapshotReleaseArtifact(artifact, snapshotRoot),
+    ).rejects.toMatchObject({ code: "EEXIST" });
+    await expect(readFile(first.artifact.path, "utf8")).resolves.toBe(
+      "first bytes",
+    );
   });
 });
 
@@ -308,6 +791,10 @@ describe("smoke result contract", () => {
           sha256: "a".repeat(64),
           sizeBytes: 100,
           smokeStatus: "passed",
+          visibilityEvidence: {
+            displayVisibility: "screen-locked",
+            nativeWindowVisible: true,
+          },
           verificationResults: ["canonical-name", "behavior-suite"],
         },
         {
@@ -316,6 +803,10 @@ describe("smoke result contract", () => {
           sha256: "b".repeat(64),
           sizeBytes: 200,
           smokeStatus: "passed",
+          visibilityEvidence: {
+            displayVisibility: "visible",
+            nativeWindowVisible: true,
+          },
           verificationResults: ["canonical-name", "behavior-suite"],
         },
       ],
@@ -327,20 +818,28 @@ describe("smoke result contract", () => {
       expect.arrayContaining(REQUIRED_SMOKE_BEHAVIORS),
     );
     expect(result.completedBehaviors).toContain("restart-persistence");
+    expect(result.packages[0]?.visibilityEvidence).toEqual({
+      displayVisibility: "screen-locked",
+      nativeWindowVisible: true,
+    });
     expect(validateSmokeResult(result)).toEqual(result);
   });
 
   it("rejects incomplete behavior evidence and duplicate package kinds", () => {
     const base = createSmokeResult({
-      targetId: "win32-x64",
-      signingClass: "unsigned",
+      targetId: "darwin-arm64",
+      signingClass: "ad-hoc",
       packages: [
         {
-          fileName: "setup.exe",
-          kind: "squirrel",
+          fileName: "application.dmg",
+          kind: "dmg",
           sha256: "c".repeat(64),
           sizeBytes: 300,
           smokeStatus: "passed",
+          visibilityEvidence: {
+            displayVisibility: "visible",
+            nativeWindowVisible: true,
+          },
           verificationResults: ["behavior-suite"],
         },
         {
@@ -349,6 +848,10 @@ describe("smoke result contract", () => {
           sha256: "d".repeat(64),
           sizeBytes: 400,
           smokeStatus: "passed",
+          visibilityEvidence: {
+            displayVisibility: "visible",
+            nativeWindowVisible: true,
+          },
           verificationResults: ["behavior-suite"],
         },
       ],
@@ -377,12 +880,24 @@ describe("smoke result contract", () => {
     expect(() =>
       validateSmokeResult({
         ...base,
-        packages: [
-          base.packages[0],
-          { ...base.packages[1], sizeBytes: 0 },
-        ],
+        packages: [base.packages[0], { ...base.packages[1], sizeBytes: 0 }],
       }),
     ).toThrow(/byte size/i);
+    expect(() =>
+      validateSmokeResult({
+        ...base,
+        packages: [
+          {
+            ...base.packages[0],
+            visibilityEvidence: {
+              displayVisibility: "screen-locked",
+              nativeWindowVisible: false,
+            },
+          },
+          base.packages[1],
+        ],
+      }),
+    ).toThrow(/hidden native windows/i);
   });
 
   it("writes no test files outside its temporary root", async () => {
@@ -403,8 +918,16 @@ describe("packaged preview visibility gate", () => {
         screenLocked: false,
         shellVisibility: "visible",
         documentVisibility: "visible",
+        nativeWindowState: {
+          shellVisible: true,
+          shellMinimized: false,
+          documentViewVisible: true,
+        },
       }),
-    ).toEqual({ fullyVisible: true, waivedForLockedMac: false });
+    ).toEqual({
+      displayVisibility: "visible",
+      nativeWindowVisible: true,
+    });
 
     for (const evidence of [
       {
@@ -412,52 +935,390 @@ describe("packaged preview visibility gate", () => {
         screenLocked: false,
         shellVisibility: "hidden",
         documentVisibility: "hidden",
+        nativeWindowState: {
+          shellVisible: false,
+          shellMinimized: false,
+          documentViewVisible: false,
+        },
       },
       {
         platform: "darwin",
         screenLocked: false,
         shellVisibility: "hidden",
         documentVisibility: "hidden",
+        nativeWindowState: {
+          shellVisible: false,
+          shellMinimized: false,
+          documentViewVisible: false,
+        },
       },
       {
         platform: "darwin",
         screenLocked: false,
         shellVisibility: "visible",
         documentVisibility: "hidden",
+        nativeWindowState: {
+          shellVisible: true,
+          shellMinimized: false,
+          documentViewVisible: true,
+        },
       },
     ]) {
       expect(() => assertPackagedPreviewVisibility(evidence)).toThrow(
-        /not fully visible/i,
+        /hidden|minimized|display-visible/i,
       );
     }
   });
 
-  it("allows geometry-only evidence only on a positively locked Mac", () => {
+  it("requires positive native window evidence on a positively locked Mac", () => {
     expect(
       assertPackagedPreviewVisibility({
         platform: "darwin",
         screenLocked: true,
         shellVisibility: "hidden",
         documentVisibility: "hidden",
+        nativeWindowState: {
+          shellVisible: true,
+          shellMinimized: false,
+          documentViewVisible: true,
+        },
       }),
-    ).toEqual({ fullyVisible: false, waivedForLockedMac: true });
+    ).toEqual({
+      displayVisibility: "screen-locked",
+      nativeWindowVisible: true,
+    });
+
+    expect(() =>
+      assertPackagedPreviewVisibility({
+        platform: "darwin",
+        screenLocked: true,
+        shellVisibility: "hidden",
+        documentVisibility: "hidden",
+        nativeWindowState: {
+          shellVisible: false,
+          shellMinimized: false,
+          documentViewVisible: true,
+        },
+      }),
+    ).toThrow(/native application surfaces were hidden/i);
+  });
+
+  it("records a locked Mac truthfully even when Chromium still reports visible", () => {
+    expect(
+      assertPackagedPreviewVisibility({
+        platform: "darwin",
+        screenLocked: true,
+        shellVisibility: "visible",
+        documentVisibility: "visible",
+        nativeWindowState: {
+          shellVisible: true,
+          shellMinimized: false,
+          documentViewVisible: true,
+        },
+      }),
+    ).toEqual({
+      displayVisibility: "screen-locked",
+      nativeWindowVisible: true,
+    });
+  });
+});
+
+describe("packaged application launch environment", () => {
+  it("builds exact isolated options for both initial and restart launch boundaries", () => {
+    const inheritedEnvironment = {
+      HOME: "/Users/runner",
+      USER: "runner",
+      LANG: "en_US.UTF-8",
+      PATH: "/tmp/attacker-bin",
+      GITHUB_TOKEN: "github-secret",
+      ACTIONS_RUNTIME_TOKEN: "runtime-secret",
+      NODE_OPTIONS: "--experimental-loader=/tmp/inject.mjs",
+      NODE_PATH: "/tmp/modules",
+      ELECTRON_RUN_AS_NODE: "1",
+      DYLD_INSERT_LIBRARIES: "/tmp/inject.dylib",
+    };
+    const launches = [9222, 9333].map((debuggingPort) =>
+      createPackagedAppLaunchInvocation({
+        inheritedEnvironment,
+        platform: "darwin",
+        temporaryRoot: "/private/tmp/html-writer-smoke",
+        smokeRoot: "/private/tmp/html-writer-smoke",
+        userDataPath: "/private/tmp/html-writer-smoke/user-data",
+        debuggingPort,
+        dialogCapability: "a".repeat(64),
+      }),
+    );
+
+    for (const [index, launch] of launches.entries()) {
+      expect(launch).toEqual({
+        arguments: [
+          "--user-data-dir=/private/tmp/html-writer-smoke/user-data",
+          `--remote-debugging-port=${index === 0 ? 9222 : 9333}`,
+          "--remote-debugging-address=127.0.0.1",
+          `--remote-allow-origins=http://127.0.0.1:${index === 0 ? 9222 : 9333}`,
+          "--enable-logging=stderr",
+        ],
+        options: {
+          cwd: "/private/tmp/html-writer-smoke",
+          env: {
+            HOME: "/Users/runner",
+            USER: "runner",
+            LANG: "en_US.UTF-8",
+            PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+            ELECTRON_ENABLE_LOGGING: "1",
+            HTML_WRITER_SMOKE_ROOT: "/private/tmp/html-writer-smoke",
+            HTML_WRITER_SMOKE_DIALOG_CAPABILITY: "a".repeat(64),
+          },
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      });
+    }
+  });
+
+  it("routes both packaged smoke spawns through the audited launch builder", async () => {
+    const smokeSource = await readFile(
+      path.join(process.cwd(), "scripts", "smoke-packaged.mjs"),
+      "utf8",
+    );
+
+    expect(
+      smokeSource.match(/createPackagedAppLaunchInvocation\(\{/g),
+    ).toHaveLength(2);
+    expect(
+      smokeSource.match(
+        /child = spawn\(\s*executablePath,\s*\w+Launch\.arguments,\s*\w+Launch\.options,\s*\)/g,
+      ),
+    ).toHaveLength(2);
+    expect(smokeSource).not.toContain("cwd: repositoryRoot");
+  });
+
+  it("allows only required macOS process context with a fixed executable path", () => {
+    const sanitized = createPackagedAppLaunchEnvironment(
+      {
+        HOME: "/Users/runner",
+        USER: "runner",
+        LOGNAME: "runner",
+        LANG: "en_US.UTF-8",
+        LC_CTYPE: "UTF-8",
+        TMPDIR: "/private/tmp/runner/",
+        __CF_USER_TEXT_ENCODING: "0x1F5:0x0:0x0",
+        SECURITYSESSIONID: "186a6",
+        PATH: "/tmp/attacker-bin:/usr/bin:/bin",
+        GITHUB_OUTPUT: "/tmp/output",
+        github_env: "/tmp/env",
+        GITHUB_TOKEN: "github-secret",
+        ACTIONS_RUNTIME_TOKEN: "runtime-secret",
+        actions_id_token_request_url: "https://token.invalid",
+        GH_TOKEN: "cli-secret",
+        NODE_AUTH_TOKEN: "registry-secret",
+        NPM_TOKEN: "registry-secret",
+        NODE_OPTIONS: "--require=/tmp/inject.cjs",
+        NODE_PATH: "/tmp/modules",
+        ELECTRON_RUN_AS_NODE: "1",
+        DYLD_INSERT_LIBRARIES: "/tmp/inject.dylib",
+        LD_PRELOAD: "/tmp/inject.so",
+        CUSTOM_DATABASE_PASSWORD: "database-secret",
+        HTML_WRITER_COMPILER_PROOF_BASE64URL: "forged-proof",
+        HTML_WRITER_SMOKE_DIALOG_CAPABILITY: "stale-capability",
+      },
+      "darwin",
+    );
+
+    expect(sanitized).toEqual({
+      HOME: "/Users/runner",
+      USER: "runner",
+      LOGNAME: "runner",
+      LANG: "en_US.UTF-8",
+      LC_CTYPE: "UTF-8",
+      TMPDIR: "/private/tmp/runner/",
+      __CF_USER_TEXT_ENCODING: "0x1F5:0x0:0x0",
+      SECURITYSESSIONID: "186a6",
+      PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+    });
+  });
+
+  it("allows only required Linux display/session context with a fixed executable path", () => {
+    const sanitized = createPackagedAppLaunchEnvironment(
+      {
+        HOME: "/home/runner",
+        USER: "runner",
+        LANG: "C.UTF-8",
+        TMPDIR: "/tmp/runner",
+        DISPLAY: ":99",
+        WAYLAND_DISPLAY: "wayland-0",
+        XAUTHORITY: "/tmp/.Xauthority",
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus",
+        XDG_RUNTIME_DIR: "/run/user/1000",
+        XDG_SESSION_TYPE: "wayland",
+        PATH: "/tmp/attacker-bin:/usr/bin",
+        GITHUB_TOKEN: "github-secret",
+        ACTIONS_RUNTIME_TOKEN: "runtime-secret",
+        NODE_OPTIONS: "--experimental-loader=/tmp/inject.mjs",
+        NODE_PATH: "/tmp/modules",
+        ELECTRON_RUN_AS_NODE: "1",
+        LD_PRELOAD: "/tmp/inject.so",
+        LD_LIBRARY_PATH: "/tmp/attacker-libraries",
+      },
+      "linux",
+    );
+
+    expect(sanitized).toEqual({
+      HOME: "/home/runner",
+      USER: "runner",
+      LANG: "C.UTF-8",
+      TMPDIR: "/tmp/runner",
+      DISPLAY: ":99",
+      WAYLAND_DISPLAY: "wayland-0",
+      XAUTHORITY: "/tmp/.Xauthority",
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus",
+      XDG_RUNTIME_DIR: "/run/user/1000",
+      XDG_SESSION_TYPE: "wayland",
+      PATH: "/usr/bin:/bin",
+    });
+  });
+
+  it("allows only canonical Windows profile context and fixed system executables", () => {
+    const sanitized = createPackagedAppLaunchEnvironment(
+      {
+        SystemRoot: "C:\\Windows",
+        WINDIR: "C:\\Windows",
+        TEMP: "C:\\Users\\runner\\AppData\\Local\\Temp",
+        TMP: "C:\\Users\\runner\\AppData\\Local\\Temp",
+        USERPROFILE: "C:\\Users\\runner",
+        APPDATA: "C:\\Users\\runner\\AppData\\Roaming",
+        LOCALAPPDATA: "C:\\Users\\runner\\AppData\\Local",
+        PATHEXT: ".COM;.EXE;.BAT;.CMD",
+        PATH: "C:\\attacker-bin",
+        ComSpec: "C:\\attacker-bin\\cmd.exe",
+        GITHUB_OUTPUT: "C:\\runner\\output",
+        GITHUB_TOKEN: "github-secret",
+        ACTIONS_RUNTIME_TOKEN: "runtime-secret",
+        NPM_TOKEN: "registry-secret",
+        NODE_OPTIONS: "--experimental-loader=C:\\inject.mjs",
+        NODE_PATH: "C:\\modules",
+        ELECTRON_RUN_AS_NODE: "1",
+        HTML_WRITER_SMOKE_DIALOG_CAPABILITY: "stale-capability",
+      },
+      "win32",
+    );
+
+    expect(sanitized).toEqual({
+      SystemRoot: "C:\\Windows",
+      WINDIR: "C:\\Windows",
+      PATH: "C:\\Windows\\System32",
+      COMSPEC: "C:\\Windows\\System32\\cmd.exe",
+      TEMP: "C:\\Users\\runner\\AppData\\Local\\Temp",
+      TMP: "C:\\Users\\runner\\AppData\\Local\\Temp",
+      USERPROFILE: "C:\\Users\\runner",
+      APPDATA: "C:\\Users\\runner\\AppData\\Roaming",
+      LOCALAPPDATA: "C:\\Users\\runner\\AppData\\Local",
+      PATHEXT: ".COM;.EXE;.BAT;.CMD",
+    });
+  });
+});
+
+describe("compiler proof handoff", () => {
+  it("keeps source maps as proof evidence but intentionally omits them from ASAR", () => {
+    const compilationAssets = [
+      { relativePath: "main/index.js", sha256: "a".repeat(64), sizeBytes: 1 },
+      {
+        relativePath: "main/index.js.map",
+        sha256: "b".repeat(64),
+        sizeBytes: 2,
+      },
+    ];
+    expect(
+      assertPackagedWebpackArchiveAssets(
+        ["/.webpack/main/index.js"],
+        compilationAssets,
+      ),
+    ).toEqual([compilationAssets[0]]);
+    expect(() =>
+      assertPackagedWebpackArchiveAssets(
+        ["/.webpack/main/index.js", "/.webpack/main/index.js.map"],
+        compilationAssets,
+      ),
+    ).toThrow(/must omit compiler source maps/i);
+  });
+
+  it("keeps the first compiler/native origin proof immutable in the parent", () => {
+    const receiver = createCompilerProofMessageReceiver("win32-x64");
+    const compilerProof = {
+      schemaVersion: 1,
+      assets: [
+        {
+          relativePath: "main/index.js",
+          sha256: "a".repeat(64),
+          sizeBytes: 42,
+        },
+      ],
+      carriers: [
+        {
+          relativePath: `main/html-writer-compilation-proof-${"b".repeat(64)}.json`,
+          sha256: "b".repeat(64),
+          sizeBytes: 99,
+        },
+      ],
+    };
+    const nativeApplicationTree = {
+      $schema:
+        "https://raw.githubusercontent.com/sicxz/html-writer/v0.2.0-beta.1/config/native-application-tree.schema.json",
+      schemaVersion: 1,
+      target: { id: "win32-x64", platform: "win32", arch: "x64" },
+      product: {
+        name: "HTML Writer",
+        executableName: "HTML Writer",
+        applicationId: "io.github.sicxz.htmlwriter",
+        version: "0.2.0-beta.1",
+      },
+      applicationRootName: ".",
+      applicationRootMode: null,
+      entries: [
+        {
+          relativePath: "HTML Writer.exe",
+          type: "file",
+          mode: null,
+          sha256: "c".repeat(64),
+          sizeBytes: 42,
+        },
+      ],
+    };
+    receiver.accept({
+      type: "html-writer-webpack-compilation-proof",
+      targetId: "win32-x64",
+      compiler: compilerProof,
+      nativeApplicationTree,
+    });
+
+    const captured = receiver.take();
+    expect(captured).toEqual({ compiler: compilerProof, nativeApplicationTree });
+    compilerProof.assets[0]!.sha256 = "d".repeat(64);
+    nativeApplicationTree.entries[0]!.sha256 = "e".repeat(64);
+    expect(captured.compiler.assets[0].sha256).toBe("a".repeat(64));
+    expect(captured.nativeApplicationTree.entries[0].sha256).toBe(
+      "c".repeat(64),
+    );
+    expect(() =>
+      receiver.accept({
+        type: "html-writer-webpack-compilation-proof",
+        targetId: "win32-x64",
+        compiler: compilerProof,
+        nativeApplicationTree,
+      }),
+    ).toThrow(/already received/i);
   });
 });
 
 describe("packaged smoke window sizing", () => {
   it("uses the preferred dialog size when the host display can fit it", () => {
-    expect(
-      getPackagedSmokeWindowSizes({ width: 1440, height: 847 }),
-    ).toEqual({
+    expect(getPackagedSmokeWindowSizes({ width: 1440, height: 847 })).toEqual({
       dialog: { width: 1200, height: 760 },
       minimum: { width: 760, height: 560 },
     });
   });
 
   it("constrains the dialog exercise to the host's available launch bounds", () => {
-    expect(
-      getPackagedSmokeWindowSizes({ width: 1024, height: 684 }),
-    ).toEqual({
+    expect(getPackagedSmokeWindowSizes({ width: 1024, height: 684 })).toEqual({
       dialog: { width: 1024, height: 684 },
       minimum: { width: 760, height: 560 },
     });
@@ -473,9 +1334,7 @@ describe("packaged smoke window sizing", () => {
   });
 
   it("accepts the exact supported minimum window", () => {
-    expect(
-      getPackagedSmokeWindowSizes({ width: 760, height: 560 }),
-    ).toEqual({
+    expect(getPackagedSmokeWindowSizes({ width: 760, height: 560 })).toEqual({
       dialog: { width: 760, height: 560 },
       minimum: { width: 760, height: 560 },
     });
@@ -573,331 +1432,167 @@ describe("macOS DMG lifecycle", () => {
   });
 });
 
-describe("Squirrel uninstall proof", () => {
-  it("selects the versioned Electron executable instead of Squirrel stubs", async () => {
-    const temporaryDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "html-writer-installed-app-"),
-    );
-    temporaryDirectories.push(temporaryDirectory);
-    const installRoot = path.join(temporaryDirectory, "HTMLWriter");
-    const applicationRoot = path.join(installRoot, "app-0.2.0-beta1");
-    await mkdir(path.join(applicationRoot, "resources"), { recursive: true });
-    await Promise.all([
-      writeFile(path.join(installRoot, "HTML Writer.exe"), "stub", "utf8"),
-      writeFile(
-        path.join(applicationRoot, "HTML Writer.exe"),
-        "electron",
-        "utf8",
-      ),
-      writeFile(
-        path.join(applicationRoot, "resources", "app.asar"),
-        "asar",
-        "utf8",
-      ),
-    ]);
-
-    await expect(
-      findInstalledWindowsApplicationExecutable(
-        installRoot,
-        "HTML Writer.exe",
-      ),
-    ).resolves.toBe(path.join(applicationRoot, "HTML Writer.exe"));
-  });
-
-  it("runs an ownership-checked fallback but preserves the uninstall failure", async () => {
-    const uninstallError = new Error("Squirrel uninstall failed");
-    const fallback = vi.fn(async () => undefined);
-
-    await expect(
-      runWithFallbackPreservingFailure(
-        async () => {
-          throw uninstallError;
-        },
-        fallback,
-      ),
-    ).rejects.toBe(uninstallError);
-    expect(fallback).toHaveBeenCalledOnce();
-
-    const fallbackError = new Error("ownership check failed");
-    await expect(
-      runWithFallbackPreservingFailure(
-        async () => {
-          throw uninstallError;
-        },
-        async () => {
-          throw fallbackError;
-        },
-      ),
-    ).rejects.toMatchObject({ errors: [uninstallError, fallbackError] });
-  });
-
-  it("runs cleanup at most once, including concurrent calls", async () => {
-    let calls = 0;
-    const cleanup = createAtMostOnceAsync(async () => {
-      calls += 1;
-      return "clean";
+describe("packaged smoke cleanup", () => {
+  it("terminates the exact spawned Windows application process tree", async () => {
+    const child = Object.assign(new EventEmitter(), {
+      exitCode: null as number | null,
+      pid: 4182,
+      signalCode: null as NodeJS.Signals | null,
     });
+    const executeFile = vi.fn().mockResolvedValue({ stderr: "", stdout: "" });
+    const closed = new Promise<void>((resolve) => child.once("close", resolve));
+    let completed = false;
 
-    await expect(Promise.all([cleanup(), cleanup(), cleanup()])).resolves.toEqual(
-      ["clean", "clean", "clean"],
-    );
-    await expect(cleanup()).resolves.toBe("clean");
-    expect(calls).toBe(1);
-  });
+    const termination = terminateWindowsProcessTree(
+      child,
+      closed,
+      executeFile,
+      5_000,
+      { SystemRoot: "C:\\Windows", PATH: "C:\\attacker-bin" },
+    ).then(() => {
+      completed = true;
+    });
+    await vi.waitFor(() => expect(executeFile).toHaveBeenCalledOnce());
 
-  it("reconciles a delayed Update.exe after a failed installer process", async () => {
-    let attempts = 0;
-    const inspectedPaths: string[] = [];
-    const updateExecutable = await waitForSquirrelUpdateExecutable(
-      "C:\\isolated-local-app-data",
+    expect(executeFile).toHaveBeenCalledWith(
+      "C:\\Windows\\System32\\taskkill.exe",
+      ["/PID", "4182", "/T", "/F"],
       {
-        timeoutMilliseconds: 100,
-        pollMilliseconds: 0,
-        inspectPath: async (candidate: string) => {
-          inspectedPaths.push(candidate);
-          attempts += 1;
-          if (attempts < 3) {
-            throw Object.assign(new Error("not installed yet"), {
-              code: "ENOENT",
-            });
-          }
-          return {
-            isFile: () => true,
-            isSymbolicLink: () => false,
-          };
+        cwd: "C:\\Windows\\System32",
+        env: {
+          SystemRoot: "C:\\Windows",
+          WINDIR: "C:\\Windows",
+          PATH: "C:\\Windows\\System32",
         },
-        pause: async () => undefined,
+        timeout: 5_000,
+        windowsHide: true,
       },
     );
+    child.emit("exit", 0, null);
+    await Promise.resolve();
+    expect(completed).toBe(false);
+    child.exitCode = 0;
+    child.emit("close", 0, null);
+    await termination;
+    expect(completed).toBe(true);
+  });
 
-    expect(updateExecutable).toBe(
-      "C:\\isolated-local-app-data\\HTMLWriter\\Update.exe",
+  it("handles stopped Windows children and surfaces tree-termination failures", async () => {
+    const executeFile = vi.fn();
+    const alreadyStopped = Object.assign(new EventEmitter(), {
+      exitCode: 0,
+      pid: 4182,
+      signalCode: null,
+    });
+
+    await terminateWindowsProcessTree(
+      alreadyStopped,
+      Promise.resolve(),
+      executeFile,
     );
-    expect(attempts).toBe(3);
-    expect(new Set(inspectedPaths)).toEqual(
-      new Set([
-        "C:\\isolated-local-app-data\\HTMLWriter\\Update.exe",
-      ]),
-    );
-    expect(inspectedPaths).not.toContain(
-      "C:\\isolated-local-app-data\\SquirrelTemp\\Update.exe",
-    );
+    expect(executeFile).not.toHaveBeenCalled();
+
+    await expect(
+      terminateWindowsProcessTree(
+        Object.assign(new EventEmitter(), {
+          exitCode: null,
+          pid: 0,
+          signalCode: null,
+        }),
+        new Promise(() => undefined),
+        executeFile,
+      ),
+    ).rejects.toThrow(/positive Windows process ID/i);
+
+    const running = Object.assign(new EventEmitter(), {
+      exitCode: null,
+      pid: 4182,
+      signalCode: null,
+    });
+    const denied = new Error("taskkill access denied");
+    await expect(
+      terminateWindowsProcessTree(
+        running,
+        new Promise(() => undefined),
+        vi.fn().mockRejectedValue(denied),
+        5_000,
+        { SystemRoot: "C:\\Windows" },
+      ),
+    ).rejects.toBe(denied);
+    await expect(
+      terminateWindowsProcessTree(
+        running,
+        new Promise(() => undefined),
+        vi.fn().mockResolvedValue({ stderr: "", stdout: "" }),
+        0,
+        { SystemRoot: "C:\\Windows" },
+      ),
+    ).rejects.toThrow(/did not terminate and close/i);
+
+    await expect(
+      terminateWindowsProcessTree(
+        running,
+        new Promise(() => undefined),
+        vi.fn(() => new Promise(() => undefined)),
+        1,
+        { SystemRoot: "C:\\Windows" },
+      ),
+    ).rejects.toThrow(/within 1 ms/i);
+  });
+
+  it("preserves both a smoke failure and its cleanup failure", async () => {
+    const smokeError = new Error("behavior smoke failed");
+    const cleanupError = new Error("cleanup failed");
+    const cleanup = vi.fn(async () => {
+      throw cleanupError;
+    });
+
+    await expect(
+      runWithCleanupPreservingFailure(async () => {
+        throw smokeError;
+      }, cleanup),
+    ).rejects.toMatchObject({ errors: [smokeError, cleanupError] });
+    expect(cleanup).toHaveBeenCalledOnce();
+
+    const failedCleanupAfterSuccess = vi.fn(async () => {
+      throw cleanupError;
+    });
+    await expect(
+      runWithCleanupPreservingFailure(
+        async () => "passed",
+        failedCleanupAfterSuccess,
+      ),
+    ).rejects.toBe(cleanupError);
+    expect(failedCleanupAfterSuccess).toHaveBeenCalledOnce();
+
+    await expect(
+      runWithCleanupPreservingFailure(
+        async () => "passed",
+        async () => undefined,
+      ),
+    ).resolves.toBe("passed");
   });
 
   it("runs every cleanup step and preserves all failures", async () => {
     const operations: string[] = [];
-    const first = new Error("uninstall failed");
-    const second = new Error("registry cleanup failed");
+    const first = new Error("first cleanup failed");
+    const second = new Error("third cleanup failed");
 
     await expect(
       runCleanupSteps([
         async () => {
-          operations.push("uninstall");
+          operations.push("first");
           throw first;
         },
         async () => {
-          operations.push("shortcuts");
+          operations.push("second");
         },
         async () => {
-          operations.push("registry");
+          operations.push("third");
           throw second;
         },
       ]),
     ).rejects.toMatchObject({ errors: [first, second] });
-    expect(operations).toEqual(["uninstall", "shortcuts", "registry"]);
-  });
-
-  it("tracks both shell shortcuts and every owned install artifact", () => {
-    const installRoot = path.join("profile", "AppData", "Local", "HTMLWriter");
-    const executablePath = path.join(
-      installRoot,
-      "app-0.2.0-beta.1",
-      "HTML Writer.exe",
-    );
-    const shortcutPaths = [
-      {
-        label: "Start Menu shortcut",
-        path: path.join("real-profile", "Start Menu", "HTML Writer.lnk"),
-      },
-      {
-        label: "Desktop shortcut",
-        path: path.join("real-profile", "Desktop", "HTML Writer.lnk"),
-      },
-    ];
-    const updateExecutable = path.join(installRoot, "Update.exe");
-    const artifacts = getSquirrelUninstallArtifacts({
-      executablePath,
-      shortcutPaths,
-      updateExecutable,
-    });
-
-    expect(artifacts).toEqual([
-      { label: "application executable", path: executablePath },
-      ...shortcutPaths,
-      {
-        label: "Squirrel package cache",
-        path: path.join(installRoot, "packages"),
-      },
-      {
-        allowedRemainingEntries: [".dead", "Update.exe"],
-        label: "isolated install root contents",
-        path: installRoot,
-        requiredRemainingEntries: [".dead"],
-      },
-    ]);
-
-    const unrelatedParent = path.dirname(installRoot);
-    expect(
-      getRemainingSquirrelUninstallArtifacts(
-        artifacts,
-        (candidate: { path: string }) => candidate.path === unrelatedParent,
-      ),
-    ).toEqual([]);
-
-    for (const artifact of artifacts) {
-      expect(
-        getRemainingSquirrelUninstallArtifacts(
-          artifacts,
-          (candidate: { path: string }) => candidate.path === artifact.path,
-        ),
-      ).toEqual([artifact]);
-    }
-  });
-
-  it("accepts an absent root or exactly Squirrel's regular .dead tombstone", async () => {
-    const temporaryDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "html-writer-squirrel-state-"),
-    );
-    temporaryDirectories.push(temporaryDirectory);
-    const installRoot = path.join(temporaryDirectory, "HTMLWriter");
-    await mkdir(installRoot);
-    const artifacts = [
-      {
-        allowedRemainingEntries: [".dead"],
-        label: "isolated install root contents",
-        path: installRoot,
-      },
-    ];
-
-    expect(getRemainingSquirrelUninstallArtifacts(artifacts)).toEqual(
-      artifacts,
-    );
-    await writeFile(path.join(installRoot, ".dead"), "", "utf8");
-    expect(getRemainingSquirrelUninstallArtifacts(artifacts)).toEqual([]);
-    await mkdir(path.join(installRoot, "app-0.2.0-beta.1"));
-    expect(getRemainingSquirrelUninstallArtifacts(artifacts)).toEqual(
-      artifacts,
-    );
-    await rm(installRoot, { recursive: true });
-    expect(getRemainingSquirrelUninstallArtifacts(artifacts)).toEqual([]);
-  });
-
-  it("accepts Squirrel's regular updater beside its required uninstall tombstone", async () => {
-    const temporaryDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "html-writer-squirrel-updater-tombstone-"),
-    );
-    temporaryDirectories.push(temporaryDirectory);
-    const installRoot = path.join(temporaryDirectory, "HTMLWriter");
-    await mkdir(installRoot);
-    const artifacts = getSquirrelUninstallArtifacts({
-      executablePath: undefined,
-      shortcutPaths: [],
-      updateExecutable: path.join(installRoot, "Update.exe"),
-    });
-
-    await writeFile(path.join(installRoot, "Update.exe"), "updater", "utf8");
-    expect(getRemainingSquirrelUninstallArtifacts(artifacts)).toEqual([
-      artifacts.at(-1),
-    ]);
-
-    await writeFile(path.join(installRoot, ".dead"), "", "utf8");
-    expect(getRemainingSquirrelUninstallArtifacts(artifacts)).toEqual([]);
-
-    await mkdir(path.join(installRoot, "app-0.2.0-beta.1"));
-    expect(getRemainingSquirrelUninstallArtifacts(artifacts)).toEqual([
-      artifacts.at(-1),
-    ]);
-  });
-
-  it("reports bounded install-root entries when uninstall proof fails", async () => {
-    const temporaryDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "html-writer-squirrel-diagnostics-"),
-    );
-    temporaryDirectories.push(temporaryDirectory);
-    const installRoot = path.join(temporaryDirectory, "HTMLWriter");
-    await mkdir(path.join(installRoot, "00-unexpected-directory"), {
-      recursive: true,
-    });
-    await Promise.all(
-      Array.from({ length: 22 }, (_, index) =>
-        writeFile(
-          path.join(installRoot, `unexpected-${String(index).padStart(2, "0")}.log`),
-          "diagnostic",
-          "utf8",
-        ),
-      ),
-    );
-
-    const diagnostic = inspectSquirrelArtifactForDiagnostics({
-      allowedRemainingEntries: [".dead", "Update.exe"],
-      label: "isolated install root contents",
-      path: installRoot,
-      requiredRemainingEntries: [".dead"],
-    });
-
-    expect(diagnostic).toMatchObject({
-      entryCount: 23,
-      label: "isolated install root contents",
-      omittedEntryCount: 3,
-      path: installRoot,
-    });
-    expect(diagnostic.entries).toHaveLength(20);
-    expect(diagnostic.entries).toContainEqual({
-      kind: "directory",
-      name: "00-unexpected-directory",
-    });
-  });
-
-  it("can prove cleanup after a partial install without a discovered app executable", () => {
-    const updateExecutable = path.join(
-      "profile",
-      "AppData",
-      "Local",
-      "HTMLWriter",
-      "Update.exe",
-    );
-    const artifacts = getSquirrelUninstallArtifacts({
-      executablePath: undefined,
-      shortcutPaths: [],
-      updateExecutable,
-    });
-
-    expect(artifacts.some((artifact: { path?: string }) => !artifact.path)).toBe(
-      false,
-    );
-    expect(artifacts.map((artifact: { label: string }) => artifact.label)).toEqual([
-      "Squirrel package cache",
-      "isolated install root contents",
-    ]);
-  });
-
-  it("rejects a .dead directory instead of treating it as a tombstone", async () => {
-    const temporaryDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "html-writer-squirrel-dead-directory-"),
-    );
-    temporaryDirectories.push(temporaryDirectory);
-    const installRoot = path.join(temporaryDirectory, "HTMLWriter");
-    await mkdir(path.join(installRoot, ".dead"), { recursive: true });
-    const artifacts = [
-      {
-        allowedRemainingEntries: [".dead"],
-        label: "isolated install root contents",
-        path: installRoot,
-      },
-    ];
-
-    expect(getRemainingSquirrelUninstallArtifacts(artifacts)).toEqual(
-      artifacts,
-    );
+    expect(operations).toEqual(["first", "second", "third"]);
   });
 });

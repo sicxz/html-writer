@@ -15,7 +15,9 @@ export const releaseManifestPath = path.join(
 );
 
 const supportedTargetIds = ["darwin-arm64", "darwin-x64", "win32-x64"];
-const supportedArtifactKinds = new Set(["dmg", "zip", "squirrel"]);
+const supportedArtifactKinds = new Set(["dmg", "zip"]);
+const releaseArtifactBaseName = "HTML-Writer";
+const releaseVersion = "0.2.0-beta.1";
 const safeIdentifier = /^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){2,}$/;
 const safeArtifactBaseName = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/;
 const semver = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/;
@@ -65,9 +67,6 @@ function expectedArtifactName(manifest, target, kind) {
   if (kind === "dmg") {
     return `${prefix}.dmg`;
   }
-  if (kind === "squirrel") {
-    return `${prefix}-Setup.exe`;
-  }
   return target.platform === "win32" ? `${prefix}-portable.zip` : `${prefix}.zip`;
 }
 
@@ -93,10 +92,18 @@ export function validateReleaseManifest(manifest) {
     "product.artifactBaseName is not safe.",
   );
   assert(
+    manifest.product.artifactBaseName === releaseArtifactBaseName,
+    `product.artifactBaseName must be ${releaseArtifactBaseName}.`,
+  );
+  assert(
     safeIdentifier.test(manifest.product.applicationId),
     "product.applicationId must be a reverse-DNS identifier.",
   );
   assert(semver.test(manifest.product.version), "product.version must be SemVer.");
+  assert(
+    manifest.product.version === releaseVersion,
+    `product.version must be ${releaseVersion}.`,
+  );
 
   assert(Array.isArray(manifest.targets), "targets must be an array.");
   assert(
@@ -116,7 +123,13 @@ export function validateReleaseManifest(manifest) {
         (target.platform === "win32" && target.platformLabel === "Windows"),
       `target ${target.id} has an invalid platform label.`,
     );
-    assert(Array.isArray(target.artifacts) && target.artifacts.length === 2, `target ${target.id} must define two artifacts.`);
+    const expectedKinds =
+      target.platform === "darwin" ? ["dmg", "zip"] : ["zip"];
+    assert(
+      Array.isArray(target.artifacts) &&
+        target.artifacts.length === expectedKinds.length,
+      `target ${target.id} must define exactly ${expectedKinds.join(" and ")}.`,
+    );
     const targetKinds = new Set();
     for (const artifact of target.artifacts) {
       assert(isObject(artifact), `target ${target.id} contains an invalid artifact.`);
@@ -130,10 +143,15 @@ export function validateReleaseManifest(manifest) {
       assert(!publicNames.has(artifact.fileName), `artifact file name ${artifact.fileName} is duplicated.`);
       publicNames.add(artifact.fileName);
     }
-    assert(targetKinds.has("zip"), `target ${target.id} must define a ZIP artifact.`);
     assert(
-      target.platform === "darwin" ? targetKinds.has("dmg") : targetKinds.has("squirrel"),
-      `target ${target.id} is missing its nativeMachine distribution artifact.`,
+      expectedKinds.every((kind) => targetKinds.has(kind)),
+      `target ${target.id} is missing a canonical artifact kind.`,
+    );
+    assert(
+      target.artifacts.every(
+        (artifact, index) => artifact.kind === expectedKinds[index],
+      ),
+      `target ${target.id} artifacts must use canonical order ${expectedKinds.join(", ")}.`,
     );
   }
   assert(

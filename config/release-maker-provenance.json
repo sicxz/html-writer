@@ -1,0 +1,37 @@
+{
+  "$schema": "./release-maker-provenance.schema.json",
+  "schemaVersion": 1,
+  "makers": [
+    {
+      "id": "dmg",
+      "platforms": [
+        "darwin"
+      ],
+      "classification": "format-only",
+      "implementation": {
+        "className": "MakerDMG",
+        "integrity": "sha512-vh8/mnu3xyMbRcz3S0TV1rB7ZyGhMK60Yz2f2R+Zmj1EbAivLEq5UAvzHdB+kLttr0Dpjp2FIX4TcZ9neD4Y9g==",
+        "lockPath": "node_modules/@electron-forge/maker-dmg",
+        "name": "@electron-forge/maker-dmg",
+        "version": "7.11.2"
+      },
+      "reason": "The DMG maker wraps the already licensed application, project artwork, and an Applications link without adding an executable payload."
+    },
+    {
+      "id": "zip",
+      "platforms": [
+        "darwin",
+        "win32"
+      ],
+      "classification": "format-only",
+      "implementation": {
+        "className": "MakerZIP",
+        "integrity": "sha512-FWnOm2MORX/nt8psnEtID3Vnt8Blby1NkzjU3KjXBPF9kave71C3lI8KbBbCeKKyTQ/S00i2FiglKdRWQ1WNTw==",
+        "lockPath": "node_modules/@electron-forge/maker-zip",
+        "name": "@electron-forge/maker-zip",
+        "version": "7.11.2"
+      },
+      "reason": "The ZIP maker compresses the already licensed packaged application without adding an executable payload."
+    }
+  ]
+}

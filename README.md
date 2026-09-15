@@ -31,11 +31,16 @@ The release manifest declares these native targets:
 | --- | --- | --- | --- |
 | Apple Silicon Mac | `HTML-Writer-0.2.0-beta.1-macOS-arm64.dmg` | `HTML-Writer-0.2.0-beta.1-macOS-arm64.zip` | macOS 13 Ventura |
 | Intel Mac | `HTML-Writer-0.2.0-beta.1-macOS-x64.dmg` | `HTML-Writer-0.2.0-beta.1-macOS-x64.zip` | macOS 13 Ventura |
-| 64-bit Windows PC | `HTML-Writer-0.2.0-beta.1-Windows-x64-Setup.exe` | `HTML-Writer-0.2.0-beta.1-Windows-x64-portable.zip` | Windows 10 |
+| 64-bit Windows PC | `HTML-Writer-0.2.0-beta.1-Windows-x64-portable.zip` | — | Windows 10 |
+
+The five application downloads cover three native targets, not five editions:
+each Mac architecture has a normal DMG and a manual-extraction ZIP, while
+Windows x64 has one portable ZIP. Download only the file that matches your
+operating system, CPU architecture, and preferred Mac format.
 
 Electron 44 requires macOS 13 or later and Windows 10 or later. Electron 44 publishes only 64-bit builds. HTML Writer currently packages macOS arm64, macOS x64, and Windows x64; it does not publish Linux, Windows Arm, or 32-bit builds. See the [Electron 44 release notes](https://www.electronjs.org/blog/electron-44-0) and [Electron's Windows compatibility note](https://www.electronjs.org/docs/latest/breaking-changes#removed-windows-7--8--81-support).
 
-The DMG is the normal macOS install; the macOS ZIP is a manual-extraction alternative. The Squirrel Setup executable is the normal Windows install; the Windows ZIP is a portable alternative. HTML Writer does not currently check for or install updates in any format.
+The DMG is the normal macOS install; the macOS ZIP is a manual-extraction alternative. The Windows preview is portable: extract the complete ZIP before launching it. HTML Writer does not currently provide a Windows installer or check for updates.
 
 ### First launch on macOS
 
@@ -57,23 +62,25 @@ To uninstall the app, quit it and move `HTML Writer.app` to the Trash. Your docu
 
 ### First launch on Windows
 
-The preview installer and portable executable are unsigned. Microsoft Defender SmartScreen may show “Windows protected your PC,” and managed computers may prohibit an override.
+The portable executable is unsigned. Microsoft Defender SmartScreen may show “Windows protected your PC,” and managed computers may prohibit an override.
 
-1. Download the x64 Setup executable or portable ZIP from this repository's release page. Extract the entire portable ZIP before running it.
+1. Download the x64 portable ZIP from this repository's release page. Extract the entire ZIP before running it.
 2. In PowerShell, compare its SHA-256 digest with the checksum published on that release:
 
    ~~~powershell
-   Get-FileHash .\HTML-Writer-0.2.0-beta.1-Windows-x64-Setup.exe -Algorithm SHA256
+   Get-FileHash .\HTML-Writer-0.2.0-beta.1-Windows-x64-portable.zip -Algorithm SHA256
    ~~~
 
-3. Run Setup for the installed version, then open HTML Writer from the Start menu. For the portable version, run `HTML Writer.exe` from the extracted folder.
+3. Run `HTML Writer.exe` from the extracted folder.
 4. If SmartScreen offers **More info > Run anyway**, use it only after you have verified the release URL and checksum. Follow your organization's policy on a managed computer.
 
 Do not turn off SmartScreen system-wide. Microsoft documents unsigned-download behavior and the limits of overrides in [SmartScreen reputation for Windows app developers](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation).
 
 If a release does not provide a matching checksum, do not override an operating-system warning for that file.
 
-Quit HTML Writer, then uninstall the Setup version through **Settings > Apps > Installed apps**. To remove the portable version, quit the app and delete its extracted folder. Squirrel may retain a small `%LOCALAPPDATA%\HTMLWriter` directory containing its `Update.exe` and `.dead` uninstall tombstone. The release smoke test permits that known residue only after confirming that the application payload, package cache, shortcuts, and uninstall registration were removed. Either method leaves your documents, `.html-writer-backups`, recent-path preferences, and custom templates in place; review [PRIVACY.md](PRIVACY.md#removing-local-data) before removing those separately.
+To remove the portable app, quit HTML Writer and delete its extracted folder. This leaves your documents, `.html-writer-backups`, recent-path preferences, and custom templates in place; review [PRIVACY.md](PRIVACY.md#removing-local-data) before removing those separately.
+
+“Portable” means installer-free, not zero-footprint: preferences and custom templates still use the normal Windows application-data directory.
 
 ## A short tour
 
@@ -140,7 +147,7 @@ HTML Writer treats opened documents as untrusted.
 - Paths are canonicalized and confined to the selected file or workspace. Escaping symbolic links and backup paths are rejected.
 - Release builds disable risky Electron fuses and load application code from the packaged ASAR.
 
-The app has no account, telemetry, cloud sync, or automatic updater. It stores recent paths and installed templates in Electron's per-user application-data directory. Open documents may still load passive HTTPS images, styles, fonts, audio, or video. Those requests reveal the requested URL and network metadata such as your IP address to the remote host, although HTML Writer strips credentials and cookies. Read [PRIVACY.md](PRIVACY.md) for the complete policy.
+The app has no account, telemetry, cloud sync, or automatic updater. It stores recent paths and installed templates locally, and Electron may create ordinary runtime/profile state in the same per-user application-data directory. Open documents may still load passive HTTPS images, styles, fonts, audio, or video. Those requests reveal the requested URL and network metadata such as your IP address to the remote host, although HTML Writer strips credentials and cookies. Read [PRIVACY.md](PRIVACY.md) for the complete policy and removal instructions.
 
 Report a vulnerability through [GitHub private vulnerability reporting](https://github.com/sicxz/html-writer/security/advisories/new), not a public issue. See [SECURITY.md](SECURITY.md) for supported versions and reporting details.
 
@@ -148,7 +155,9 @@ Report a vulnerability through [GitHub private vulnerability reporting](https://
 
 - This is a content editor for static HTML documents, not a browser, source editor, page builder, or developer-tools replacement.
 - HTML Writer does not promise that every HTML structure is editable. Ambiguous, overlapping, non-UTF-8, or unsafe content opens read-only.
+- Documents that use declarative Shadow DOM open read-only, and HTML Writer neutralizes the activating template attribute in its rendered copy because closed shadow roots cannot be locked or inspected safely.
 - Stylesheets, inline styles, classes, IDs, arbitrary attributes, images, scripts, forms, frames, and layout structure are not editable.
+- Undo history belongs to the current open document session. After a structural formatting change, HTML Writer keeps the newest 100 editor operations. Existing source-mapped lists can switch between bullets and numbers, but cannot be flattened to paragraphs in the visual editor because that would exceed their source mapping.
 - Markdown conversion preserves a supported semantic subset, not arbitrary HTML layout or CSS.
 - Conversion destinations stay inside the active workspace. In a folder workspace, Save As also stays inside that folder; a direct-file workspace can save a copy elsewhere.
 - Markdown authoring, live paired-file synchronization, file associations, automatic updates, and cloud storage are not implemented.
@@ -182,20 +191,33 @@ npm run audit:build
 npm run release:preflight
 ~~~
 
-Create packages only on the matching native host:
+Create and behavior-smoke packages only on the matching native host. The
+compiler/native proof and smoke result are required release evidence:
 
 ~~~sh
 # Apple Silicon Mac
-npm run make -- --target=darwin-arm64
+npm run make -- --target=darwin-arm64 --compiler-proof-result=out/compiler-proof/darwin-arm64.json --smoke-result=out/release/darwin-arm64/smoke-result.json
 
 # Intel Mac
-npm run make -- --target=darwin-x64
+npm run make -- --target=darwin-x64 --compiler-proof-result=out/compiler-proof/darwin-x64.json --smoke-result=out/release/darwin-x64/smoke-result.json
 
 # 64-bit Windows
-npm run make -- --target=win32-x64
+npm run make -- --target=win32-x64 --compiler-proof-result=out/compiler-proof/win32-x64.json --smoke-result=out/release/win32-x64/smoke-result.json
 ~~~
 
-Canonical release files are written under `out/release/<target>/`. Unpacked applications used by the smoke test are written under `out/package/<target>/`. Package creation alone is not a support result; the packaged application must pass its native behavioral smoke.
+Canonical release files and the smoke result are written under
+`out/release/<target>/`; the compact compiler/native proof and its canonical
+`<target>.native-application-tree.json` sidecar are written under
+`out/compiler-proof/`. The sidecar binds every post-package application entry
+by relative path and type, including symlink targets, plus every file's size
+and SHA-256 digest. It also binds macOS permission bits; Windows permissions
+are normalized because ZIP extraction does not preserve POSIX modes. Unpacked
+applications used by the smoke test are written under `out/package/<target>/`.
+Package creation alone is not a support result: a fresh job must show that
+every exact DMG/ZIP candidate contains that same application tree and the
+compiler-emitted runtime-asset inventory, including renderer HTML and
+JavaScript. Timestamps, ownership, and extended attributes are intentionally
+not claims of this portable tree proof.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) before changing code. The [distribution guide](docs/DISTRIBUTION.md) explains preview, signed direct-download, and app-store release paths.
 

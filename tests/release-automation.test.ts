@@ -1,7 +1,9 @@
 import {
   mkdtemp,
   mkdir,
+  open,
   readFile,
+  rename,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -53,6 +55,7 @@ const {
   expectedReleaseBundleNames,
   generateCycloneDxSbom,
   generateDependencyInventory,
+  RELEASE_BUNDLE_RECEIPT_SCHEMA,
   validateAggregateReceipt,
   validateDraftReleaseState,
   verifyReleaseBundle,
@@ -62,6 +65,7 @@ const { loadReleaseManifest } = releaseManifestModule;
 const {
   createNativeReleaseReceipt,
   hashFile,
+  NATIVE_RECEIPT_SCHEMA,
   nativeReceiptFileName,
   REQUIRED_SMOKE_BEHAVIORS,
   requiredPackageVerificationResults,
@@ -108,15 +112,18 @@ function smokeResult(target: TargetSpecification) {
     targetId: target.id,
     status: "passed",
     signingClass: target.platform === "darwin" ? "ad-hoc" : "unsigned",
-    completedBehaviors: [
-      ...REQUIRED_SMOKE_BEHAVIORS,
-    ],
+    completedBehaviors: [...REQUIRED_SMOKE_BEHAVIORS],
     packages: target.artifacts.map((artifact) => ({
       fileName: artifact.fileName,
       kind: artifact.kind,
       sha256: "a".repeat(64),
       sizeBytes: 1,
       smokeStatus: "passed",
+      visibilityEvidence: {
+        displayVisibility:
+          target.platform === "darwin" ? "screen-locked" : "visible",
+        nativeWindowVisible: true,
+      },
       verificationResults: requiredPackageVerificationResults(target, artifact),
     })),
   };
@@ -125,6 +132,7 @@ function smokeResult(target: TargetSpecification) {
 async function createNativeInputs(
   root: string,
   manifest: ReleaseManifest,
+  workflowRunId = "67890",
 ) {
   for (const [targetIndex, target] of manifest.targets.entries()) {
     const targetRoot = path.join(root, `native-${target.id}`);
@@ -150,7 +158,7 @@ async function createNativeInputs(
       smokeResult: packagedSmoke,
       build: {
         repository,
-        workflowRunId: "12345",
+        workflowRunId,
         workflowRunAttempt: 2,
         runnerOs: target.platform === "darwin" ? "macOS" : "Windows",
         nodeVersion: "v22.23.1",
@@ -168,22 +176,19 @@ async function createNativeInputs(
 
 afterEach(async () => {
   await Promise.all(
-    temporaryDirectories.splice(0).map((directory) =>
-      rm(directory, { force: true, recursive: true }),
-    ),
+    temporaryDirectories
+      .splice(0)
+      .map((directory) => rm(directory, { force: true, recursive: true })),
   );
 });
 
 describe("release CLI option parsing", () => {
   it("accepts each option spelling and rejects malformed input consistently", () => {
     expect(
-      parseCliOptions(
-        ["--input=native", "--output", "bundle", "--json"],
-        {
-          valueOptions: ["--input", "--output"],
-          booleanOptions: ["--json"],
-        },
-      ),
+      parseCliOptions(["--input=native", "--output", "bundle", "--json"], {
+        valueOptions: ["--input", "--output"],
+        booleanOptions: ["--json"],
+      }),
     ).toEqual({ input: "native", output: "bundle", json: true });
 
     for (const argumentsList of [
@@ -214,7 +219,10 @@ describe("release CLI option parsing", () => {
     ];
     for (const script of scripts) {
       await expect(
-        execFileAsync(process.execPath, [path.join("scripts", script), "--unknown"]),
+        execFileAsync(process.execPath, [
+          path.join("scripts", script),
+          "--unknown",
+        ]),
       ).rejects.toMatchObject({
         stderr: expect.stringContaining("Unknown option: --unknown"),
       });
@@ -222,7 +230,76 @@ describe("release CLI option parsing", () => {
   });
 });
 
+describe("release receipt schema identity", () => {
+  it("pins public receipt schemas to the immutable release tag", async () => {
+    const manifest = (await loadReleaseManifest()) as ReleaseManifest;
+    const base = `https://raw.githubusercontent.com/sicxz/html-writer/v${manifest.product.version}/config/`;
+    const nativeSchema = JSON.parse(
+      await readFile(
+        path.resolve("config/native-release-receipt.schema.json"),
+        "utf8",
+      ),
+    );
+    const bundleSchema = JSON.parse(
+      await readFile(
+        path.resolve("config/release-bundle-receipt.schema.json"),
+        "utf8",
+      ),
+    );
+    const manifestSchema = JSON.parse(
+      await readFile(
+        path.resolve("config/release-manifest.schema.json"),
+        "utf8",
+      ),
+    );
+
+    expect(manifestSchema.$id).toBe(`${base}release-manifest.schema.json`);
+    expect(NATIVE_RECEIPT_SCHEMA).toBe(
+      `${base}native-release-receipt.schema.json`,
+    );
+    expect(RELEASE_BUNDLE_RECEIPT_SCHEMA).toBe(
+      `${base}release-bundle-receipt.schema.json`,
+    );
+    expect(nativeSchema.$id).toBe(NATIVE_RECEIPT_SCHEMA);
+    expect(bundleSchema.$id).toBe(RELEASE_BUNDLE_RECEIPT_SCHEMA);
+    expect(
+      JSON.stringify([manifestSchema, nativeSchema, bundleSchema]),
+    ).not.toContain("/main/");
+  });
+});
+
 describe("native release receipts", () => {
+  it("hashes and sizes one opened file identity across an A-to-B-to-A path swap", async () => {
+    const root = await temporaryDirectory();
+    const sourcePath = path.join(root, "candidate.zip");
+    const alternatePath = path.join(root, "alternate.zip");
+    const heldPath = path.join(root, "held.zip");
+    const original = Buffer.from("original artifact");
+    const alternate = Buffer.from("replacement artifact with another size");
+    await Promise.all([
+      writeFile(sourcePath, original),
+      writeFile(alternatePath, alternate),
+    ]);
+    let opens = 0;
+
+    await expect(
+      hashFile(sourcePath, {
+        openFile: async (...arguments_: Parameters<typeof open>) => {
+          await rename(sourcePath, heldPath);
+          await rename(alternatePath, sourcePath);
+          const handle = await open(...arguments_);
+          await rename(sourcePath, alternatePath);
+          await rename(heldPath, sourcePath);
+          opens += 1;
+          return handle;
+        },
+      }),
+    ).rejects.toThrow(/changed while being hashed/i);
+
+    expect(opens).toBe(1);
+    await expect(readFile(sourcePath)).resolves.toEqual(original);
+  });
+
   it("binds each canonical package to its digest and full smoke proof", async () => {
     const manifest = (await loadReleaseManifest()) as ReleaseManifest;
     const root = await temporaryDirectory();
@@ -249,6 +326,10 @@ describe("native release receipts", () => {
         sha256: string;
         sizeBytes: number;
         signingClass: string;
+        visibilityEvidence: {
+          displayVisibility: string;
+          nativeWindowVisible: boolean;
+        };
       }>;
     };
 
@@ -263,14 +344,75 @@ describe("native release receipts", () => {
           sha256: expect.stringMatching(/^[a-f0-9]{64}$/),
           sizeBytes: expect.any(Number),
           signingClass: "ad-hoc",
+          visibilityEvidence: {
+            displayVisibility: "screen-locked",
+            nativeWindowVisible: true,
+          },
         }),
       ]),
     );
   });
 
-  it("rejects partial behavior evidence and a false Windows identity claim", async () => {
+  it("preserves exact per-package visibility proof in schema-valid native receipts", async () => {
     const manifest = (await loadReleaseManifest()) as ReleaseManifest;
-    const windows = manifest.targets.find((target) => target.id === "win32-x64");
+    const root = await temporaryDirectory();
+    await createNativeInputs(root, manifest);
+    const schemas = await receiptSchemaValidators();
+
+    for (const target of manifest.targets) {
+      const receipt = JSON.parse(
+        await readFile(
+          path.join(
+            root,
+            `native-${target.id}`,
+            nativeReceiptFileName(manifest, target.id),
+          ),
+          "utf8",
+        ),
+      );
+      expect(schemas.native(receipt), JSON.stringify(schemas.native.errors)).toBe(
+        true,
+      );
+      expect(receipt.artifacts).toHaveLength(target.artifacts.length);
+      for (const artifact of receipt.artifacts) {
+        expect(artifact.visibilityEvidence).toEqual({
+          displayVisibility:
+            target.platform === "darwin" ? "screen-locked" : "visible",
+          nativeWindowVisible: true,
+        });
+      }
+
+      const hidden = structuredClone(receipt);
+      hidden.artifacts[0].visibilityEvidence.nativeWindowVisible = false;
+      expect(() => validateNativeReleaseReceipt(hidden, manifest)).toThrow(
+        /native window.*visible/i,
+      );
+      expect(schemas.native(hidden)).toBe(false);
+
+      const spoofed = structuredClone(receipt);
+      spoofed.artifacts[0].visibilityEvidence.extra = true;
+      expect(() => validateNativeReleaseReceipt(spoofed, manifest)).toThrow(
+        /visibility evidence.*exactly/i,
+      );
+      expect(schemas.native(spoofed)).toBe(false);
+
+      if (target.platform !== "darwin") {
+        const lockedWindows = structuredClone(receipt);
+        lockedWindows.artifacts[0].visibilityEvidence.displayVisibility =
+          "screen-locked";
+        expect(() =>
+          validateNativeReleaseReceipt(lockedWindows, manifest),
+        ).toThrow(/display visibility/i);
+        expect(schemas.native(lockedWindows)).toBe(false);
+      }
+    }
+  });
+
+  it("rejects partial behavior evidence and legacy installer proof", async () => {
+    const manifest = (await loadReleaseManifest()) as ReleaseManifest;
+    const windows = manifest.targets.find(
+      (target) => target.id === "win32-x64",
+    );
     expect(windows).toBeDefined();
     const partial = smokeResult(windows!);
     partial.completedBehaviors = partial.completedBehaviors.filter(
@@ -280,16 +422,13 @@ describe("native release receipts", () => {
       validatePackagedSmokeResult(partial, manifest, windows!.id),
     ).toThrow(/omitted pdf-export/i);
 
-    const identityMissing = smokeResult(windows!);
-    const squirrel = identityMissing.packages.find(
-      (entry: { kind: string }) => entry.kind === "squirrel",
-    );
-    squirrel!.verificationResults = squirrel!.verificationResults.filter(
-      (result: string) => result !== "squirrel-aumid",
+    const legacyInstallerClaim = smokeResult(windows!);
+    legacyInstallerClaim.packages[0]!.verificationResults.push(
+      "squirrel-aumid",
     );
     expect(() =>
-      validatePackagedSmokeResult(identityMissing, manifest, windows!.id),
-    ).toThrow(/squirrel-aumid/i);
+      validatePackagedSmokeResult(legacyInstallerClaim, manifest, windows!.id),
+    ).toThrow(/unexpected verification result/i);
   });
 
   it("rejects an artifact changed after its smoke evidence was recorded", async () => {
@@ -368,7 +507,7 @@ describe("release bundle", () => {
       repository,
     });
     expect(verification.aggregateReceipt.targets).toHaveLength(3);
-    expect(verification.aggregateReceipt.artifacts).toHaveLength(6);
+    expect(verification.aggregateReceipt.artifacts).toHaveLength(5);
     expect(verification.aggregateReceipt.state).toBe("assembled-candidate");
     const schemas = await receiptSchemaValidators();
     expect(
@@ -381,6 +520,123 @@ describe("release bundle", () => {
         JSON.stringify(schemas.native.errors),
       ).toBe(true);
     }
+
+    const canonicalNativeReceipt = verification.aggregateReceipt.targets[0];
+    const substitutedProduct = structuredClone(canonicalNativeReceipt);
+    substitutedProduct.product = {
+      name: "Another Writer",
+      version: "9.9.9",
+      applicationId: "org.example.another-writer",
+    };
+    expect(schemas.native(substitutedProduct)).toBe(false);
+    expect(() =>
+      validateNativeReleaseReceipt(substitutedProduct, manifest, {
+        commit,
+        targetId: substitutedProduct.target.id,
+      }),
+    ).toThrow(/product name|version|application ID/i);
+
+    const renamedNativeArtifact = structuredClone(canonicalNativeReceipt);
+    renamedNativeArtifact.artifacts[0].fileName =
+      "HTML-Writer-0.2.0-beta.1-macOS-arm64-renamed.dmg";
+    expect(schemas.native(renamedNativeArtifact)).toBe(false);
+    expect(() =>
+      validateNativeReleaseReceipt(renamedNativeArtifact, manifest, {
+        commit,
+        targetId: renamedNativeArtifact.target.id,
+      }),
+    ).toThrow(/artifact receipt omitted/i);
+
+    const substitutedAggregateVersion = structuredClone(
+      verification.aggregateReceipt,
+    );
+    substitutedAggregateVersion.source.tag = "v9.9.9";
+    substitutedAggregateVersion.source.version = "9.9.9";
+    expect(schemas.aggregate(substitutedAggregateVersion)).toBe(false);
+    expect(() =>
+      validateAggregateReceipt(substitutedAggregateVersion, manifest, {
+        commit,
+        repository,
+      }),
+    ).toThrow(/version differs|tag differs/i);
+
+    const renamedAggregateArtifact = structuredClone(
+      verification.aggregateReceipt,
+    );
+    renamedAggregateArtifact.artifacts[0].fileName =
+      "HTML-Writer-0.2.0-beta.1-renamed.zip";
+    expect(schemas.aggregate(renamedAggregateArtifact)).toBe(false);
+    expect(() =>
+      validateAggregateReceipt(renamedAggregateArtifact, manifest, {
+        commit,
+        repository,
+      }),
+    ).toThrow(/aggregate artifacts differ/i);
+
+    const incompleteAggregateVerification = structuredClone(
+      verification.aggregateReceipt,
+    );
+    incompleteAggregateVerification.artifacts[0].verificationResults.pop();
+    expect(schemas.aggregate(incompleteAggregateVerification)).toBe(false);
+    expect(() =>
+      validateAggregateReceipt(incompleteAggregateVerification, manifest, {
+        commit,
+        repository,
+      }),
+    ).toThrow(/aggregate artifacts differ/i);
+
+    const renamedAggregateMaterial = structuredClone(
+      verification.aggregateReceipt,
+    );
+    renamedAggregateMaterial.materials[0].fileName =
+      "HTML-Writer-0.2.0-beta.1-renamed.cdx.json";
+    expect(schemas.aggregate(renamedAggregateMaterial)).toBe(false);
+    expect(() =>
+      validateAggregateReceipt(renamedAggregateMaterial, manifest, {
+        commit,
+        repository,
+      }),
+    ).toThrow(/not a canonical material/i);
+
+    const reversedMacReceipt = structuredClone(
+      verification.aggregateReceipt.targets.find(
+        (receipt: { target: { id: string } }) =>
+          receipt.target.id === "darwin-arm64",
+      ),
+    );
+    expect(reversedMacReceipt).toBeDefined();
+    reversedMacReceipt.artifacts.reverse();
+    expect(schemas.native(reversedMacReceipt)).toBe(false);
+    expect(() =>
+      validateNativeReleaseReceipt(reversedMacReceipt, manifest, {
+        commit,
+        targetId: "darwin-arm64",
+      }),
+    ).toThrow(/canonical order dmg, zip/i);
+    const windowsReceipt = verification.aggregateReceipt.targets.find(
+      (receipt: { target: { id: string } }) =>
+        receipt.target.id === "win32-x64",
+    );
+    expect(windowsReceipt).toBeDefined();
+    expect(windowsReceipt.artifacts).toEqual([
+      expect.objectContaining({
+        kind: "zip",
+        fileName: "HTML-Writer-0.2.0-beta.1-Windows-x64-portable.zip",
+      }),
+    ]);
+    const legacyWindowsReceipt = structuredClone(windowsReceipt);
+    legacyWindowsReceipt.artifacts.unshift({
+      ...legacyWindowsReceipt.artifacts[0],
+      kind: "squirrel",
+      fileName: "HTML-Writer-0.2.0-beta.1-Windows-x64-Setup.exe",
+    });
+    expect(schemas.native(legacyWindowsReceipt)).toBe(false);
+    expect(() =>
+      validateNativeReleaseReceipt(legacyWindowsReceipt, manifest, {
+        commit,
+        targetId: "win32-x64",
+      }),
+    ).toThrow(/artifacts must match/i);
 
     const emptyTargets = structuredClone(verification.aggregateReceipt);
     emptyTargets.targets = [{}, {}, {}];
@@ -402,9 +658,33 @@ describe("release bundle", () => {
     const nativeReceipt = verification.aggregateReceipt.targets[0];
     const invalidNativeReceipts = [
       {
+        label: "unknown root claim",
+        mutate: (value: typeof nativeReceipt & Record<string, unknown>) => {
+          value.unreviewedClaim = true;
+        },
+      },
+      {
+        label: "unknown source claim",
+        mutate: (value: typeof nativeReceipt) => {
+          (value.source as Record<string, unknown>).branchProtected = true;
+        },
+      },
+      {
+        label: "unknown target claim",
+        mutate: (value: typeof nativeReceipt) => {
+          (value.target as Record<string, unknown>).signed = true;
+        },
+      },
+      {
         label: "mismatched target tuple",
         mutate: (value: typeof nativeReceipt) => {
           value.target.platform = "win32";
+        },
+      },
+      {
+        label: "mismatched target runner",
+        mutate: (value: typeof nativeReceipt) => {
+          value.build.runnerOs = "Windows";
         },
       },
       {
@@ -425,6 +705,24 @@ describe("release bundle", () => {
           value.build.electronForgeVersion = "^7.11.2";
         },
       },
+      {
+        label: "unknown signing claim",
+        mutate: (value: typeof nativeReceipt & Record<string, unknown>) => {
+          (value.build as Record<string, unknown>).developerIdSigned = true;
+        },
+      },
+      {
+        label: "unknown smoke claim",
+        mutate: (value: typeof nativeReceipt) => {
+          (value.smoke as Record<string, unknown>).visibilityWaived = true;
+        },
+      },
+      {
+        label: "unknown artifact signing claim",
+        mutate: (value: typeof nativeReceipt) => {
+          (value.artifacts[0] as Record<string, unknown>).notarized = true;
+        },
+      },
     ];
     for (const fixture of invalidNativeReceipts) {
       const invalid = structuredClone(nativeReceipt);
@@ -437,6 +735,111 @@ describe("release bundle", () => {
         }),
       ).toThrow();
     }
+
+    for (const invalidTimestamp of [0, "2026-09-15"]) {
+      const invalidNativeTimestamp = structuredClone(nativeReceipt);
+      invalidNativeTimestamp.createdAt = invalidTimestamp;
+      expect(schemas.native(invalidNativeTimestamp)).toBe(false);
+      expect(() =>
+        validateNativeReleaseReceipt(invalidNativeTimestamp, manifest, {
+          commit,
+          targetId: invalidNativeTimestamp.target.id,
+        }),
+      ).toThrow(/createdAt/i);
+
+      const invalidAggregateTimestamp = structuredClone(
+        verification.aggregateReceipt,
+      );
+      invalidAggregateTimestamp.createdAt = invalidTimestamp;
+      expect(schemas.aggregate(invalidAggregateTimestamp)).toBe(false);
+      expect(() =>
+        validateAggregateReceipt(invalidAggregateTimestamp, manifest, {
+          commit,
+          repository,
+        }),
+      ).toThrow(/createdAt/i);
+    }
+
+    const numericNativeRunId = structuredClone(nativeReceipt);
+    numericNativeRunId.build.workflowRunId = 12345;
+    expect(schemas.native(numericNativeRunId)).toBe(false);
+    expect(() =>
+      validateNativeReleaseReceipt(numericNativeRunId, manifest, {
+        commit,
+        targetId: numericNativeRunId.target.id,
+      }),
+    ).toThrow(/workflow run ID/i);
+
+    const numericAggregateRunId = structuredClone(
+      verification.aggregateReceipt,
+    );
+    numericAggregateRunId.workflow.runId = 12345;
+    expect(schemas.aggregate(numericAggregateRunId)).toBe(false);
+    expect(() =>
+      validateAggregateReceipt(numericAggregateRunId, manifest, {
+        commit,
+        repository,
+      }),
+    ).toThrow(/workflow run ID/i);
+
+    const forgeBuildMetadata = structuredClone(nativeReceipt);
+    forgeBuildMetadata.build.electronForgeVersion = "1.2.3+build.1";
+    expect(schemas.native(forgeBuildMetadata)).toBe(true);
+    expect(() =>
+      validateNativeReleaseReceipt(forgeBuildMetadata, manifest, {
+        commit,
+        targetId: forgeBuildMetadata.target.id,
+      }),
+    ).not.toThrow();
+
+    const forgeLeadingZero = structuredClone(nativeReceipt);
+    forgeLeadingZero.build.electronForgeVersion = "01.2.3";
+    expect(schemas.native(forgeLeadingZero)).toBe(false);
+    expect(() =>
+      validateNativeReleaseReceipt(forgeLeadingZero, manifest, {
+        commit,
+        targetId: forgeLeadingZero.target.id,
+      }),
+    ).toThrow(/exact version/i);
+    const aggregateUnknownKeyFixtures = [
+      {
+        label: "root",
+        mutate: (value: Record<string, unknown>) => {
+          value.notarized = true;
+        },
+      },
+      {
+        label: "source",
+        mutate: (value: Record<string, unknown>) => {
+          (value.source as Record<string, unknown>).protected = true;
+        },
+      },
+      {
+        label: "workflow",
+        mutate: (value: Record<string, unknown>) => {
+          (value.workflow as Record<string, unknown>).rerun = true;
+        },
+      },
+      {
+        label: "artifact",
+        mutate: (value: Record<string, unknown>) => {
+          ((value.artifacts as Record<string, unknown>[])[0]!).notarized = true;
+        },
+      },
+      {
+        label: "material",
+        mutate: (value: Record<string, unknown>) => {
+          ((value.materials as Record<string, unknown>[])[0]!).attested = true;
+        },
+      },
+    ];
+    for (const fixture of aggregateUnknownKeyFixtures) {
+      const invalid = structuredClone(verification.aggregateReceipt) as Record<string, unknown>;
+      fixture.mutate(invalid);
+      expect(() =>
+        validateAggregateReceipt(invalid, manifest, { commit, repository }),
+      ).toThrow(/exactly/i);
+    }
     const checksums = await readFile(
       path.join(output, "SHA256SUMS.txt"),
       "utf8",
@@ -444,6 +847,58 @@ describe("release bundle", () => {
     expect(checksums.trim().split("\n")).toHaveLength(
       expectedReleaseBundleNames(manifest).length - 1,
     );
+  });
+
+  it("binds native receipts to the aggregate workflow run and target runner", async () => {
+    const manifest = (await loadReleaseManifest()) as ReleaseManifest;
+    const packageLock = JSON.parse(
+      await readFile(path.resolve("package-lock.json"), "utf8"),
+    ) as Record<string, unknown>;
+    const root = await temporaryDirectory();
+    const input = path.join(root, "native");
+    await mkdir(input);
+    await createNativeInputs(input, manifest, "12345");
+
+    await expect(
+      assembleReleaseBundle({
+        manifest,
+        packageLock,
+        inputRoot: input,
+        outputRoot: path.join(root, "foreign-run-bundle"),
+        repository,
+        tag: "v0.2.0-beta.1",
+        commit,
+        workflowRunId: "67890",
+        workflowRunAttempt: 1,
+        actor: "release-owner",
+        createdAt,
+      }),
+    ).rejects.toThrow(/workflow run ID does not match/i);
+
+    const macReceiptPath = path.join(
+      input,
+      "native-darwin-arm64",
+      nativeReceiptFileName(manifest, "darwin-arm64"),
+    );
+    const macReceipt = JSON.parse(await readFile(macReceiptPath, "utf8"));
+    macReceipt.build.runnerOs = "Windows";
+    await writeFile(macReceiptPath, `${JSON.stringify(macReceipt)}\n`);
+
+    await expect(
+      assembleReleaseBundle({
+        manifest,
+        packageLock,
+        inputRoot: input,
+        outputRoot: path.join(root, "wrong-runner-bundle"),
+        repository,
+        tag: "v0.2.0-beta.1",
+        commit,
+        workflowRunId: "12345",
+        workflowRunAttempt: 1,
+        actor: "release-owner",
+        createdAt,
+      }),
+    ).rejects.toThrow(/runner OS does not match/i);
   });
 
   it("detects a modified artifact after assembly", async () => {
@@ -548,6 +1003,27 @@ describe("release bundle", () => {
         },
       ]),
     });
+    const applicationDependencies = first.dependencies.find(
+      (entry: { ref: string }) =>
+        entry.ref === first.metadata.component["bom-ref"],
+    );
+    expect(applicationDependencies).toBeDefined();
+    for (const name of ["electron", "css-loader", "style-loader", "webpack"]) {
+      const component = first.components.find(
+        (candidate: {
+          name: string;
+          properties: Array<{ name: string; value: string }>;
+        }) =>
+          candidate.name === name &&
+          candidate.properties.some(
+            (property) =>
+              property.name === "npm:lock-path" &&
+              property.value === `node_modules/${name}`,
+          ),
+      );
+      expect(component).toMatchObject({ scope: "required" });
+      expect(applicationDependencies.dependsOn).toContain(component["bom-ref"]);
+    }
     const inventory = generateDependencyInventory(packageLock);
     expect(inventory).toContain("# Generated dependency inventory");
     expect(inventory).toContain("| electron | 44.3.0 | build | MIT |");
@@ -572,9 +1048,9 @@ describe("release bundle", () => {
       }),
     ).toBe(resumable);
     release.assets.push({ name: "stale-build.zip" });
-    expect(() =>
-      validateDraftReleaseState(release, manifest, commit),
-    ).toThrow(/asset set/i);
+    expect(() => validateDraftReleaseState(release, manifest, commit)).toThrow(
+      /asset set/i,
+    );
   });
 });
 
@@ -583,13 +1059,20 @@ describe("release candidate gate", () => {
     return {
       manifest,
       tag: "v0.2.0-beta.1",
-      tagObject: commit,
+      tagObject: "b".repeat(40),
+      tagObjectType: "tag",
       commit,
+      mainCommitBefore: commit,
+      mainCommitAfter: commit,
       repository,
       event: {
         ref: "refs/tags/v0.2.0-beta.1",
         after: commit,
         repository: { full_name: repository, fork: false },
+      },
+      tagRef: {
+        ref: "refs/tags/v0.2.0-beta.1",
+        object: { sha: "b".repeat(40), type: "tag" },
       },
       mainRuns: {
         workflow_runs: [
@@ -610,6 +1093,11 @@ describe("release candidate gate", () => {
     };
   }
 
+  async function gitOutput(root: string, argumentsList: string[]) {
+    const { stdout } = await execFileAsync("git", argumentsList, { cwd: root });
+    return stdout.trim();
+  }
+
   it("accepts only the exact prerelease tag after successful main CI", async () => {
     const manifest = (await loadReleaseManifest()) as ReleaseManifest;
     expect(validateReleaseCandidate(candidateFixture(manifest))).toEqual({
@@ -623,19 +1111,144 @@ describe("release candidate gate", () => {
     const failedCi = candidateFixture(manifest);
     failedCi.mainRuns.workflow_runs[0]!.conclusion = "failure";
     expect(() => validateReleaseCandidate(failedCi)).toThrow(/no successful/i);
+
+    const wrongEventObject = candidateFixture(manifest);
+    wrongEventObject.event.after = "c".repeat(40);
+    expect(() => validateReleaseCandidate(wrongEventObject)).toThrow(
+      /event ref does not match/i,
+    );
+
+    const staleMainBeforeLookup = candidateFixture(manifest);
+    staleMainBeforeLookup.mainCommitBefore = "c".repeat(40);
+    expect(() => validateReleaseCandidate(staleMainBeforeLookup)).toThrow(
+      /before the CI lookup/i,
+    );
+
+    const mainMovedDuringLookup = candidateFixture(manifest);
+    mainMovedDuringLookup.mainCommitAfter = "c".repeat(40);
+    expect(() => validateReleaseCandidate(mainMovedDuringLookup)).toThrow(
+      /changed during the CI lookup/i,
+    );
+  });
+
+  it("binds GitHub's annotated tag push commit and tag ref object independently", async () => {
+    const manifest = (await loadReleaseManifest()) as ReleaseManifest;
+    const githubPush = candidateFixture(manifest);
+    githubPush.event.after = commit;
+    expect(validateReleaseCandidate(githubPush)).toMatchObject({ commit });
+
+    const substitutedRef = candidateFixture(manifest);
+    substitutedRef.event.after = commit;
+    substitutedRef.tagRef.object.sha = "c".repeat(40);
+    expect(() => validateReleaseCandidate(substitutedRef)).toThrow(
+      /tag ref object does not match/i,
+    );
+  });
+
+  it("samples protected main on both sides of the CI run lookup", async () => {
+    const source = await readFile(
+      path.resolve(".github/workflows/release.yml"),
+      "utf8",
+    );
+    const beforeIndex = source.indexOf('main_commit_before="$(gh api');
+    const runsIndex = source.indexOf('> "${RUNNER_TEMP}/main-ci-runs.json"');
+    const afterIndex = source.indexOf('main_commit_after="$(gh api');
+    const validatorIndex = source.indexOf(
+      "node scripts/verify-release-candidate.mjs",
+    );
+
+    expect(beforeIndex).toBeGreaterThanOrEqual(0);
+    expect(runsIndex).toBeGreaterThan(beforeIndex);
+    expect(afterIndex).toBeGreaterThan(runsIndex);
+    expect(validatorIndex).toBeGreaterThan(afterIndex);
+    expect(source).toContain('--main-commit-before "${main_commit_before}"');
+    expect(source).toContain('--main-commit-after "${main_commit_after}"');
+    expect(source).toContain('--tag-ref "${RUNNER_TEMP}/tag-ref.json"');
   });
 
   it("hard-fails stable and mismatched tags before packaging", async () => {
     const manifest = (await loadReleaseManifest()) as ReleaseManifest;
     const mismatch = candidateFixture(manifest);
     mismatch.tag = "v0.2.0-beta.2";
-    expect(() => validateReleaseCandidate(mismatch)).toThrow(/must be exactly/i);
+    expect(() => validateReleaseCandidate(mismatch)).toThrow(
+      /must be exactly/i,
+    );
 
     const stable = candidateFixture(structuredClone(manifest));
     stable.manifest.product.version = "0.2.0";
     stable.tag = "v0.2.0";
     expect(() => validateReleaseCandidate(stable)).toThrow(
       /stable releases are disabled/i,
+    );
+  });
+
+  it("accepts a real annotated tag and rejects the same ref as a lightweight tag", async () => {
+    const manifest = (await loadReleaseManifest()) as ReleaseManifest;
+    const root = await temporaryDirectory();
+    await gitOutput(root, ["init"]);
+    await gitOutput(root, ["config", "user.name", "HTML Writer Release Test"]);
+    await gitOutput(root, [
+      "config",
+      "user.email",
+      "release-test@example.invalid",
+    ]);
+    await writeFile(
+      path.join(root, "candidate.txt"),
+      "reviewed release candidate\n",
+    );
+    await gitOutput(root, ["add", "candidate.txt"]);
+    await gitOutput(root, ["commit", "-m", "test: create release candidate"]);
+
+    const tag = "v0.2.0-beta.1";
+    await gitOutput(root, ["tag", "-a", tag, "-m", "HTML Writer 0.2.0-beta.1"]);
+    const annotated = candidateFixture(manifest);
+    annotated.tagObject = await gitOutput(root, ["rev-parse", `${tag}^{tag}`]);
+    annotated.tagObjectType = await gitOutput(root, [
+      "cat-file",
+      "-t",
+      annotated.tagObject,
+    ]);
+    annotated.commit = await gitOutput(root, [
+      "rev-parse",
+      `refs/tags/${tag}^{commit}`,
+    ]);
+    annotated.mainCommitBefore = annotated.commit;
+    annotated.mainCommitAfter = annotated.commit;
+    annotated.event.after = annotated.commit;
+    annotated.tagRef.object.sha = annotated.tagObject;
+    annotated.mainRuns.workflow_runs[0]!.head_sha = annotated.commit;
+
+    expect(validateReleaseCandidate(annotated)).toMatchObject({
+      tag,
+      commit: annotated.commit,
+    });
+
+    await gitOutput(root, ["tag", "-d", tag]);
+    await gitOutput(root, ["tag", tag]);
+    await expect(
+      gitOutput(root, ["rev-parse", `${tag}^{tag}`]),
+    ).rejects.toBeDefined();
+    const lightweight = candidateFixture(manifest);
+    lightweight.tagObject = await gitOutput(root, [
+      "rev-parse",
+      `refs/tags/${tag}`,
+    ]);
+    lightweight.tagObjectType = await gitOutput(root, [
+      "cat-file",
+      "-t",
+      `refs/tags/${tag}`,
+    ]);
+    lightweight.commit = await gitOutput(root, [
+      "rev-parse",
+      `refs/tags/${tag}^{commit}`,
+    ]);
+    lightweight.mainCommitBefore = lightweight.commit;
+    lightweight.mainCommitAfter = lightweight.commit;
+    lightweight.event.after = lightweight.commit;
+    lightweight.mainRuns.workflow_runs[0]!.head_sha = lightweight.commit;
+
+    expect(() => validateReleaseCandidate(lightweight)).toThrow(
+      /annotated tag/i,
     );
   });
 });

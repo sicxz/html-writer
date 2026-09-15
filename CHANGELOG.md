@@ -6,7 +6,7 @@ This file records user-visible changes to HTML Writer. The project follows [Sema
 
 No changes recorded yet.
 
-## 0.2.0-beta.1 — 2026-09-12
+## 0.2.0-beta.1
 
 `0.2.0-beta.1` is the first cross-platform preview candidate. Its release targets are declared, but a target is not considered available until the exact artifact has passed its native packaged-app checks and has been attached to a GitHub release.
 
@@ -32,6 +32,5 @@ No changes recorded yet.
 ### Distribution status
 
 - macOS preview packages are ad-hoc signed for packaging integrity only. They are not signed with an Apple Developer ID and are not notarized.
-- Windows preview packages are unsigned.
+- The Windows preview is an unsigned portable ZIP; no Windows installer is included in this beta.
 - Signed direct-download releases, the Mac App Store, and the Microsoft Store remain separate future distribution tracks. See [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md).
-

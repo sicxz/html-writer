@@ -1,0 +1,2535 @@
+{
+  "schemaVersion": 2,
+  "generatedFrom": {
+    "lockfile": "package-lock.json",
+    "lockfileSha256": "8fba4507c0bb97fd67d005175dd645200cfb3f010f5f6e5984268eb555770e55",
+    "makerProvenance": "config/release-maker-provenance.json",
+    "makerProvenanceSha256": "f4a8e4018503d85db27aa2894c3e447575226aa6ed6381f5e17a32fcfd52cf55",
+    "installedBy": "npm ci",
+    "command": "npm run licenses:prepare"
+  },
+  "scope": {
+    "base": "every-non-development-lockfile-entry",
+    "explicitAdditions": [
+      {
+        "lockPath": "node_modules/css-loader",
+        "name": "css-loader",
+        "version": "7.1.4",
+        "reason": "webpack-source-map"
+      },
+      {
+        "lockPath": "node_modules/electron",
+        "name": "electron",
+        "version": "44.3.0",
+        "reason": "electron-runtime"
+      },
+      {
+        "lockPath": "node_modules/style-loader",
+        "name": "style-loader",
+        "version": "4.0.0",
+        "reason": "webpack-source-map"
+      },
+      {
+        "lockPath": "node_modules/webpack",
+        "name": "webpack",
+        "version": "5.109.0",
+        "reason": "webpack-runtime"
+      }
+    ],
+    "webpackProof": "Every final webpack JavaScript output and source map must match the exact byte inventory emitted by the compiler; every non-empty JavaScript output must also have a complete source map whose package owners are present in this manifest, while an unmapped JavaScript output is permitted only when it is exactly empty."
+  },
+  "licensePolicy": {
+    "kind": "reviewed-permissive-spdx-allowlist",
+    "expressions": [
+      "Apache-2.0",
+      "BSD-2-Clause",
+      "ISC",
+      "MIT",
+      "OFL-1.1"
+    ]
+  },
+  "makerProvenance": {
+    "$schema": "./release-maker-provenance.schema.json",
+    "schemaVersion": 1,
+    "makers": [
+      {
+        "id": "dmg",
+        "platforms": [
+          "darwin"
+        ],
+        "classification": "format-only",
+        "implementation": {
+          "className": "MakerDMG",
+          "integrity": "sha512-vh8/mnu3xyMbRcz3S0TV1rB7ZyGhMK60Yz2f2R+Zmj1EbAivLEq5UAvzHdB+kLttr0Dpjp2FIX4TcZ9neD4Y9g==",
+          "lockPath": "node_modules/@electron-forge/maker-dmg",
+          "name": "@electron-forge/maker-dmg",
+          "version": "7.11.2"
+        },
+        "reason": "The DMG maker wraps the already licensed application, project artwork, and an Applications link without adding an executable payload."
+      },
+      {
+        "id": "zip",
+        "platforms": [
+          "darwin",
+          "win32"
+        ],
+        "classification": "format-only",
+        "implementation": {
+          "className": "MakerZIP",
+          "integrity": "sha512-FWnOm2MORX/nt8psnEtID3Vnt8Blby1NkzjU3KjXBPF9kave71C3lI8KbBbCeKKyTQ/S00i2FiglKdRWQ1WNTw==",
+          "lockPath": "node_modules/@electron-forge/maker-zip",
+          "name": "@electron-forge/maker-zip",
+          "version": "7.11.2"
+        },
+        "reason": "The ZIP maker compresses the already licensed packaged application without adding an executable payload."
+      }
+    ]
+  },
+  "packageCount": 122,
+  "uniqueLicenseTextCount": 33,
+  "packages": [
+    {
+      "name": "@fontsource/ibm-plex-mono",
+      "version": "5.3.0",
+      "lockPath": "node_modules/@fontsource/ibm-plex-mono",
+      "integrity": "sha512-eTgnZjZEGk1QtD3ZstF+Vclo2HLAni8YMy34/DxllwZvyz1lR/1RF/xTiAquOBO7MvqBx8D2Ig2WCPMVfdZu7Q==",
+      "declaredLicense": "OFL-1.1",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/ibm-plex-mono-OFL-1.1.txt",
+          "sha256": "23b0a9d0c6d3f140a0b77e483c5cfa6bba574325ef5cb189ed9f2fec4884533f",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/@fontsource/ibm-plex-mono/LICENSE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@fontsource/inter-tight",
+      "version": "5.3.0",
+      "lockPath": "node_modules/@fontsource/inter-tight",
+      "integrity": "sha512-uRwIrjKSUcCKIFeO2qm3yECA9phwge6Y1qQZvUmwqFgiIVWUELwwuq7pFlmlpPtO33ZtFQVOXQGNuvna1JPs6A==",
+      "declaredLicense": "OFL-1.1",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/inter-tight-OFL-1.1.txt",
+          "sha256": "1e1c8b3dc6dfcbd5498a33f17fcc68ff2d39c599f6e8195fbf14601261dbef6a",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/@fontsource/inter-tight/LICENSE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@types/debug",
+      "version": "4.1.13",
+      "lockPath": "node_modules/@types/debug",
+      "integrity": "sha512-KSVgmQmzMwPlmtljOomayoR89W4FynCAi3E8PPs7vmDVPe84hT+vGPKkJfThkmXs0x0jAaa9U8uW8bbfyS2fWw==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383.txt",
+          "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/@types/debug/LICENSE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@types/hast",
+      "version": "3.0.5",
+      "lockPath": "node_modules/@types/hast",
+      "integrity": "sha512-rp/ezSWaD1m44dPKICGhiskI13nVr7qTloFwDa/IYkhhf5nzwP+zIQcIJh3WIFSBOy/H1PzB40jPjMDksN4F+g==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383.txt",
+          "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/@types/hast/LICENSE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@types/mdast",
+      "version": "4.0.4",
+      "lockPath": "node_modules/@types/mdast",
+      "integrity": "sha512-kGaNbPh1k7AFzgpud/gMdvIm5xuECykRR+JnWKQno9TAXVa6WIVCGTPvYGekIDL4uwCZQSYbUxNBSb1aUo79oA==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383.txt",
+          "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/@types/mdast/LICENSE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@types/ms",
+      "version": "2.1.0",
+      "lockPath": "node_modules/@types/ms",
+      "integrity": "sha512-GsCCIZDE/p3i96vtEqx+7dBUGXrc7zeSK3wwPHIaRThS+9OhWIXRqzs4d6k1SVU8g91DrNRWxWUGhp5KXQb2VA==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383.txt",
+          "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/@types/ms/LICENSE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@types/unist",
+      "version": "3.0.3",
+      "lockPath": "node_modules/@types/unist",
+      "integrity": "sha512-ko/gIFJRv177XgZsZcBwnqJN5x/Gien8qNOn0D5bQU/zAzVf9Zt3BlcUiLqhV9y4ARk0GbT3tnUiPNgnTXzc/Q==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383.txt",
+          "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/@types/unist/LICENSE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@ungap/structured-clone",
+      "version": "1.3.3",
+      "lockPath": "node_modules/@ungap/structured-clone",
+      "integrity": "sha512-60YRaenCQcVjYEKOcG824+DRGGIQ3VKErcBoAEDJZz5bKIs2ZG+X/H9Nk+Q6EVkwJk5QNApxbrc5QtBSwtrXAg==",
+      "declaredLicense": "ISC",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dc6d4961d8b6ee747231582ae9c53ce1d66bf76bc9f5a28f554c0e97210953bf.txt",
+          "sha256": "dc6d4961d8b6ee747231582ae9c53ce1d66bf76bc9f5a28f554c0e97210953bf",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/@ungap/structured-clone/LICENSE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "bail",
+      "version": "2.0.2",
+      "lockPath": "node_modules/bail",
+      "integrity": "sha512-0xO6mYd7JB2YesxDKplafRpsiOzPt9V02ddPCLbY1xYGPOX24NTyN50qnUxgCPcSoYMhKpAuBTjQoRZCAkUDRw==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/63cb98b3f6abfb3c3592c16f88253c1bdc834087bf52671e8ce5609e4eb693cf.txt",
+          "sha256": "63cb98b3f6abfb3c3592c16f88253c1bdc834087bf52671e8ce5609e4eb693cf",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/bail/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ccount",
+      "version": "2.0.1",
+      "lockPath": "node_modules/ccount",
+      "integrity": "sha512-eyrF0jiFpY+3drT6383f1qhkbGsLSifNAjA61IUjZjmLCWjItY6LB9ft9YhoDgwfmclB2zhu51Lc7+95b8NRAg==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/63cb98b3f6abfb3c3592c16f88253c1bdc834087bf52671e8ce5609e4eb693cf.txt",
+          "sha256": "63cb98b3f6abfb3c3592c16f88253c1bdc834087bf52671e8ce5609e4eb693cf",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/ccount/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "character-entities",
+      "version": "2.0.2",
+      "lockPath": "node_modules/character-entities",
+      "integrity": "sha512-shx7oQ0Awen/BRIdkjkvz54PnEEI/EjwXDSIZp86/KKdbafHh1Df/RYGBhn4hbe2+uKC9FnT5UCEdyPz3ai9hQ==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/63cb98b3f6abfb3c3592c16f88253c1bdc834087bf52671e8ce5609e4eb693cf.txt",
+          "sha256": "63cb98b3f6abfb3c3592c16f88253c1bdc834087bf52671e8ce5609e4eb693cf",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/character-entities/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "character-entities-html4",
+      "version": "2.1.0",
+      "lockPath": "node_modules/character-entities-html4",
+      "integrity": "sha512-1v7fgQRj6hnSwFpq1Eu0ynr/CDEw0rXo2B61qXrLNdHZmPKgb7fqS1a2JwF0rISo9q77jDI8VMEHoApn8qDoZA==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/63cb98b3f6abfb3c3592c16f88253c1bdc834087bf52671e8ce5609e4eb693cf.txt",
+          "sha256": "63cb98b3f6abfb3c3592c16f88253c1bdc834087bf52671e8ce5609e4eb693cf",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/character-entities-html4/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "character-entities-legacy",
+      "version": "3.0.0",
+      "lockPath": "node_modules/character-entities-legacy",
+      "integrity": "sha512-RpPp0asT/6ufRm//AJVwpViZbGM/MkjQFxJccQRHmISF/22NBtsHqAWmL+/pmkPWoIUJdWyeVleTl1wydHATVQ==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/63cb98b3f6abfb3c3592c16f88253c1bdc834087bf52671e8ce5609e4eb693cf.txt",
+          "sha256": "63cb98b3f6abfb3c3592c16f88253c1bdc834087bf52671e8ce5609e4eb693cf",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/character-entities-legacy/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "comma-separated-tokens",
+      "version": "2.0.3",
+      "lockPath": "node_modules/comma-separated-tokens",
+      "integrity": "sha512-Fu4hJdvzeylCfQPp9SGWidpzrMs7tTrlu6Vb8XGaRGck8QSNZJJp538Wrb60Lax4fPwR64ViY468OIUTbRlGZg==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d.txt",
+          "sha256": "ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/comma-separated-tokens/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "css-loader",
+      "version": "7.1.4",
+      "lockPath": "node_modules/css-loader",
+      "integrity": "sha512-vv3J9tlOl04WjiMvHQI/9tmIrCxVrj6PFbHemBB1iihpeRbi/I4h033eoFIhwxBBqLhI0KYFS7yvynBFhIZfTw==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "webpack-source-map"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/9068a8782d2fb4c6e432cfa25334efa56f722822180570802bf86e71b6003b1e.txt",
+          "sha256": "9068a8782d2fb4c6e432cfa25334efa56f722822180570802bf86e71b6003b1e",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/css-loader/LICENSE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "debug",
+      "version": "4.4.3",
+      "lockPath": "node_modules/debug",
+      "integrity": "sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/3a61c6c96caf5c1d9b623fb9b04c822b783dfcb78aa7e49c76a3f643e6ed7f95.txt",
+          "sha256": "3a61c6c96caf5c1d9b623fb9b04c822b783dfcb78aa7e49c76a3f643e6ed7f95",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/debug/LICENSE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "decode-named-character-reference",
+      "version": "1.3.0",
+      "lockPath": "node_modules/decode-named-character-reference",
+      "integrity": "sha512-GtpQYB283KrPp6nRw50q3U9/VfOutZOe103qlN7BPP6Ad27xYnOIWv4lPzo8HCAL+mMZofJ9KEy30fq6MfaK6Q==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/decode-named-character-reference/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "dequal",
+      "version": "2.0.3",
+      "lockPath": "node_modules/dequal",
+      "integrity": "sha512-0je+qPKHEMohvfRTCEo3CrPG6cAzAYgmzKyxRiYSSDkS6eGJdyVJm7WaYA5ECaAD9wLB2T4EEeymA5aFVcYXCA==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/306fa513e39b23a6e8747520de761809d206b99800ef41907b530226574c59ae.txt",
+          "sha256": "306fa513e39b23a6e8747520de761809d206b99800ef41907b530226574c59ae",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/dequal/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "devlop",
+      "version": "1.1.0",
+      "lockPath": "node_modules/devlop",
+      "integrity": "sha512-RWmIqhcFf1lRYBvNmr7qTNuyCt/7/ns2jbpp1+PalgE/rDQcBT0fioSMUpJ93irlUhC5hrg4cYqe6U+0ImW0rA==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/6f296a5eccc1dc96714bb94ebaa9cac25b0a1467d74cc5263ac4d0646ab01f62.txt",
+          "sha256": "6f296a5eccc1dc96714bb94ebaa9cac25b0a1467d74cc5263ac4d0646ab01f62",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/devlop/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "electron",
+      "version": "44.3.0",
+      "lockPath": "node_modules/electron",
+      "integrity": "sha512-St9EV7F2VtYaYWD2qaAjBwUgKxx39eJOUsUJ5+/1113sqbVfNqv4Dbm/W1rN7qmYSPa+mWwR6yr+b7MfgjgVfQ==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "electron-runtime"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/electron-MIT.txt",
+          "sha256": "5154e165bd6c2cc0cfbcd8916498c7abab0497923bafcd5cb07673fe8480087d",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/electron/LICENSE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "entities",
+      "version": "8.0.0",
+      "lockPath": "node_modules/entities",
+      "integrity": "sha512-zwfzJecQ/Uej6tusMqwAqU/6KL2XaB2VZ2Jg54Je6ahNBGNH6Ek6g3jjNCF0fG9EWQKGZNddNjU5F1ZQn/sBnA==",
+      "declaredLicense": "BSD-2-Clause",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/cb992345949ccd6e8394b2cd6c465f7b897c864f845937dbf64e8997f389e164.txt",
+          "sha256": "cb992345949ccd6e8394b2cd6c465f7b897c864f845937dbf64e8997f389e164",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/entities/LICENSE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "extend",
+      "version": "3.0.2",
+      "lockPath": "node_modules/extend",
+      "integrity": "sha512-fjquC59cD7CyW6urNXK0FBufkZcoiGG80wTuPujX590cB5Ttln20E2UB4S/WARVqhXffZl2LNgS+gQdPIIim/g==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/97af7428f93afbab9bf79cd09254da1357161794f4255eb1b4599f04dd2d2e7c.txt",
+          "sha256": "97af7428f93afbab9bf79cd09254da1357161794f4255eb1b4599f04dd2d2e7c",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/extend/LICENSE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "fault",
+      "version": "2.0.1",
+      "lockPath": "node_modules/fault",
+      "integrity": "sha512-WtySTkS4OKev5JtpHXnib4Gxiurzh5NCGvWrFaZ34m6JehfTUhKZvn9njTfw48t6JumVQOmrKqpmGcdwxnhqBQ==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/63cb98b3f6abfb3c3592c16f88253c1bdc834087bf52671e8ce5609e4eb693cf.txt",
+          "sha256": "63cb98b3f6abfb3c3592c16f88253c1bdc834087bf52671e8ce5609e4eb693cf",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/fault/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "format",
+      "version": "0.2.2",
+      "lockPath": "node_modules/format",
+      "integrity": "sha512-wzsgA6WOq+09wrU1tsJ09udeR/YZRaeArL9e1wPbFg3GG2yDnC2ldKpxs4xunpFF9DgqCqOIra3bc1HWrJ37Ww==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/a272e15a9af03e611f9fc6938f2df8643a4fdb56b5ff78939dcdf13d22f2efc8.txt",
+          "sha256": "a272e15a9af03e611f9fc6938f2df8643a4fdb56b5ff78939dcdf13d22f2efc8",
+          "source": {
+            "kind": "reconstructed-from-package-metadata",
+            "evidence": [
+              "node_modules/format/package.json#licenses",
+              "node_modules/format/Readme.md#License"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "hast-util-embedded",
+      "version": "3.0.0",
+      "lockPath": "node_modules/hast-util-embedded",
+      "integrity": "sha512-naH8sld4Pe2ep03qqULEtvYr7EjrLK2QHY8KJR6RJkTUjPGObe1vnx585uzem2hGra+s1q08DZZpfgDVYRbaXA==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d.txt",
+          "sha256": "ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/hast-util-embedded/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "hast-util-from-html",
+      "version": "2.0.3",
+      "lockPath": "node_modules/hast-util-from-html",
+      "integrity": "sha512-CUSRHXyKjzHov8yKsQjGOElXy/3EKpyX56ELnkHH34vDVw1N1XSQ1ZcAvTyAPtGqLTuKP/uxM+aLkSPqF/EtMw==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/e620971c29d750df627f71f4e629618ef8fcbbea134ab95b344fc0c1a757cad1.txt",
+          "sha256": "e620971c29d750df627f71f4e629618ef8fcbbea134ab95b344fc0c1a757cad1",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/hast-util-from-html/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "entities",
+      "version": "6.0.1",
+      "lockPath": "node_modules/hast-util-from-html/node_modules/entities",
+      "integrity": "sha512-aN97NXWF6AWBTahfVOIrB/NShkzi5H7F9r1s9mD3cDj4Ko5f2qhhVoYMibXF7GlLveb/D2ioWay8lxI97Ven3g==",
+      "declaredLicense": "BSD-2-Clause",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/cb992345949ccd6e8394b2cd6c465f7b897c864f845937dbf64e8997f389e164.txt",
+          "sha256": "cb992345949ccd6e8394b2cd6c465f7b897c864f845937dbf64e8997f389e164",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/hast-util-from-html/node_modules/entities/LICENSE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "parse5",
+      "version": "7.3.0",
+      "lockPath": "node_modules/hast-util-from-html/node_modules/parse5",
+      "integrity": "sha512-IInvU7fabl34qmi9gY8XOVxhYyMyuH2xUNpb2q8/Y+7552KlejkRvqvD19nMoUW/uQGGbqNpA6Tufu5FL5BZgw==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/8c535800331e1e4439835555b3f9edc7fe9dee2fab0d8bbbd5a982e8b8343d4d.txt",
+          "sha256": "8c535800331e1e4439835555b3f9edc7fe9dee2fab0d8bbbd5a982e8b8343d4d",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/hast-util-from-html/node_modules/parse5/LICENSE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "hast-util-from-parse5",
+      "version": "8.0.3",
+      "lockPath": "node_modules/hast-util-from-parse5",
+      "integrity": "sha512-3kxEVkEKt0zvcZ3hCRYI8rqrgwtlIOFMWkbclACvjlDw8Li9S2hk/d51OI0nr/gIpdMHNepwgOKqZ/sy0Clpyg==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/hast-util-from-parse5/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "hast-util-has-property",
+      "version": "3.0.0",
+      "lockPath": "node_modules/hast-util-has-property",
+      "integrity": "sha512-MNilsvEKLFpV604hwfhVStK0usFY/QmM5zX16bo7EjnAEGofr5YyI37kzopBlZJkHD4t887i+q/C8/tr5Q94cA==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d.txt",
+          "sha256": "ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/hast-util-has-property/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "hast-util-is-body-ok-link",
+      "version": "3.0.1",
+      "lockPath": "node_modules/hast-util-is-body-ok-link",
+      "integrity": "sha512-0qpnzOBLztXHbHQenVB8uNuxTnm/QBFUOmdOSsEn7GnBtyY07+ENTWVFBAnXd/zEgd9/SUG3lRY7hSIBWRgGpQ==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/e18cf5173e928f808f0cd208097fee8fbec9d28fc0255213938e4c559e29ff58.txt",
+          "sha256": "e18cf5173e928f808f0cd208097fee8fbec9d28fc0255213938e4c559e29ff58",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/hast-util-is-body-ok-link/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "hast-util-is-element",
+      "version": "3.0.0",
+      "lockPath": "node_modules/hast-util-is-element",
+      "integrity": "sha512-Val9mnv2IWpLbNPqc/pUem+a7Ipj2aHacCwgNfTiK0vJKl0LF+4Ba4+v1oPHFpf3bLYmreq0/l3Gud9S5OH42g==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d.txt",
+          "sha256": "ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/hast-util-is-element/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "hast-util-minify-whitespace",
+      "version": "1.0.1",
+      "lockPath": "node_modules/hast-util-minify-whitespace",
+      "integrity": "sha512-L96fPOVpnclQE0xzdWb/D12VT5FabA7SnZOUMtL1DbXmYiHJMXZvFkIZfiMmTCNJHUeO2K9UYNXoVyfz+QHuOw==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/e18cf5173e928f808f0cd208097fee8fbec9d28fc0255213938e4c559e29ff58.txt",
+          "sha256": "e18cf5173e928f808f0cd208097fee8fbec9d28fc0255213938e4c559e29ff58",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/hast-util-minify-whitespace/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "hast-util-parse-selector",
+      "version": "4.0.0",
+      "lockPath": "node_modules/hast-util-parse-selector",
+      "integrity": "sha512-wkQCkSYoOGCRKERFWcxMVMOcYE2K1AaNLU8DXS9arxnLOUEWbOXKXiJUNzEpqZ3JOKpnha3jkFrumEjVliDe7A==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d.txt",
+          "sha256": "ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/hast-util-parse-selector/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "hast-util-phrasing",
+      "version": "3.0.1",
+      "lockPath": "node_modules/hast-util-phrasing",
+      "integrity": "sha512-6h60VfI3uBQUxHqTyMymMZnEbNl1XmEGtOxxKYL7stY2o601COo62AWAYBQR9lZbYXYSBoxag8UpPRXK+9fqSQ==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d.txt",
+          "sha256": "ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/hast-util-phrasing/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "hast-util-sanitize",
+      "version": "5.0.2",
+      "lockPath": "node_modules/hast-util-sanitize",
+      "integrity": "sha512-3yTWghByc50aGS7JlGhk61SPenfE/p1oaFeNwkOOyrscaOkMGrcW9+Cy/QAIOBpZxP1yqDIzFMR0+Np0i0+usg==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/hast-util-sanitize/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "hast-util-to-html",
+      "version": "9.0.5",
+      "lockPath": "node_modules/hast-util-to-html",
+      "integrity": "sha512-OguPdidb+fbHQSU4Q4ZiLKnzWo8Wwsf5bZfbvu7//a9oTYoqD/fWpe96NuHkoS9h0ccGOTe0C4NGXdtS0iObOw==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/hast-util-to-html/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "hast-util-to-mdast",
+      "version": "10.1.2",
+      "lockPath": "node_modules/hast-util-to-mdast",
+      "integrity": "sha512-FiCRI7NmOvM4y+f5w32jPRzcxDIz+PUqDwEqn1A+1q2cdp3B8Gx7aVrXORdOKjMNDQsD1ogOr896+0jJHW1EFQ==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/6e74b353e9d9b8d689e78f0b4ad89208621c5d85cd7c4abf1c918f1316508734.txt",
+          "sha256": "6e74b353e9d9b8d689e78f0b4ad89208621c5d85cd7c4abf1c918f1316508734",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/hast-util-to-mdast/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "hast-util-to-text",
+      "version": "4.0.2",
+      "lockPath": "node_modules/hast-util-to-text",
+      "integrity": "sha512-KK6y/BN8lbaq654j7JgBydev7wuNMcID54lkRav1P0CaE1e47P72AWWPiGKXTJU271ooYzcvTAn/Zt0REnvc7A==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/691115fe0234b1f05cb52a9c4aded367e389784a6501af824e85a7e54ca47d38.txt",
+          "sha256": "691115fe0234b1f05cb52a9c4aded367e389784a6501af824e85a7e54ca47d38",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/hast-util-to-text/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "hast-util-whitespace",
+      "version": "3.0.0",
+      "lockPath": "node_modules/hast-util-whitespace",
+      "integrity": "sha512-88JUN06ipLwsnv+dVn+OIYOvAuvBMy/Qoi6O7mQHxdPXpjy+Cd6xRkWwux7DKO+4sYILtLBRIKgsdpS2gQc7qw==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d.txt",
+          "sha256": "ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/hast-util-whitespace/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "hastscript",
+      "version": "9.0.1",
+      "lockPath": "node_modules/hastscript",
+      "integrity": "sha512-g7df9rMFX/SPi34tyGCyUBREQoKkapwdY/T04Qn9TDWfHhAYt4/I0gMVirzK5wEzeUqIjEB+LXC/ypb7Aqno5w==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/hastscript/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "html-void-elements",
+      "version": "3.0.0",
+      "lockPath": "node_modules/html-void-elements",
+      "integrity": "sha512-bEqo66MRXsUGxWHV5IP0PUiAWwoEjba4VCzg0LjFJBpchPaTfyfCKTG6bc5F8ucKec3q5y6qOdGyYTSBEvhCrg==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d.txt",
+          "sha256": "ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/html-void-elements/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "is-plain-obj",
+      "version": "4.1.0",
+      "lockPath": "node_modules/is-plain-obj",
+      "integrity": "sha512-+Pgi+vMuUNkJyExiMBt5IlFoMyKnr5zhJ4Uspz58WOhBF5QoIZkFyNHIbBAtHwzVAgk5RtndVNsDRN61/mmDqg==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3.txt",
+          "sha256": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/is-plain-obj/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "longest-streak",
+      "version": "3.1.0",
+      "lockPath": "node_modules/longest-streak",
+      "integrity": "sha512-9Ri+o0JYgehTaVBBDoMqIl8GXtbWg711O3srftcHhZ0dqnETqLaoIK0x17fUw9rFSlK/0NlsKe0Ahhyl5pXE2g==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/9f084fac69d8cf1e6ce983ba5a3499c7695ed74a26ec625c38f0fd19fddd5e10.txt",
+          "sha256": "9f084fac69d8cf1e6ce983ba5a3499c7695ed74a26ec625c38f0fd19fddd5e10",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/longest-streak/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "markdown-table",
+      "version": "3.0.4",
+      "lockPath": "node_modules/markdown-table",
+      "integrity": "sha512-wiYz4+JrLyb/DqW2hkFJxP7Vd7JuTDm77fvbM8VfEQdmSMqcImWeeRbHwZjBjIFki/VaMK2BhFi7oUUZeM5bqw==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/markdown-table/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "mdast-util-find-and-replace",
+      "version": "3.0.2",
+      "lockPath": "node_modules/mdast-util-find-and-replace",
+      "integrity": "sha512-Tmd1Vg/m3Xz43afeNxDIhWRtFZgM2VLyaf4vSTYwudTyeuTneoL3qtWMA5jeLyz/O1vDJmmV4QuScFCA2tBPwg==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/mdast-util-find-and-replace/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "escape-string-regexp",
+      "version": "5.0.0",
+      "lockPath": "node_modules/mdast-util-find-and-replace/node_modules/escape-string-regexp",
+      "integrity": "sha512-/veY75JbMK4j1yjvuUxuVsiS/hr/4iHs9FTT6cgTexxdE0Ly/glccBAkloH/DofkjRbZU3bnoj38mOmhkZ0lHw==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3.txt",
+          "sha256": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/mdast-util-find-and-replace/node_modules/escape-string-regexp/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "mdast-util-from-markdown",
+      "version": "2.0.3",
+      "lockPath": "node_modules/mdast-util-from-markdown",
+      "integrity": "sha512-W4mAWTvSlKvf8L6J+VN9yLSqQ9AOAAvHuoDAmPkz4dHf553m5gVj2ejadHJhoJmcmxEnOv6Pa8XJhpxE93kb8Q==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/mdast-util-from-markdown/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "mdast-util-frontmatter",
+      "version": "2.0.1",
+      "lockPath": "node_modules/mdast-util-frontmatter",
+      "integrity": "sha512-LRqI9+wdgC25P0URIJY9vwocIzCcksduHQ9OF2joxQoyTNVduwLAFUzjoopuRJbJAReaKrNQKAZKL3uCMugWJA==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61.txt",
+          "sha256": "536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/mdast-util-frontmatter/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "escape-string-regexp",
+      "version": "5.0.0",
+      "lockPath": "node_modules/mdast-util-frontmatter/node_modules/escape-string-regexp",
+      "integrity": "sha512-/veY75JbMK4j1yjvuUxuVsiS/hr/4iHs9FTT6cgTexxdE0Ly/glccBAkloH/DofkjRbZU3bnoj38mOmhkZ0lHw==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3.txt",
+          "sha256": "5c932d88256b4ab958f64a856fa48e8bd1f55bc1d96b8149c65689e0c61789d3",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/mdast-util-frontmatter/node_modules/escape-string-regexp/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "mdast-util-gfm",
+      "version": "3.1.0",
+      "lockPath": "node_modules/mdast-util-gfm",
+      "integrity": "sha512-0ulfdQOM3ysHhCJ1p06l0b0VKlhU0wuQs3thxZQagjcjPrlFRqY215uZGHHJan9GEAXd9MbfPjFJz+qMkVR6zQ==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/mdast-util-gfm/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "mdast-util-gfm-autolink-literal",
+      "version": "2.0.1",
+      "lockPath": "node_modules/mdast-util-gfm-autolink-literal",
+      "integrity": "sha512-5HVP2MKaP6L+G6YaxPNjuL0BPrq9orG3TsrZ9YXbA3vDw/ACI4MEsnoDpn6ZNm7GnZgtAcONJyPhOP8tNJQavQ==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61.txt",
+          "sha256": "536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/mdast-util-gfm-autolink-literal/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "mdast-util-gfm-footnote",
+      "version": "2.1.0",
+      "lockPath": "node_modules/mdast-util-gfm-footnote",
+      "integrity": "sha512-sqpDWlsHn7Ac9GNZQMeUzPQSMzR6Wv0WKRNvQRg0KqHh02fpTz69Qc1QSseNX29bhz1ROIyNyxExfawVKTm1GQ==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/mdast-util-gfm-footnote/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "mdast-util-gfm-strikethrough",
+      "version": "2.0.0",
+      "lockPath": "node_modules/mdast-util-gfm-strikethrough",
+      "integrity": "sha512-mKKb915TF+OC5ptj5bJ7WFRPdYtuHv0yTRxK2tJvi+BDqbkiG7h7u/9SI89nRAYcmap2xHQL9D+QG/6wSrTtXg==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61.txt",
+          "sha256": "536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/mdast-util-gfm-strikethrough/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "mdast-util-gfm-table",
+      "version": "2.0.0",
+      "lockPath": "node_modules/mdast-util-gfm-table",
+      "integrity": "sha512-78UEvebzz/rJIxLvE7ZtDd/vIQ0RHv+3Mh5DR96p7cS7HsBhYIICDBCu8csTNWNO6tBWfqXPWekRuj2FNOGOZg==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61.txt",
+          "sha256": "536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/mdast-util-gfm-table/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "mdast-util-gfm-task-list-item",
+      "version": "2.0.0",
+      "lockPath": "node_modules/mdast-util-gfm-task-list-item",
+      "integrity": "sha512-IrtvNvjxC1o06taBAVJznEnkiHxLFTzgonUdy8hzFVeDun0uTjxxrRGVaNFqkU1wJR3RBPEfsxmU6jDWPofrTQ==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61.txt",
+          "sha256": "536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/mdast-util-gfm-task-list-item/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "mdast-util-phrasing",
+      "version": "4.1.0",
+      "lockPath": "node_modules/mdast-util-phrasing",
+      "integrity": "sha512-TqICwyvJJpBwvGAMZjj4J2n0X8QWp21b9l0o7eXyVJ25YNWYbJDVIyD1bZXE6WtV6RmKJVYmQAKWa0zWOABz2w==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/b6d1a4e1831b177acc96f22a817d4f0f4c18419355badc3125754445fc69e3a7.txt",
+          "sha256": "b6d1a4e1831b177acc96f22a817d4f0f4c18419355badc3125754445fc69e3a7",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/mdast-util-phrasing/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "mdast-util-to-hast",
+      "version": "13.2.1",
+      "lockPath": "node_modules/mdast-util-to-hast",
+      "integrity": "sha512-cctsq2wp5vTsLIcaymblUriiTcZd0CwWtCbLvrOzYCDZoWyMNV8sZ7krj09FSnsiJi3WVsHLM4k6Dq/yaPyCXA==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d.txt",
+          "sha256": "ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/mdast-util-to-hast/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "mdast-util-to-markdown",
+      "version": "2.1.2",
+      "lockPath": "node_modules/mdast-util-to-markdown",
+      "integrity": "sha512-xj68wMTvGXVOKonmog6LwyJKrYXZPvlwabaryTjLh9LuvovB/KAH+kvi8Gjj+7rJjsFi23nkUxRQv1KqSroMqA==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/mdast-util-to-markdown/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "mdast-util-to-string",
+      "version": "4.0.0",
+      "lockPath": "node_modules/mdast-util-to-string",
+      "integrity": "sha512-0H44vDimn51F0YwvxSJSm0eCDOJTRlmN0R1yBh4HLj9wiV1Dn0QoXGbvFAWj2hSItVTlCmBF1hqKlIyUBVFLPg==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/63cb98b3f6abfb3c3592c16f88253c1bdc834087bf52671e8ce5609e4eb693cf.txt",
+          "sha256": "63cb98b3f6abfb3c3592c16f88253c1bdc834087bf52671e8ce5609e4eb693cf",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/mdast-util-to-string/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark",
+      "version": "4.0.2",
+      "lockPath": "node_modules/micromark",
+      "integrity": "sha512-zpe98Q6kvavpCr1NPVSCMebCKfD7CA2NqZ+rykeNhONIJBpc1tFKt9hucLGwha3jNTNI8lHpctWJWoimVF4PfA==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark-core-commonmark",
+      "version": "2.0.3",
+      "lockPath": "node_modules/micromark-core-commonmark",
+      "integrity": "sha512-RDBrHEMSxVFLg6xvnXmb1Ayr2WzLAWjeSATAoxwKYJV94TeNavgoIdA0a9ytzDSVzBy2YKFK+emCPOEibLeCrg==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark-core-commonmark/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark-extension-frontmatter",
+      "version": "2.0.0",
+      "lockPath": "node_modules/micromark-extension-frontmatter",
+      "integrity": "sha512-C4AkuM3dA58cgZha7zVnuVxBhDsbttIMiytjgsM2XbHAB2faRVaHRle40558FBN+DJcrLNCoqG5mlrpdU4cRtg==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61.txt",
+          "sha256": "536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark-extension-frontmatter/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark-extension-gfm",
+      "version": "3.0.0",
+      "lockPath": "node_modules/micromark-extension-gfm",
+      "integrity": "sha512-vsKArQsicm7t0z2GugkCKtZehqUm31oeGBV/KVSorWSy8ZlNAv7ytjFhvaryUiCUJYqs+NoE6AFhpQvBTM6Q4w==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61.txt",
+          "sha256": "536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark-extension-gfm/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark-extension-gfm-autolink-literal",
+      "version": "2.1.0",
+      "lockPath": "node_modules/micromark-extension-gfm-autolink-literal",
+      "integrity": "sha512-oOg7knzhicgQ3t4QCjCWgTmfNhvQbDDnJeVu9v81r7NltNCVmhPy1fJRX27pISafdjL+SVc4d3l48Gb6pbRypw==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61.txt",
+          "sha256": "536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark-extension-gfm-autolink-literal/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark-extension-gfm-footnote",
+      "version": "2.1.0",
+      "lockPath": "node_modules/micromark-extension-gfm-footnote",
+      "integrity": "sha512-/yPhxI1ntnDNsiHtzLKYnE3vf9JZ6cAisqVDauhp4CEHxlb4uoOTxOCJ+9s51bIB8U1N1FJ1RXOKTIlD5B/gqw==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/807a88522a850092aece49486207c17c313c4d5708ac276524840fe1caa0b0fa.txt",
+          "sha256": "807a88522a850092aece49486207c17c313c4d5708ac276524840fe1caa0b0fa",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark-extension-gfm-footnote/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark-extension-gfm-strikethrough",
+      "version": "2.1.0",
+      "lockPath": "node_modules/micromark-extension-gfm-strikethrough",
+      "integrity": "sha512-ADVjpOOkjz1hhkZLlBiYA9cR2Anf8F4HqZUO6e5eDcPQd0Txw5fxLzzxnEkSkfnD0wziSGiv7sYhk/ktvbf1uw==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61.txt",
+          "sha256": "536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark-extension-gfm-strikethrough/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark-extension-gfm-table",
+      "version": "2.1.1",
+      "lockPath": "node_modules/micromark-extension-gfm-table",
+      "integrity": "sha512-t2OU/dXXioARrC6yWfJ4hqB7rct14e8f7m0cbI5hUmDyyIlwv5vEtooptH8INkbLzOatzKuVbQmAYcbWoyz6Dg==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark-extension-gfm-table/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark-extension-gfm-tagfilter",
+      "version": "2.0.0",
+      "lockPath": "node_modules/micromark-extension-gfm-tagfilter",
+      "integrity": "sha512-xHlTOmuCSotIA8TW1mDIM6X2O1SiX5P9IuDtqGonFhEK0qgRI4yeC6vMxEV2dgyr2TiD+2PQ10o+cOhdVAcwfg==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61.txt",
+          "sha256": "536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark-extension-gfm-tagfilter/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark-extension-gfm-task-list-item",
+      "version": "2.1.0",
+      "lockPath": "node_modules/micromark-extension-gfm-task-list-item",
+      "integrity": "sha512-qIBZhqxqI6fjLDYFTBIa4eivDMnP+OZqsNwmQ3xNLE4Cxwc+zfQEfbs6tzAo2Hjq+bh6q5F+Z8/cksrLFYWQQw==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61.txt",
+          "sha256": "536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark-extension-gfm-task-list-item/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark-factory-destination",
+      "version": "2.0.1",
+      "lockPath": "node_modules/micromark-factory-destination",
+      "integrity": "sha512-Xe6rDdJlkmbFRExpTOmRj9N3MaWmbAgdpSrBQvCFqhezUn4AHqJHbaEnfbVYYiexVSs//tqOdY/DxhjdCiJnIA==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark-factory-destination/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark-factory-label",
+      "version": "2.0.1",
+      "lockPath": "node_modules/micromark-factory-label",
+      "integrity": "sha512-VFMekyQExqIW7xIChcXn4ok29YE3rnuyveW3wZQWWqF4Nv9Wk5rgJ99KzPvHjkmPXF93FXIbBp6YdW3t71/7Vg==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark-factory-label/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark-factory-space",
+      "version": "2.0.1",
+      "lockPath": "node_modules/micromark-factory-space",
+      "integrity": "sha512-zRkxjtBxxLd2Sc0d+fbnEunsTj46SWXgXciZmHq0kDYGnck/ZSGj9/wULTV95uoeYiK5hRXP2mJ98Uo4cq/LQg==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark-factory-space/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark-factory-title",
+      "version": "2.0.1",
+      "lockPath": "node_modules/micromark-factory-title",
+      "integrity": "sha512-5bZ+3CjhAd9eChYTHsjy6TGxpOFSKgKKJPJxr293jTbfry2KDoWkhBb6TcPVB4NmzaPhMs1Frm9AZH7OD4Cjzw==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark-factory-title/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark-factory-whitespace",
+      "version": "2.0.1",
+      "lockPath": "node_modules/micromark-factory-whitespace",
+      "integrity": "sha512-Ob0nuZ3PKt/n0hORHyvoD9uZhr+Za8sFoP+OnMcnWK5lngSzALgQYKMr9RJVOWLqQYuyn6ulqGWSXdwf6F80lQ==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark-factory-whitespace/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark-util-character",
+      "version": "2.1.1",
+      "lockPath": "node_modules/micromark-util-character",
+      "integrity": "sha512-wv8tdUTJ3thSFFFJKtpYKOYiGP2+v96Hvk4Tu8KpCAsTMs6yi+nVmGh1syvSCsaxz45J6Jbw+9DD6g97+NV67Q==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark-util-character/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark-util-chunked",
+      "version": "2.0.1",
+      "lockPath": "node_modules/micromark-util-chunked",
+      "integrity": "sha512-QUNFEOPELfmvv+4xiNg2sRYeS/P84pTW0TCgP5zc9FpXetHY0ab7SxKyAQCNCc1eK0459uoLI1y5oO5Vc1dbhA==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark-util-chunked/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark-util-classify-character",
+      "version": "2.0.1",
+      "lockPath": "node_modules/micromark-util-classify-character",
+      "integrity": "sha512-K0kHzM6afW/MbeWYWLjoHQv1sgg2Q9EccHEDzSkxiP/EaagNzCm7T/WMKZ3rjMbvIpvBiZgwR3dKMygtA4mG1Q==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark-util-classify-character/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark-util-combine-extensions",
+      "version": "2.0.1",
+      "lockPath": "node_modules/micromark-util-combine-extensions",
+      "integrity": "sha512-OnAnH8Ujmy59JcyZw8JSbK9cGpdVY44NKgSM7E9Eh7DiLS2E9RNQf0dONaGDzEG9yjEl5hcqeIsj4hfRkLH/Bg==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark-util-combine-extensions/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark-util-decode-numeric-character-reference",
+      "version": "2.0.2",
+      "lockPath": "node_modules/micromark-util-decode-numeric-character-reference",
+      "integrity": "sha512-ccUbYk6CwVdkmCQMyr64dXz42EfHGkPQlBj5p7YVGzq8I7CtjXZJrubAYezf7Rp+bjPseiROqe7G6foFd+lEuw==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark-util-decode-numeric-character-reference/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark-util-decode-string",
+      "version": "2.0.1",
+      "lockPath": "node_modules/micromark-util-decode-string",
+      "integrity": "sha512-nDV/77Fj6eH1ynwscYTOsbK7rR//Uj0bZXBwJZRfaLEJ1iGBR6kIfNmlNqaqJf649EP0F3NWNdeJi03elllNUQ==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark-util-decode-string/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark-util-encode",
+      "version": "2.0.1",
+      "lockPath": "node_modules/micromark-util-encode",
+      "integrity": "sha512-c3cVx2y4KqUnwopcO9b/SCdo2O67LwJJ/UyqGfbigahfegL9myoEFoDYZgkT7f36T0bLrM9hZTAaAyH+PCAXjw==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark-util-encode/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark-util-html-tag-name",
+      "version": "2.0.1",
+      "lockPath": "node_modules/micromark-util-html-tag-name",
+      "integrity": "sha512-2cNEiYDhCWKI+Gs9T0Tiysk136SnR13hhO8yW6BGNyhOC4qYFnwF1nKfD3HFAIXA5c45RrIG1ub11GiXeYd1xA==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark-util-html-tag-name/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark-util-normalize-identifier",
+      "version": "2.0.1",
+      "lockPath": "node_modules/micromark-util-normalize-identifier",
+      "integrity": "sha512-sxPqmo70LyARJs0w2UclACPUUEqltCkJ6PhKdMIDuJ3gSf/Q+/GIe3WKl0Ijb/GyH9lOpUkRAO2wp0GVkLvS9Q==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark-util-normalize-identifier/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark-util-resolve-all",
+      "version": "2.0.1",
+      "lockPath": "node_modules/micromark-util-resolve-all",
+      "integrity": "sha512-VdQyxFWFT2/FGJgwQnJYbe1jjQoNTS4RjglmSjTUlpUMa95Htx9NHeYW4rGDJzbjvCsl9eLjMQwGeElsqmzcHg==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark-util-resolve-all/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark-util-sanitize-uri",
+      "version": "2.0.1",
+      "lockPath": "node_modules/micromark-util-sanitize-uri",
+      "integrity": "sha512-9N9IomZ/YuGGZZmQec1MbgxtlgougxTodVwDzzEouPKo3qFWvymFHWcnDi2vzV1ff6kas9ucW+o3yzJK9YB1AQ==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark-util-sanitize-uri/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark-util-subtokenize",
+      "version": "2.1.0",
+      "lockPath": "node_modules/micromark-util-subtokenize",
+      "integrity": "sha512-XQLu552iSctvnEcgXw6+Sx75GflAPNED1qx7eBJ+wydBb2KCbRZe+NwvIEEMM83uml1+2WSXpBAcp9IUCgCYWA==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark-util-subtokenize/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark-util-symbol",
+      "version": "2.0.1",
+      "lockPath": "node_modules/micromark-util-symbol",
+      "integrity": "sha512-vs5t8Apaud9N28kgCrRUdEed4UJ+wWNvicHLPxCa9ENlYuAY31M0ETy5y1vA33YoNPDFTghEbnh6efaE8h4x0Q==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark-util-symbol/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "micromark-util-types",
+      "version": "2.0.2",
+      "lockPath": "node_modules/micromark-util-types",
+      "integrity": "sha512-Yw0ECSpJoViF1qTU4DC6NwtC4aWGt1EkzaQB8KPPyCRR8z9TWeV0HbEFGTO+ZY1wB22zmxnJqhPyTpOVCpeHTA==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/micromark-util-types/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ms",
+      "version": "2.1.3",
+      "lockPath": "node_modules/ms",
+      "integrity": "sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/1662fae9b5314d11cf51284e2dcd1f006a354f7343f08712a730fcff9a359801.txt",
+          "sha256": "1662fae9b5314d11cf51284e2dcd1f006a354f7343f08712a730fcff9a359801",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/ms/license.md"
+          }
+        }
+      ]
+    },
+    {
+      "name": "parse5",
+      "version": "8.0.1",
+      "lockPath": "node_modules/parse5",
+      "integrity": "sha512-z1e/HMG90obSGeidlli3hj7cbocou0/wa5HacvI3ASx34PecNjNQeaHNo5WIZpWofN9kgkqV1q5YvXe3F0FoPw==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/8c535800331e1e4439835555b3f9edc7fe9dee2fab0d8bbbd5a982e8b8343d4d.txt",
+          "sha256": "8c535800331e1e4439835555b3f9edc7fe9dee2fab0d8bbbd5a982e8b8343d4d",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/parse5/LICENSE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "property-information",
+      "version": "7.2.0",
+      "lockPath": "node_modules/property-information",
+      "integrity": "sha512-IAtzIB6sUiWaJYrX9smp3V46pBGbBeLFRGdh25kg1334VcBlD8HzhPeNIWQH9zhGmo2itIe25EHt9dQP7G5hmg==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/5d0698266086f217bb11ea0499d33453e401fe479fb9126ad04e625e63d3557b.txt",
+          "sha256": "5d0698266086f217bb11ea0499d33453e401fe479fb9126ad04e625e63d3557b",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/property-information/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rehype-minify-whitespace",
+      "version": "6.0.2",
+      "lockPath": "node_modules/rehype-minify-whitespace",
+      "integrity": "sha512-Zk0pyQ06A3Lyxhe9vGtOtzz3Z0+qZ5+7icZ/PL/2x1SHPbKao5oB/g/rlc6BCTajqBb33JcOe71Ye1oFsuYbnw==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/e18cf5173e928f808f0cd208097fee8fbec9d28fc0255213938e4c559e29ff58.txt",
+          "sha256": "e18cf5173e928f808f0cd208097fee8fbec9d28fc0255213938e4c559e29ff58",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/rehype-minify-whitespace/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rehype-parse",
+      "version": "9.0.1",
+      "lockPath": "node_modules/rehype-parse",
+      "integrity": "sha512-ksCzCD0Fgfh7trPDxr2rSylbwq9iYDkSn8TCDmEJ49ljEUBxDVCzCHv7QNzZOfODanX4+bWQ4WZqLCRWYLfhag==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/e18cf5173e928f808f0cd208097fee8fbec9d28fc0255213938e4c559e29ff58.txt",
+          "sha256": "e18cf5173e928f808f0cd208097fee8fbec9d28fc0255213938e4c559e29ff58",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/rehype-parse/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rehype-remark",
+      "version": "10.0.1",
+      "lockPath": "node_modules/rehype-remark",
+      "integrity": "sha512-EmDndlb5NVwXGfUa4c9GPK+lXeItTilLhE6ADSaQuHr4JUlKw9MidzGzx4HpqZrNCt6vnHmEifXQiiA+CEnjYQ==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/rehype-remark/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rehype-sanitize",
+      "version": "6.0.0",
+      "lockPath": "node_modules/rehype-sanitize",
+      "integrity": "sha512-CsnhKNsyI8Tub6L4sm5ZFsme4puGfc6pYylvXo1AeqaGbjOYyzNv3qZPwvs0oMJ39eryyeOdmxwUIo94IpEhqg==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d.txt",
+          "sha256": "ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/rehype-sanitize/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rehype-stringify",
+      "version": "10.0.1",
+      "lockPath": "node_modules/rehype-stringify",
+      "integrity": "sha512-k9ecfXHmIPuFVI61B9DeLPN0qFHfawM6RsuX48hoqlaKSF61RskNjSm1lI8PhBEM0MRdLxVVm4WmTqJQccH9mA==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/e18cf5173e928f808f0cd208097fee8fbec9d28fc0255213938e4c559e29ff58.txt",
+          "sha256": "e18cf5173e928f808f0cd208097fee8fbec9d28fc0255213938e4c559e29ff58",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/rehype-stringify/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "remark-frontmatter",
+      "version": "5.0.0",
+      "lockPath": "node_modules/remark-frontmatter",
+      "integrity": "sha512-XTFYvNASMe5iPN0719nPrdItC9aU0ssC4v14mH1BCi1u0n1gAocqcujWUrByftZTbLhRtiKRyjYTSIOcr69UVQ==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/d8fc337aaf98fc7a0f5498edc18b47a9df8cdfcc1a0f013519105905722c7a4c.txt",
+          "sha256": "d8fc337aaf98fc7a0f5498edc18b47a9df8cdfcc1a0f013519105905722c7a4c",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/remark-frontmatter/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "remark-gfm",
+      "version": "4.0.1",
+      "lockPath": "node_modules/remark-gfm",
+      "integrity": "sha512-1quofZ2RQ9EWdeN34S79+KExV1764+wCUGop5CPL1WGdD0ocPpu91lzPGbwWMECpEpd42kJGQwzRfyov9j4yNg==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/remark-gfm/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "remark-parse",
+      "version": "11.0.0",
+      "lockPath": "node_modules/remark-parse",
+      "integrity": "sha512-FCxlKLNGknS5ba/1lmpYijMUzX2esxW5xQqjWxw2eHFfS2MSdaHVINFmhjo+qN1WhZhNimq0dZATN9pH0IDrpA==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/413654b0a78b98661dce96d2aff2e4d075603d220b8483e28b1aa010ccc138b4.txt",
+          "sha256": "413654b0a78b98661dce96d2aff2e4d075603d220b8483e28b1aa010ccc138b4",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/remark-parse/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "remark-rehype",
+      "version": "11.1.2",
+      "lockPath": "node_modules/remark-rehype",
+      "integrity": "sha512-Dh7l57ianaEoIpzbp0PC9UKAdCSVklD8E5Rpw7ETfbTl3FqcOOgq5q2LVDhgGCkaBv7p24JXikPdvhhmHvKMsw==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/remark-rehype/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "remark-stringify",
+      "version": "11.0.0",
+      "lockPath": "node_modules/remark-stringify",
+      "integrity": "sha512-1OSmLd3awB/t8qdoEOMazZkNsfVTeY4fTsgzcQFdXNq8ToTN4ZGwrMnlda4K6smTFKD+GRV6O48i6Z4iKgPPpw==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/413654b0a78b98661dce96d2aff2e4d075603d220b8483e28b1aa010ccc138b4.txt",
+          "sha256": "413654b0a78b98661dce96d2aff2e4d075603d220b8483e28b1aa010ccc138b4",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/remark-stringify/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "space-separated-tokens",
+      "version": "2.0.2",
+      "lockPath": "node_modules/space-separated-tokens",
+      "integrity": "sha512-PEGlAwrG8yXGXRjW32fGbg66JAlOAwbObuqVoJpv/mRgoWDQfgH1wDPvtzWyUSNAXBGSk8h755YDbbcEy3SH2Q==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d.txt",
+          "sha256": "ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/space-separated-tokens/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "stringify-entities",
+      "version": "4.0.4",
+      "lockPath": "node_modules/stringify-entities",
+      "integrity": "sha512-IwfBptatlO+QCJUo19AqvrPNqlVMpW9YEL2LIVY+Rpv2qsjCGxaDLNRgeGsQWJhfItebuJhsGSLjaBbNSQ+ieg==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/9f084fac69d8cf1e6ce983ba5a3499c7695ed74a26ec625c38f0fd19fddd5e10.txt",
+          "sha256": "9f084fac69d8cf1e6ce983ba5a3499c7695ed74a26ec625c38f0fd19fddd5e10",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/stringify-entities/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "style-loader",
+      "version": "4.0.0",
+      "lockPath": "node_modules/style-loader",
+      "integrity": "sha512-1V4WqhhZZgjVAVJyt7TdDPZoPBPNHbekX4fWnCJL1yQukhCeZhJySUL+gL9y6sNdN95uEOS83Y55SqHcP7MzLA==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "webpack-source-map"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/9068a8782d2fb4c6e432cfa25334efa56f722822180570802bf86e71b6003b1e.txt",
+          "sha256": "9068a8782d2fb4c6e432cfa25334efa56f722822180570802bf86e71b6003b1e",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/style-loader/LICENSE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "trim-lines",
+      "version": "3.0.1",
+      "lockPath": "node_modules/trim-lines",
+      "integrity": "sha512-kRj8B+YHZCc9kQYdWfJB2/oUl9rA99qbowYYBtr4ui4mZyAQ2JpvVBd/6U2YloATfqBhBTSMhTpgBHtU0Mf3Rg==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/9f084fac69d8cf1e6ce983ba5a3499c7695ed74a26ec625c38f0fd19fddd5e10.txt",
+          "sha256": "9f084fac69d8cf1e6ce983ba5a3499c7695ed74a26ec625c38f0fd19fddd5e10",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/trim-lines/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "trim-trailing-lines",
+      "version": "2.1.0",
+      "lockPath": "node_modules/trim-trailing-lines",
+      "integrity": "sha512-5UR5Biq4VlVOtzqkm2AZlgvSlDJtME46uV0br0gENbwN4l5+mMKT4b9gJKqWtuL2zAIqajGJGuvbCbcAJUZqBg==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/9f084fac69d8cf1e6ce983ba5a3499c7695ed74a26ec625c38f0fd19fddd5e10.txt",
+          "sha256": "9f084fac69d8cf1e6ce983ba5a3499c7695ed74a26ec625c38f0fd19fddd5e10",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/trim-trailing-lines/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "trough",
+      "version": "2.2.0",
+      "lockPath": "node_modules/trough",
+      "integrity": "sha512-tmMpK00BjZiUyVyvrBK7knerNgmgvcV/KLVyuma/SC+TQN167GrMRciANTz09+k3zW8L8t60jWO1GpfkZdjTaw==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/6c03fd41cfd7c92d8aa8a2fa521b94b2683f059123281dcf921ddea9216b6254.txt",
+          "sha256": "6c03fd41cfd7c92d8aa8a2fa521b94b2683f059123281dcf921ddea9216b6254",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/trough/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "unified",
+      "version": "11.0.5",
+      "lockPath": "node_modules/unified",
+      "integrity": "sha512-xKvGhPWw3k84Qjh8bI3ZeJjqnyadK+GEFtazSfZv/rKeTkTjOJho6mFqh2SM96iIcZokxiOpg78GazTSg8+KHA==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/05811400116ed61f1a7693b78fe8ca6598c155a12f3978e609db4df648a4cb3d.txt",
+          "sha256": "05811400116ed61f1a7693b78fe8ca6598c155a12f3978e609db4df648a4cb3d",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/unified/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "unist-util-find-after",
+      "version": "5.0.0",
+      "lockPath": "node_modules/unist-util-find-after",
+      "integrity": "sha512-amQa0Ep2m6hE2g72AugUItjbuM8X8cGQnFoHk0pGfrFeT9GZhzN5SW8nRsiGKK7Aif4CrACPENkA6P/Lw6fHGQ==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/63cb98b3f6abfb3c3592c16f88253c1bdc834087bf52671e8ce5609e4eb693cf.txt",
+          "sha256": "63cb98b3f6abfb3c3592c16f88253c1bdc834087bf52671e8ce5609e4eb693cf",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/unist-util-find-after/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "unist-util-is",
+      "version": "6.0.1",
+      "lockPath": "node_modules/unist-util-is",
+      "integrity": "sha512-LsiILbtBETkDz8I9p1dQ0uyRUWuaQzd/cuEeS1hoRSyW5E5XGmTzlwY1OrNzzakGowI9Dr/I8HVaw4hTtnxy8g==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/82974dbf2639d13edab95c32ed9cb6c0867ede272cd2e07ce47ce8548fe55c05.txt",
+          "sha256": "82974dbf2639d13edab95c32ed9cb6c0867ede272cd2e07ce47ce8548fe55c05",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/unist-util-is/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "unist-util-position",
+      "version": "5.0.0",
+      "lockPath": "node_modules/unist-util-position",
+      "integrity": "sha512-fucsC7HjXvkB5R3kTCO7kUjRdrS0BJt3M/FPxmHMBOm8JQi2BsHAHFsy27E0EolP8rp0NzXsJ+jNPyDWvOJZPA==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/63cb98b3f6abfb3c3592c16f88253c1bdc834087bf52671e8ce5609e4eb693cf.txt",
+          "sha256": "63cb98b3f6abfb3c3592c16f88253c1bdc834087bf52671e8ce5609e4eb693cf",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/unist-util-position/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "unist-util-stringify-position",
+      "version": "4.0.0",
+      "lockPath": "node_modules/unist-util-stringify-position",
+      "integrity": "sha512-0ASV06AAoKCDkS2+xw5RXJywruurpbC4JZSm7nr7MOt1ojAzvyyaO+UxZf18j8FCF6kmzCZKcAgN/yu2gm2XgQ==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d.txt",
+          "sha256": "ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/unist-util-stringify-position/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "unist-util-visit",
+      "version": "5.1.0",
+      "lockPath": "node_modules/unist-util-visit",
+      "integrity": "sha512-m+vIdyeCOpdr/QeQCu2EzxX/ohgS8KbnPDgFni4dQsfSCtpz8UqDyY5GjRru8PDKuYn7Fq19j1CQ+nJSsGKOzg==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/63cb98b3f6abfb3c3592c16f88253c1bdc834087bf52671e8ce5609e4eb693cf.txt",
+          "sha256": "63cb98b3f6abfb3c3592c16f88253c1bdc834087bf52671e8ce5609e4eb693cf",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/unist-util-visit/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "unist-util-visit-parents",
+      "version": "6.0.2",
+      "lockPath": "node_modules/unist-util-visit-parents",
+      "integrity": "sha512-goh1s1TBrqSqukSc8wrjwWhL0hiJxgA8m4kFxGlQ+8FYQ3C/m11FcTs4YYem7V664AhHVvgoQLk890Ssdsr2IQ==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d.txt",
+          "sha256": "ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/unist-util-visit-parents/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "vfile",
+      "version": "6.0.3",
+      "lockPath": "node_modules/vfile",
+      "integrity": "sha512-KzIbH/9tXat2u30jf+smMwFCsno4wHVdNmzFyL+T/L3UGqqk6JKfVqOFOZEpZSHADH1k40ab6NUIXZq422ov3Q==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/05811400116ed61f1a7693b78fe8ca6598c155a12f3978e609db4df648a4cb3d.txt",
+          "sha256": "05811400116ed61f1a7693b78fe8ca6598c155a12f3978e609db4df648a4cb3d",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/vfile/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "vfile-location",
+      "version": "5.0.3",
+      "lockPath": "node_modules/vfile-location",
+      "integrity": "sha512-5yXvWDEgqeiYiBe1lbxYF7UMAIm/IcopxMHrMQDq3nvKcjPKIhZklUKL+AE7J7uApI4kwe2snsK+eI6UTj9EHg==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d.txt",
+          "sha256": "ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/vfile-location/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "vfile-message",
+      "version": "4.0.3",
+      "lockPath": "node_modules/vfile-message",
+      "integrity": "sha512-QTHzsGd1EhbZs4AsQ20JX1rC3cOlt/IWJruk893DfLRr57lcnOeMaWG4K0JrRta4mIJZKth2Au3mM3u03/JWKw==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb.txt",
+          "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/vfile-message/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "web-namespaces",
+      "version": "2.0.1",
+      "lockPath": "node_modules/web-namespaces",
+      "integrity": "sha512-bKr1DkiNa2krS7qxNtdrtHAmzuYGFQLiQ13TsorsdT6ULTkPLKuu5+GsFpDlg6JFjUTwX2DyhMPG2be8uPrqsQ==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d.txt",
+          "sha256": "ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/web-namespaces/license"
+          }
+        }
+      ]
+    },
+    {
+      "name": "webpack",
+      "version": "5.109.0",
+      "lockPath": "node_modules/webpack",
+      "integrity": "sha512-vomrngskVVXEZF9sMZfYAd4pXZUnfaWdJGlF+BTNF+gJBCKYCQBnOeVPlrh39Ewl7nlCsirDplMy6o5g9xJHBg==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "webpack-runtime"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/9068a8782d2fb4c6e432cfa25334efa56f722822180570802bf86e71b6003b1e.txt",
+          "sha256": "9068a8782d2fb4c6e432cfa25334efa56f722822180570802bf86e71b6003b1e",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/webpack/LICENSE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "yaml",
+      "version": "2.9.0",
+      "lockPath": "node_modules/yaml",
+      "integrity": "sha512-2AvhNX3mb8zd6Zy7INTtSpl1F15HW6Wnqj0srWlkKLcpYl/gMIMJiyuGq2KeI2YFxUPjdlB+3Lc10seMLtL4cA==",
+      "declaredLicense": "ISC",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/5bba27375d93e9119f76c1015f7672cf9ad5f70952296e0842fb2243d6376869.txt",
+          "sha256": "5bba27375d93e9119f76c1015f7672cf9ad5f70952296e0842fb2243d6376869",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/yaml/LICENSE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "zwitch",
+      "version": "2.0.4",
+      "lockPath": "node_modules/zwitch",
+      "integrity": "sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A==",
+      "declaredLicense": "MIT",
+      "scopeReasons": [
+        "npm-production-closure"
+      ],
+      "licenseFiles": [
+        {
+          "path": "third_party/licenses/npm/ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d.txt",
+          "sha256": "ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d",
+          "source": {
+            "kind": "installed-package-file",
+            "path": "node_modules/zwitch/license"
+          }
+        }
+      ]
+    }
+  ]
+}
