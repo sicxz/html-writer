@@ -21,6 +21,7 @@ import * as releaseManifestModule from "../scripts/lib/release-manifest.mjs";
 import * as artifactFinalizerModule from "../scripts/lib/artifact-finalizer.mjs";
 // @ts-expect-error Repository scripts intentionally have no declaration bundle.
 import * as releasePreflightModule from "../scripts/release-preflight.mjs";
+import { createStoredZip } from "./zip-fixture";
 
 const {
   canonicalArtifactName,
@@ -313,29 +314,17 @@ describe("release artifact finalizer", () => {
     expect(containsForbiddenArchivePath(entry)).toBe(true);
   });
 
-  it("reads only the ZIP central directory when checking archive entries", async () => {
+  it("validates local metadata without rejecting a large ordinary file payload", async () => {
     const root = await makeTemporaryDirectory();
     const archive = path.join(root, "large-prefix.zip");
     const fileName = "HTML Writer.app/Contents/Resources/app.asar";
     const localPayload = Buffer.alloc(2 * 1024 * 1024, 0x61);
-    const centralDirectory = Buffer.alloc(46 + Buffer.byteLength(fileName));
-    centralDirectory.writeUInt32LE(0x02014b50, 0);
-    centralDirectory.writeUInt16LE(Buffer.byteLength(fileName), 28);
-    centralDirectory.writeUInt32LE(localPayload.length, 42);
-    centralDirectory.write(fileName, 46, "utf8");
-    const endOfCentralDirectory = Buffer.alloc(22);
-    endOfCentralDirectory.writeUInt32LE(0x06054b50, 0);
-    endOfCentralDirectory.writeUInt16LE(1, 8);
-    endOfCentralDirectory.writeUInt16LE(1, 10);
-    endOfCentralDirectory.writeUInt32LE(centralDirectory.length, 12);
-    endOfCentralDirectory.writeUInt32LE(localPayload.length, 16);
-    await writeFile(
-      archive,
-      Buffer.concat([localPayload, centralDirectory, endOfCentralDirectory]),
-    );
+    await writeFile(archive, createStoredZip([
+      { centralName: fileName, data: localPayload },
+    ]));
 
     await expect(verifyReleaseZip(archive)).resolves.toEqual([fileName]);
-    expect((await stat(archive)).size).toBeGreaterThan(centralDirectory.length);
+    expect((await stat(archive)).size).toBeGreaterThan(localPayload.length);
   });
 
   it("rejects duplicate ZIP central-directory entry names", async () => {
@@ -468,10 +457,11 @@ describe("release artifact finalizer", () => {
       ).rejects.toThrow(/unsafe Windows ZIP path/i);
     }
 
-    const macosArchive = await writeCentralDirectoryArchive("macos-names.zip", [
-      "nested/notice.txt:replacement",
-      "nested/CON.txt.",
-    ]);
+    const macosArchive = path.join(root, "macos-names.zip");
+    await writeFile(macosArchive, createStoredZip([
+      { centralName: "nested/notice.txt:replacement" },
+      { centralName: "nested/CON.txt." },
+    ]));
     await expect(
       verifyReleaseZip(macosArchive, { platform: "darwin" }),
     ).resolves.toEqual([
@@ -486,19 +476,8 @@ describe("release artifact finalizer", () => {
     const source = path.join(root, "maker-output");
     const destination = path.join(root, "release");
     const fileName = "HTML Writer/resources/app.asar";
-    const centralDirectory = Buffer.alloc(46 + Buffer.byteLength(fileName));
-    centralDirectory.writeUInt32LE(0x02014b50, 0);
-    centralDirectory.writeUInt16LE(Buffer.byteLength(fileName), 28);
-    centralDirectory.write(fileName, 46, "utf8");
-    const endOfCentralDirectory = Buffer.alloc(22);
-    endOfCentralDirectory.writeUInt32LE(0x06054b50, 0);
-    endOfCentralDirectory.writeUInt16LE(1, 8);
-    endOfCentralDirectory.writeUInt16LE(1, 10);
-    endOfCentralDirectory.writeUInt32LE(centralDirectory.length, 12);
-    await writeFile(
-      source,
-      Buffer.concat([centralDirectory, endOfCentralDirectory]),
-    );
+    const archive = createStoredZip([{ centralName: fileName }]);
+    await writeFile(source, archive);
     await writeFile(path.join(root, "unrelated-output"), "keep me");
 
     const first = await finalizeReleaseArtifacts({
@@ -524,9 +503,7 @@ describe("release artifact finalizer", () => {
     await expect(readFile(path.join(root, "unrelated-output"), "utf8")).resolves.toBe(
       "keep me",
     );
-    await expect(readFile(second[0])).resolves.toEqual(
-      Buffer.concat([centralDirectory, endOfCentralDirectory]),
-    );
+    await expect(readFile(second[0])).resolves.toEqual(archive);
   });
 });
 

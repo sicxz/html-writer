@@ -3022,13 +3022,11 @@ async function run() {
     });
   }
 
-  const signingClass = target.platform === "darwin" ? "ad-hoc" : "unsigned";
   const result = createSmokeResult({
     targetId: target.id,
-    signingClass,
     packages: packageResults,
-  });
-  await writeSmokeResult(arguments_.resultPath, result);
+  }, manifest);
+  await writeSmokeResult(arguments_.resultPath, result, manifest);
   console.log(
     `Native packaged smoke passed for ${target.id}; receipt written to ${arguments_.resultPath}.`,
   );

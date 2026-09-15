@@ -41,8 +41,41 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           package-manager-cache: false
 
+      - name: Capture the immutable source tree
+        id: source-integrity
+        shell: bash
+        run: >-
+          node scripts/source-integrity.mjs capture
+          --commit "${GITHUB_REF_NAME}^{commit}"
+          --output "${RUNNER_TEMP}/html-writer-source-integrity.json"
+          --github-output "${GITHUB_OUTPUT}"
+
       - name: Install the exact dependency graph
-        run: npm ci
+        run: npm ci --ignore-scripts
+
+      - name: Verify tracked source after dependency installation
+        shell: bash
+        run: >-
+          node scripts/source-integrity.mjs verify
+          --manifest "${RUNNER_TEMP}/html-writer-source-integrity.json"
+          --sha256 "${{ steps.source-integrity.outputs.source-integrity-sha256 }}"
+          --commit "${{ steps.source-integrity.outputs.source-commit }}"
+
+      - name: Prepare the allowlisted test runtime
+        run: >-
+          node scripts/prepare-release-dependencies.mjs
+          --profile test
+          --source-integrity-manifest "${{ runner.temp }}/html-writer-source-integrity.json"
+          --source-integrity-sha256 "${{ steps.source-integrity.outputs.source-integrity-sha256 }}"
+          --source-commit "${{ steps.source-integrity.outputs.source-commit }}"
+
+      - name: Verify tracked source after runtime preparation
+        shell: bash
+        run: >-
+          node scripts/source-integrity.mjs verify
+          --manifest "${RUNNER_TEMP}/html-writer-source-integrity.json"
+          --sha256 "${{ steps.source-integrity.outputs.source-integrity-sha256 }}"
+          --commit "${{ steps.source-integrity.outputs.source-commit }}"
 
       - name: Verify tag, manifest, lockfile, assets, tests, and audits
         run: |
@@ -50,6 +83,14 @@ jobs:
           npm run audit:production
           npm run audit:build
           npm run check
+
+      - name: Verify tracked source after candidate gates
+        shell: bash
+        run: >-
+          node scripts/source-integrity.mjs verify
+          --manifest "${RUNNER_TEMP}/html-writer-source-integrity.json"
+          --sha256 "${{ steps.source-integrity.outputs.source-integrity-sha256 }}"
+          --commit "${{ steps.source-integrity.outputs.source-commit }}"
 
       - name: Prove the tag points at current protected main
         id: release-identity
@@ -60,7 +101,7 @@ jobs:
           set -euo pipefail
           tag_object="$(git rev-parse "${GITHUB_REF_NAME}^{tag}")"
           tag_object_type="$(git cat-file -t "${tag_object}")"
-          tagged_commit="$(git rev-parse "${GITHUB_REF_NAME}^{commit}")"
+          tagged_commit="${{ steps.source-integrity.outputs.source-commit }}"
           gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${GITHUB_REF_NAME}" \
             > "${RUNNER_TEMP}/tag-ref.json"
           main_commit_before="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
@@ -118,8 +159,41 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           package-manager-cache: false
 
+      - name: Capture the immutable source tree
+        id: source-integrity
+        shell: bash
+        run: >-
+          node scripts/source-integrity.mjs capture
+          --commit "${{ needs.candidate-gate.outputs.source-sha }}"
+          --output "${RUNNER_TEMP}/html-writer-source-integrity.json"
+          --github-output "${GITHUB_OUTPUT}"
+
       - name: Install the exact dependency graph
-        run: npm ci
+        run: npm ci --ignore-scripts
+
+      - name: Verify tracked source after dependency installation
+        shell: bash
+        run: >-
+          node scripts/source-integrity.mjs verify
+          --manifest "${RUNNER_TEMP}/html-writer-source-integrity.json"
+          --sha256 "${{ steps.source-integrity.outputs.source-integrity-sha256 }}"
+          --commit "${{ steps.source-integrity.outputs.source-commit }}"
+
+      - name: Prepare allowlisted native build dependencies
+        run: >-
+          node scripts/prepare-release-dependencies.mjs
+          --profile native-build
+          --source-integrity-manifest "${{ runner.temp }}/html-writer-source-integrity.json"
+          --source-integrity-sha256 "${{ steps.source-integrity.outputs.source-integrity-sha256 }}"
+          --source-commit "${{ steps.source-integrity.outputs.source-commit }}"
+
+      - name: Verify tracked source after native dependency preparation
+        shell: bash
+        run: >-
+          node scripts/source-integrity.mjs verify
+          --manifest "${RUNNER_TEMP}/html-writer-source-integrity.json"
+          --sha256 "${{ steps.source-integrity.outputs.source-integrity-sha256 }}"
+          --commit "${{ steps.source-integrity.outputs.source-commit }}"
 
       - name: Build the exact native packages
         id: build
@@ -127,15 +201,27 @@ jobs:
           npm run make --
           --target="${{ matrix.target }}"
           --compiler-proof-result="out/compiler-proof/${{ matrix.target }}.json"
+          --source-integrity-manifest="${{ runner.temp }}/html-writer-source-integrity.json"
+          --source-integrity-sha256="${{ steps.source-integrity.outputs.source-integrity-sha256 }}"
+          --source-commit="${{ steps.source-integrity.outputs.source-commit }}"
+
+      - name: Verify tracked source after native build
+        shell: bash
+        run: >-
+          node scripts/source-integrity.mjs verify
+          --manifest "${RUNNER_TEMP}/html-writer-source-integrity.json"
+          --sha256 "${{ steps.source-integrity.outputs.source-integrity-sha256 }}"
+          --commit "${{ steps.source-integrity.outputs.source-commit }}"
 
       - name: Freeze the compiler/native-bound candidates
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: release-native-build-${{ matrix.target }}-${{ steps.build.outputs.compiler-proof-sha256 }}-${{ steps.build.outputs.native-tree-sha256 }}
+          name: release-native-build-${{ matrix.target }}-${{ steps.build.outputs.compiler-proof-sha256 }}-${{ steps.build.outputs.native-tree-sha256 }}-${{ steps.build.outputs.source-integrity-sha256 }}
           path: |
             out/release/${{ matrix.target }}/
             out/compiler-proof/${{ matrix.target }}.json
             out/compiler-proof/${{ matrix.target }}.native-application-tree.json
+            out/compiler-proof/${{ matrix.target }}.source-integrity.json
             .webpack/${{ matrix.arch }}/
           if-no-files-found: error
           include-hidden-files: true
@@ -177,8 +263,25 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           package-manager-cache: false
 
+      - name: Capture the immutable source tree
+        id: source-integrity
+        shell: bash
+        run: >-
+          node scripts/source-integrity.mjs capture
+          --commit "${{ needs.candidate-gate.outputs.source-sha }}"
+          --output "${RUNNER_TEMP}/html-writer-source-integrity.json"
+          --github-output "${GITHUB_OUTPUT}"
+
       - name: Install the exact dependency graph
-        run: npm ci
+        run: npm ci --ignore-scripts
+
+      - name: Verify tracked source after dependency installation
+        shell: bash
+        run: >-
+          node scripts/source-integrity.mjs verify
+          --manifest "${RUNNER_TEMP}/html-writer-source-integrity.json"
+          --sha256 "${{ steps.source-integrity.outputs.source-integrity-sha256 }}"
+          --commit "${{ steps.source-integrity.outputs.source-commit }}"
 
       - name: Resolve the immutable compiler/native-proof artifact
         id: compiler-proof
@@ -187,19 +290,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           artifact_name="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" --jq '.artifacts | map(select(.name | startswith("release-native-build-${{ matrix.target }}-"))) | if length == 1 then .[0].name else error("expected exactly one compiler-proof artifact") end')"
-          if [[ ! "${artifact_name}" =~ ^release-native-build-${{ matrix.target }}-([a-f0-9]{64})-([a-f0-9]{64})$ ]]; then
+          if [[ ! "${artifact_name}" =~ ^release-native-build-${{ matrix.target }}-([a-f0-9]{64})-([a-f0-9]{64})-([a-f0-9]{64})$ ]]; then
             echo 'Compiler/native-proof artifact name is not canonical.' >&2
             exit 1
           fi
           echo "artifact-name=${artifact_name}" >> "${GITHUB_OUTPUT}"
           echo "sha256=${BASH_REMATCH[1]}" >> "${GITHUB_OUTPUT}"
           echo "native-tree-sha256=${BASH_REMATCH[2]}" >> "${GITHUB_OUTPUT}"
+          echo "source-integrity-sha256=${BASH_REMATCH[3]}" >> "${GITHUB_OUTPUT}"
 
       - name: Download the immutable compiler/native-bound candidates
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: ${{ steps.compiler-proof.outputs.artifact-name }}
           path: out/native-build
+
+      - name: Verify the build source snapshot against this checkout
+        run: >-
+          node scripts/source-integrity.mjs verify
+          --manifest "out/native-build/out/compiler-proof/${{ matrix.target }}.source-integrity.json"
+          --sha256 "${{ steps.compiler-proof.outputs.source-integrity-sha256 }}"
+          --commit "${{ needs.candidate-gate.outputs.source-sha }}"
 
       - name: Smoke every immutable upload candidate
         run: >-
@@ -217,7 +328,10 @@ jobs:
         run: >-
           node scripts/create-release-receipt.mjs
           --target "${{ matrix.target }}"
-          --commit "${{ needs.candidate-gate.outputs.source-sha }}"
+          --expected-commit "${{ needs.candidate-gate.outputs.source-sha }}"
+          --compiler-proof "out/native-build/out/compiler-proof/${{ matrix.target }}.json"
+          --compiler-proof-sha256 "${{ steps.compiler-proof.outputs.sha256 }}"
+          --source-integrity-sha256 "${{ steps.compiler-proof.outputs.source-integrity-sha256 }}"
           --artifacts "out/native-build/out/release/${{ matrix.target }}"
           --smoke "out/native-build/out/release/${{ matrix.target }}/smoke-result.json"
           --repository "${{ github.repository }}"
@@ -256,8 +370,25 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           package-manager-cache: false
 
+      - name: Capture the immutable source tree
+        id: source-integrity
+        shell: bash
+        run: >-
+          node scripts/source-integrity.mjs capture
+          --commit "${{ needs.candidate-gate.outputs.source-sha }}"
+          --output "${RUNNER_TEMP}/html-writer-source-integrity.json"
+          --github-output "${GITHUB_OUTPUT}"
+
       - name: Install the exact dependency graph
-        run: npm ci
+        run: npm ci --ignore-scripts
+
+      - name: Verify tracked source after dependency installation
+        shell: bash
+        run: >-
+          node scripts/source-integrity.mjs verify
+          --manifest "${RUNNER_TEMP}/html-writer-source-integrity.json"
+          --sha256 "${{ steps.source-integrity.outputs.source-integrity-sha256 }}"
+          --commit "${{ steps.source-integrity.outputs.source-commit }}"
 
       - name: Download all three native result sets
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -329,6 +460,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: release-preview
+    env:
+      RELEASE_TITLE: HTML Writer 0.2.0-beta.1
     permissions:
       contents: write
     steps:
@@ -373,7 +506,7 @@ jobs:
             'Read the [download and first-launch guide](https://github.com/sicxz/html-writer/blob/v0.2.0-beta.1/README.md#downloads-and-system-requirements), [changelog](https://github.com/sicxz/html-writer/blob/v0.2.0-beta.1/CHANGELOG.md), and [current limits](https://github.com/sicxz/html-writer/blob/v0.2.0-beta.1/README.md#current-limits).' \
             > "${notes_file}"
           if gh release view "${RELEASE_TAG}" \
-            --json tagName,isDraft,isPrerelease,targetCommitish,assets,url \
+            --json tagName,name,body,isDraft,isPrerelease,targetCommitish,assets,url \
             > "${RUNNER_TEMP}/existing-release.json" 2>/dev/null; then
             node scripts/verify-draft-release.mjs \
               --state "${RUNNER_TEMP}/existing-release.json" \
@@ -383,12 +516,27 @@ jobs:
             gh release create "${RELEASE_TAG}" \
               --verify-tag \
               --target "${RELEASE_SHA}" \
-              --title "HTML Writer 0.2.0-beta.1" \
+              --title "${RELEASE_TITLE}" \
               --notes-file "${notes_file}" \
               --draft \
               --prerelease \
               --latest=false
           fi
+          gh release edit "${RELEASE_TAG}" \
+            --title "${RELEASE_TITLE}" \
+            --notes-file "${notes_file}" \
+            --draft \
+            --prerelease \
+            --latest=false
+          gh release view "${RELEASE_TAG}" \
+            --json tagName,name,body,isDraft,isPrerelease,targetCommitish,assets,url \
+            > "${RUNNER_TEMP}/prepared-release.json"
+          node scripts/verify-draft-release.mjs \
+            --state "${RUNNER_TEMP}/prepared-release.json" \
+            --commit "${RELEASE_SHA}" \
+            --title "${RELEASE_TITLE}" \
+            --notes-file "${notes_file}" \
+            --allow-incomplete
           gh release upload "${RELEASE_TAG}" out/release-bundle/* --clobber
 
       - name: Verify the draft metadata and exact asset names
@@ -399,11 +547,13 @@ jobs:
         run: |
           set -euo pipefail
           gh release view "${GITHUB_REF_NAME}" \
-            --json tagName,isDraft,isPrerelease,targetCommitish,assets,url \
+            --json tagName,name,body,isDraft,isPrerelease,targetCommitish,assets,url \
             > "${RUNNER_TEMP}/draft-release.json"
           node scripts/verify-draft-release.mjs \
             --state "${RUNNER_TEMP}/draft-release.json" \
-            --commit "${RELEASE_SHA}"
+            --commit "${RELEASE_SHA}" \
+            --title "${RELEASE_TITLE}" \
+            --notes-file "${RUNNER_TEMP}/release-notes.md"
 
       - name: Re-download and verify every draft asset
         env:

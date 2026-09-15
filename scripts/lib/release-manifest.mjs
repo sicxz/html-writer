@@ -195,6 +195,16 @@ export function getReleaseTarget(manifest, targetId) {
   return target;
 }
 
+export function releaseTargetSigningClass(target) {
+  if (target.platform === "darwin") {
+    return "ad-hoc";
+  }
+  if (target.platform === "win32") {
+    return "unsigned";
+  }
+  throw new Error(`Target ${target.id} has no supported signing class.`);
+}
+
 export function canonicalArtifactName(manifest, targetId, kind) {
   const target = getReleaseTarget(manifest, targetId);
   const artifact = target.artifacts.find((candidate) => candidate.kind === kind);

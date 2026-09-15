@@ -15,11 +15,15 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { createStoredZip } from "./zip-fixture";
+
 // Packaged-smoke helpers are plain Node ESM so CI runs the tested code.
 // @ts-expect-error Repository scripts intentionally have no declaration bundle.
 import * as smokePackageModule from "../scripts/lib/smoke-package.mjs";
 // @ts-expect-error Repository scripts intentionally have no declaration bundle.
 import * as smokeResultModule from "../scripts/lib/smoke-result.mjs";
+// @ts-expect-error Repository scripts intentionally have no declaration bundle.
+import * as releaseManifestModule from "../scripts/lib/release-manifest.mjs";
 
 const {
   assertWindowsPortableInventory,
@@ -49,6 +53,7 @@ const {
 } = smokePackageModule;
 const { REQUIRED_SMOKE_BEHAVIORS, createSmokeResult, validateSmokeResult } =
   smokeResultModule;
+const { loadReleaseManifestSync } = releaseManifestModule;
 
 const temporaryDirectories: string[] = [];
 
@@ -409,19 +414,7 @@ describe("packaged smoke command contract", () => {
     temporaryDirectories.push(temporaryDirectory);
     const archivePath = path.join(temporaryDirectory, "candidate.zip");
     const entryName = "Other.app/";
-    const entry = Buffer.alloc(46 + Buffer.byteLength(entryName));
-    entry.writeUInt32LE(0x02014b50, 0);
-    entry.writeUInt16LE(Buffer.byteLength(entryName), 28);
-    entry.write(entryName, 46, "utf8");
-    const endOfCentralDirectory = Buffer.alloc(22);
-    endOfCentralDirectory.writeUInt32LE(0x06054b50, 0);
-    endOfCentralDirectory.writeUInt16LE(1, 8);
-    endOfCentralDirectory.writeUInt16LE(1, 10);
-    endOfCentralDirectory.writeUInt32LE(entry.length, 12);
-    await writeFile(
-      archivePath,
-      Buffer.concat([entry, endOfCentralDirectory]),
-    );
+    await writeFile(archivePath, createStoredZip([{ centralName: entryName }]));
 
     await expect(
       prepareReleaseArtifact({
@@ -781,12 +774,16 @@ describe("release artifact snapshots", () => {
 
 describe("smoke result contract", () => {
   it("emits the release receipt fields for both exact native packages", () => {
+    const manifest = loadReleaseManifestSync();
+    const target = manifest.targets.find(
+      (candidate: { id: string }) => candidate.id === "darwin-arm64",
+    );
+    expect(target).toBeDefined();
     const result = createSmokeResult({
       targetId: "darwin-arm64",
-      signingClass: "ad-hoc",
       packages: [
         {
-          fileName: "HTML-Writer-0.2.0-beta.1-macOS-arm64.dmg",
+          fileName: target.artifacts[0].fileName,
           kind: "dmg",
           sha256: "a".repeat(64),
           sizeBytes: 100,
@@ -798,7 +795,7 @@ describe("smoke result contract", () => {
           verificationResults: ["canonical-name", "behavior-suite"],
         },
         {
-          fileName: "HTML-Writer-0.2.0-beta.1-macOS-arm64.zip",
+          fileName: target.artifacts[1].fileName,
           kind: "zip",
           sha256: "b".repeat(64),
           sizeBytes: 200,
@@ -810,7 +807,7 @@ describe("smoke result contract", () => {
           verificationResults: ["canonical-name", "behavior-suite"],
         },
       ],
-    });
+    }, manifest);
 
     expect(result.schemaVersion).toBe(1);
     expect(result.status).toBe("passed");
@@ -822,16 +819,21 @@ describe("smoke result contract", () => {
       displayVisibility: "screen-locked",
       nativeWindowVisible: true,
     });
-    expect(validateSmokeResult(result)).toEqual(result);
+    expect(result.signingClass).toBe("ad-hoc");
+    expect(validateSmokeResult(result, manifest)).toEqual(result);
   });
 
   it("rejects incomplete behavior evidence and duplicate package kinds", () => {
+    const manifest = loadReleaseManifestSync();
+    const target = manifest.targets.find(
+      (candidate: { id: string }) => candidate.id === "darwin-arm64",
+    );
+    expect(target).toBeDefined();
     const base = createSmokeResult({
       targetId: "darwin-arm64",
-      signingClass: "ad-hoc",
       packages: [
         {
-          fileName: "application.dmg",
+          fileName: target.artifacts[0].fileName,
           kind: "dmg",
           sha256: "c".repeat(64),
           sizeBytes: 300,
@@ -843,7 +845,7 @@ describe("smoke result contract", () => {
           verificationResults: ["behavior-suite"],
         },
         {
-          fileName: "portable.zip",
+          fileName: target.artifacts[1].fileName,
           kind: "zip",
           sha256: "d".repeat(64),
           sizeBytes: 400,
@@ -855,19 +857,28 @@ describe("smoke result contract", () => {
           verificationResults: ["behavior-suite"],
         },
       ],
-    });
+    }, manifest);
     expect(() =>
       validateSmokeResult({
         ...base,
         completedBehaviors: ["package-inspection"],
-      }),
+      }, manifest),
     ).toThrow(/completed behavior/i);
     expect(() =>
       validateSmokeResult({
         ...base,
         packages: [base.packages[0], base.packages[0]],
-      }),
+      }, manifest),
     ).toThrow(/duplicate package kind/i);
+    expect(() =>
+      validateSmokeResult({
+        ...base,
+        packages: [
+          { ...base.packages[0], fileName: "wrong-name.dmg" },
+          base.packages[1],
+        ],
+      }, manifest),
+    ).toThrow(/canonical file name/i);
     expect(() =>
       validateSmokeResult({
         ...base,
@@ -875,13 +886,13 @@ describe("smoke result contract", () => {
           { ...base.packages[0], sha256: "not-a-digest" },
           base.packages[1],
         ],
-      }),
+      }, manifest),
     ).toThrow(/SHA-256/i);
     expect(() =>
       validateSmokeResult({
         ...base,
         packages: [base.packages[0], { ...base.packages[1], sizeBytes: 0 }],
-      }),
+      }, manifest),
     ).toThrow(/byte size/i);
     expect(() =>
       validateSmokeResult({
@@ -896,7 +907,7 @@ describe("smoke result contract", () => {
           },
           base.packages[1],
         ],
-      }),
+      }, manifest),
     ).toThrow(/hidden native windows/i);
   });
 
@@ -1242,7 +1253,12 @@ describe("compiler proof handoff", () => {
   });
 
   it("keeps the first compiler/native origin proof immutable in the parent", () => {
-    const receiver = createCompilerProofMessageReceiver("win32-x64");
+    const manifest = loadReleaseManifestSync();
+    const target = manifest.targets.find(
+      (candidate: { id: string }) => candidate.id === "win32-x64",
+    );
+    expect(target).toBeDefined();
+    const receiver = createCompilerProofMessageReceiver(target);
     const compilerProof = {
       schemaVersion: 1,
       assets: [

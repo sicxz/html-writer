@@ -34,8 +34,41 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           package-manager-cache: false
 
+      - name: Capture the immutable source tree
+        id: source-integrity
+        shell: bash
+        run: >-
+          node scripts/source-integrity.mjs capture
+          --commit "${GITHUB_SHA}"
+          --output "${RUNNER_TEMP}/html-writer-source-integrity.json"
+          --github-output "${GITHUB_OUTPUT}"
+
       - name: Install the exact dependency graph
-        run: npm ci
+        run: npm ci --ignore-scripts
+
+      - name: Verify tracked source after dependency installation
+        shell: bash
+        run: >-
+          node scripts/source-integrity.mjs verify
+          --manifest "${RUNNER_TEMP}/html-writer-source-integrity.json"
+          --sha256 "${{ steps.source-integrity.outputs.source-integrity-sha256 }}"
+          --commit "${{ steps.source-integrity.outputs.source-commit }}"
+
+      - name: Prepare the allowlisted test runtime
+        run: >-
+          node scripts/prepare-release-dependencies.mjs
+          --profile test
+          --source-integrity-manifest "${{ runner.temp }}/html-writer-source-integrity.json"
+          --source-integrity-sha256 "${{ steps.source-integrity.outputs.source-integrity-sha256 }}"
+          --source-commit "${{ steps.source-integrity.outputs.source-commit }}"
+
+      - name: Verify tracked source after runtime preparation
+        shell: bash
+        run: >-
+          node scripts/source-integrity.mjs verify
+          --manifest "${RUNNER_TEMP}/html-writer-source-integrity.json"
+          --sha256 "${{ steps.source-integrity.outputs.source-integrity-sha256 }}"
+          --commit "${{ steps.source-integrity.outputs.source-commit }}"
 
       - name: Audit production dependencies
         run: npm run audit:production
@@ -48,6 +81,15 @@ jobs:
 
       - name: Typecheck and test
         run: npm run check
+
+      - name: Verify tracked source after quality gates
+        if: always()
+        shell: bash
+        run: >-
+          node scripts/source-integrity.mjs verify
+          --manifest "${RUNNER_TEMP}/html-writer-source-integrity.json"
+          --sha256 "${{ steps.source-integrity.outputs.source-integrity-sha256 }}"
+          --commit "${{ steps.source-integrity.outputs.source-commit }}"
 
   native-build:
     name: Native build — ${{ matrix.target }}
@@ -81,8 +123,41 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           package-manager-cache: false
 
+      - name: Capture the immutable source tree
+        id: source-integrity
+        shell: bash
+        run: >-
+          node scripts/source-integrity.mjs capture
+          --commit "${GITHUB_SHA}"
+          --output "${RUNNER_TEMP}/html-writer-source-integrity.json"
+          --github-output "${GITHUB_OUTPUT}"
+
       - name: Install the exact dependency graph
-        run: npm ci
+        run: npm ci --ignore-scripts
+
+      - name: Verify tracked source after dependency installation
+        shell: bash
+        run: >-
+          node scripts/source-integrity.mjs verify
+          --manifest "${RUNNER_TEMP}/html-writer-source-integrity.json"
+          --sha256 "${{ steps.source-integrity.outputs.source-integrity-sha256 }}"
+          --commit "${{ steps.source-integrity.outputs.source-commit }}"
+
+      - name: Prepare allowlisted native build dependencies
+        run: >-
+          node scripts/prepare-release-dependencies.mjs
+          --profile native-build
+          --source-integrity-manifest "${{ runner.temp }}/html-writer-source-integrity.json"
+          --source-integrity-sha256 "${{ steps.source-integrity.outputs.source-integrity-sha256 }}"
+          --source-commit "${{ steps.source-integrity.outputs.source-commit }}"
+
+      - name: Verify tracked source after native dependency preparation
+        shell: bash
+        run: >-
+          node scripts/source-integrity.mjs verify
+          --manifest "${RUNNER_TEMP}/html-writer-source-integrity.json"
+          --sha256 "${{ steps.source-integrity.outputs.source-integrity-sha256 }}"
+          --commit "${{ steps.source-integrity.outputs.source-commit }}"
 
       - name: Build the exact native packages
         id: build
@@ -90,15 +165,27 @@ jobs:
           npm run make --
           --target="${{ matrix.target }}"
           --compiler-proof-result="out/compiler-proof/${{ matrix.target }}.json"
+          --source-integrity-manifest="${{ runner.temp }}/html-writer-source-integrity.json"
+          --source-integrity-sha256="${{ steps.source-integrity.outputs.source-integrity-sha256 }}"
+          --source-commit="${{ steps.source-integrity.outputs.source-commit }}"
+
+      - name: Verify tracked source after native build
+        shell: bash
+        run: >-
+          node scripts/source-integrity.mjs verify
+          --manifest "${RUNNER_TEMP}/html-writer-source-integrity.json"
+          --sha256 "${{ steps.source-integrity.outputs.source-integrity-sha256 }}"
+          --commit "${{ steps.source-integrity.outputs.source-commit }}"
 
       - name: Freeze the compiler/native-bound candidates
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: ci-native-build-${{ matrix.target }}-${{ steps.build.outputs.compiler-proof-sha256 }}-${{ steps.build.outputs.native-tree-sha256 }}
+          name: ci-native-build-${{ matrix.target }}-${{ steps.build.outputs.compiler-proof-sha256 }}-${{ steps.build.outputs.native-tree-sha256 }}-${{ steps.build.outputs.source-integrity-sha256 }}
           path: |
             out/release/${{ matrix.target }}/
             out/compiler-proof/${{ matrix.target }}.json
             out/compiler-proof/${{ matrix.target }}.native-application-tree.json
+            out/compiler-proof/${{ matrix.target }}.source-integrity.json
             .webpack/${{ matrix.arch }}/
           if-no-files-found: error
           include-hidden-files: true
@@ -140,8 +227,25 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           package-manager-cache: false
 
+      - name: Capture the immutable source tree
+        id: source-integrity
+        shell: bash
+        run: >-
+          node scripts/source-integrity.mjs capture
+          --commit "${GITHUB_SHA}"
+          --output "${RUNNER_TEMP}/html-writer-source-integrity.json"
+          --github-output "${GITHUB_OUTPUT}"
+
       - name: Install the exact dependency graph
-        run: npm ci
+        run: npm ci --ignore-scripts
+
+      - name: Verify tracked source after dependency installation
+        shell: bash
+        run: >-
+          node scripts/source-integrity.mjs verify
+          --manifest "${RUNNER_TEMP}/html-writer-source-integrity.json"
+          --sha256 "${{ steps.source-integrity.outputs.source-integrity-sha256 }}"
+          --commit "${{ steps.source-integrity.outputs.source-commit }}"
 
       - name: Resolve the immutable compiler/native-proof artifact
         id: compiler-proof
@@ -150,19 +254,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           artifact_name="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" --jq '.artifacts | map(select(.name | startswith("ci-native-build-${{ matrix.target }}-"))) | if length == 1 then .[0].name else error("expected exactly one compiler-proof artifact") end')"
-          if [[ ! "${artifact_name}" =~ ^ci-native-build-${{ matrix.target }}-([a-f0-9]{64})-([a-f0-9]{64})$ ]]; then
+          if [[ ! "${artifact_name}" =~ ^ci-native-build-${{ matrix.target }}-([a-f0-9]{64})-([a-f0-9]{64})-([a-f0-9]{64})$ ]]; then
             echo 'Compiler/native-proof artifact name is not canonical.' >&2
             exit 1
           fi
           echo "artifact-name=${artifact_name}" >> "${GITHUB_OUTPUT}"
           echo "sha256=${BASH_REMATCH[1]}" >> "${GITHUB_OUTPUT}"
           echo "native-tree-sha256=${BASH_REMATCH[2]}" >> "${GITHUB_OUTPUT}"
+          echo "source-integrity-sha256=${BASH_REMATCH[3]}" >> "${GITHUB_OUTPUT}"
 
       - name: Download the immutable compiler/native-bound candidates
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: ${{ steps.compiler-proof.outputs.artifact-name }}
           path: out/native-build
+
+      - name: Verify the build source snapshot against this checkout
+        run: >-
+          node scripts/source-integrity.mjs verify
+          --manifest "out/native-build/out/compiler-proof/${{ matrix.target }}.source-integrity.json"
+          --sha256 "${{ steps.compiler-proof.outputs.source-integrity-sha256 }}"
+          --commit "${{ github.sha }}"
 
       - name: Smoke the immutable upload candidates
         run: >-
@@ -180,7 +292,10 @@ jobs:
         run: >-
           node scripts/create-release-receipt.mjs
           --target "${{ matrix.target }}"
-          --commit "${{ github.sha }}"
+          --expected-commit "${{ github.sha }}"
+          --compiler-proof "out/native-build/out/compiler-proof/${{ matrix.target }}.json"
+          --compiler-proof-sha256 "${{ steps.compiler-proof.outputs.sha256 }}"
+          --source-integrity-sha256 "${{ steps.compiler-proof.outputs.source-integrity-sha256 }}"
           --artifacts "out/native-build/out/release/${{ matrix.target }}"
           --smoke "out/native-build/out/release/${{ matrix.target }}/smoke-result.json"
           --repository "${{ github.repository }}"

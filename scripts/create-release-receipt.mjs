@@ -8,6 +8,7 @@ import {
   createNativeReleaseReceipt,
   nativeReceiptFileName,
 } from "./lib/release-receipt.mjs";
+import { loadNativeBuildProofFile } from "./lib/native-build-proof.mjs";
 import {
   loadReleaseManifest,
   repositoryRoot,
@@ -17,7 +18,10 @@ import { getInstalledElectronForgeVersion } from "./release-preflight.mjs";
 
 const NATIVE_RECEIPT_OPTIONS = Object.freeze([
   "--target",
-  "--commit",
+  "--expected-commit",
+  "--compiler-proof",
+  "--compiler-proof-sha256",
+  "--source-integrity-sha256",
   "--artifacts",
   "--smoke",
   "--output",
@@ -45,7 +49,10 @@ async function writeJsonAtomically(filePath, document) {
 export async function runCreateReleaseReceipt(options) {
   for (const required of [
     "target",
-    "commit",
+    "expected-commit",
+    "compiler-proof",
+    "compiler-proof-sha256",
+    "source-integrity-sha256",
     "artifacts",
     "smoke",
     "repository",
@@ -67,10 +74,24 @@ export async function runCreateReleaseReceipt(options) {
   const smokeResult = JSON.parse(
     await readFile(path.resolve(options.smoke), "utf8"),
   );
+  const target = manifest.targets.find(
+    (candidate) => candidate.id === options.target,
+  );
+  if (!target) {
+    throw new Error(`Unsupported release target ${options.target}.`);
+  }
+  const buildProof = await loadNativeBuildProofFile({
+    buildProofPath: path.resolve(options["compiler-proof"]),
+    buildProofSha256: options["compiler-proof-sha256"],
+    expectedTarget: target,
+    expectedSourceCommit: options["expected-commit"],
+    expectedSourceIntegritySha256: options["source-integrity-sha256"],
+    confinementRoot: repositoryRoot,
+  });
   const receipt = await createNativeReleaseReceipt({
     manifest,
     targetId: options.target,
-    commit: options.commit,
+    buildProof,
     artifactDirectory: path.resolve(options.artifacts),
     smokeResult,
     build: {

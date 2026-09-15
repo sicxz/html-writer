@@ -11,15 +11,26 @@ import { loadReleaseManifest } from "./lib/release-manifest.mjs";
 export async function runVerifyDraftRelease(options) {
   const statePath = options.state;
   const commit = options.commit;
+  const expectedTitle = options.title;
+  const notesPath = options["notes-file"];
   if (!statePath || !commit) {
-    throw new Error("Usage: verify-draft-release --state <release.json> --commit <sha>");
+    throw new Error(
+      "Usage: verify-draft-release --state <release.json> --commit <sha> [--title <title> --notes-file <path>]",
+    );
   }
-  const [manifest, release] = await Promise.all([
+  if (Boolean(expectedTitle) !== Boolean(notesPath)) {
+    throw new Error("--title and --notes-file must be provided together.");
+  }
+  const [manifest, release, expectedBody] = await Promise.all([
     loadReleaseManifest(),
     readFile(path.resolve(statePath), "utf8").then(JSON.parse),
+    notesPath ? readFile(path.resolve(notesPath), "utf8") : undefined,
   ]);
   return validateDraftReleaseState(release, manifest, commit, {
     allowIncomplete: options["allow-incomplete"] === true,
+    ...(expectedTitle && expectedBody !== undefined
+      ? { expectedTitle, expectedBody }
+      : {}),
   });
 }
 
@@ -29,7 +40,7 @@ if (
 ) {
   const release = await runVerifyDraftRelease(
     parseCliOptions(process.argv.slice(2), {
-      valueOptions: ["--state", "--commit"],
+      valueOptions: ["--state", "--commit", "--title", "--notes-file"],
       booleanOptions: ["--allow-incomplete"],
     }),
   );

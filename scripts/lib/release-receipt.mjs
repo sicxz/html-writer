@@ -3,7 +3,11 @@ import { lstat, open } from "node:fs/promises";
 import path from "node:path";
 
 import { sameFileIdentity } from "./file-identity.mjs";
-import { getReleaseTarget } from "./release-manifest.mjs";
+import { validateNativeBuildProof } from "./native-build-proof.mjs";
+import {
+  getReleaseTarget,
+  releaseTargetSigningClass,
+} from "./release-manifest.mjs";
 import { COMPLETED_SMOKE_BEHAVIORS } from "./smoke-result.mjs";
 
 export const NATIVE_RECEIPT_SCHEMA =
@@ -121,12 +125,8 @@ function validateVisibilityEvidence(value, target, label) {
   return value;
 }
 
-function expectedSigningClass(target) {
-  return target.platform === "darwin" ? "ad-hoc" : "unsigned";
-}
-
 function expectedRunnerOs(target) {
-  return target.platform === "darwin" ? "macOS" : "Windows";
+  return target.platformLabel;
 }
 
 export function nativeReceiptFileName(manifest, targetId) {
@@ -184,7 +184,7 @@ export async function hashFile(filePath, { openFile = open } = {}) {
 
 export function validatePackagedSmokeResult(smokeResult, manifest, targetId) {
   const target = getReleaseTarget(manifest, targetId);
-  const signingClass = expectedSigningClass(target);
+  const signingClass = releaseTargetSigningClass(target);
   assert(isObject(smokeResult), "packaged smoke result must be an object.");
   assert(smokeResult.schemaVersion === 1, "packaged smoke schemaVersion must be 1.");
   assert(smokeResult.targetId === targetId, "packaged smoke target does not match.");
@@ -280,7 +280,7 @@ export function validateNativeReleaseReceipt(receipt, manifest, options = {}) {
   if (options.targetId) {
     assert(receipt.target.id === options.targetId, "target ID does not match.");
   }
-  const signingClass = expectedSigningClass(target);
+  const signingClass = releaseTargetSigningClass(target);
   assert(receipt.target.platform === target.platform, "target platform differs from the manifest.");
   assert(receipt.target.arch === target.arch, "target architecture differs from the manifest.");
   assert(receipt.target.signingClass === signingClass, "target signing class is invalid.");
@@ -317,8 +317,7 @@ export function validateNativeReleaseReceipt(receipt, manifest, options = {}) {
   );
 
   assert(Array.isArray(receipt.artifacts) && receipt.artifacts.length === target.artifacts.length, "artifacts must match the target manifest.");
-  const expectedArtifactKinds =
-    target.platform === "darwin" ? ["dmg", "zip"] : ["zip"];
+  const expectedArtifactKinds = target.artifacts.map((artifact) => artifact.kind);
   assert(
     receipt.artifacts.every(
       (artifact, index) => artifact?.kind === expectedArtifactKinds[index],
@@ -370,18 +369,19 @@ export function validateNativeReleaseReceipt(receipt, manifest, options = {}) {
 export async function createNativeReleaseReceipt({
   manifest,
   targetId,
-  commit,
+  buildProof,
   artifactDirectory,
   smokeResult,
   build,
   createdAt = new Date().toISOString(),
 }) {
   const target = getReleaseTarget(manifest, targetId);
-  if (!shaPattern.test(commit)) {
-    throw new Error("Source commit must be a full lowercase hexadecimal SHA.");
-  }
+  const verifiedBuildProof = validateNativeBuildProof(buildProof, {
+    expectedTarget: target,
+  });
+  const commit = verifiedBuildProof.source.commit;
   validatePackagedSmokeResult(smokeResult, manifest, targetId);
-  const signingClass = expectedSigningClass(target);
+  const signingClass = releaseTargetSigningClass(target);
   const artifacts = [];
   for (const artifact of target.artifacts) {
     const filePath = path.join(artifactDirectory, artifact.fileName);
@@ -460,13 +460,40 @@ export async function verifyNativeReceiptArtifacts({
     artifactPaths.map((filePath) => [path.basename(filePath), filePath]),
   );
   assert(pathsByName.size === artifactPaths.length, "artifact paths contain duplicate file names.");
+  const artifactFacts = new Map();
   for (const artifact of receipt.artifacts) {
     const filePath = pathsByName.get(artifact.fileName);
     assert(filePath, `local artifact ${artifact.fileName} is missing.`);
-    const actual = await hashFile(filePath);
+    artifactFacts.set(artifact.fileName, await hashFile(filePath));
+  }
+  assert(pathsByName.size === receipt.artifacts.length, "local artifact set contains an unexpected file.");
+  assertNativeReceiptArtifactFacts(receipt, artifactFacts);
+  return receipt;
+}
+
+export function verifyNativeReceiptArtifactFacts({
+  receipt,
+  manifest,
+  artifactFacts,
+  commit,
+  workflowRunId,
+}) {
+  validateNativeReleaseReceipt(receipt, manifest, {
+    commit,
+    targetId: receipt.target.id,
+    workflowRunId,
+  });
+  assertNativeReceiptArtifactFacts(receipt, artifactFacts);
+  return receipt;
+}
+
+function assertNativeReceiptArtifactFacts(receipt, artifactFacts) {
+  assert(artifactFacts instanceof Map, "artifact facts must be a map.");
+  for (const artifact of receipt.artifacts) {
+    const actual = artifactFacts.get(artifact.fileName);
+    assert(actual, `local artifact ${artifact.fileName} is missing.`);
     assert(actual.sha256 === artifact.sha256, `${artifact.fileName} digest does not match its receipt.`);
     assert(actual.sizeBytes === artifact.sizeBytes, `${artifact.fileName} size does not match its receipt.`);
   }
-  assert(pathsByName.size === receipt.artifacts.length, "local artifact set contains an unexpected file.");
-  return receipt;
+  assert(artifactFacts.size === receipt.artifacts.length, "local artifact set contains an unexpected file.");
 }

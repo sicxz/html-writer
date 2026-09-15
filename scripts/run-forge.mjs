@@ -19,11 +19,17 @@ import {
   COMPILER_PROOF_MESSAGE_TYPE,
   createCompilerProofMessageReceiver,
 } from "./lib/smoke-package.mjs";
+import {
+  captureSourceIntegrityManifest,
+  loadAndVerifySourceIntegrityManifest,
+  serializeSourceIntegrityManifest,
+  verifySourceIntegrityManifest,
+} from "./lib/source-integrity.mjs";
 
 const command = process.argv[2];
 if (command !== "package" && command !== "make") {
   throw new Error(
-    "Usage: node scripts/run-forge.mjs <package|make> [--target=<platform>-<arch>] [--compiler-proof-result=<path>] [--smoke-result=<path>]",
+    "Usage: node scripts/run-forge.mjs <package|make> [--target=<platform>-<arch>] [--compiler-proof-result=<path>] [--smoke-result=<path>] [--source-integrity-manifest=<path> --source-integrity-sha256=<digest> --source-commit=<commit>]",
   );
 }
 
@@ -38,6 +44,15 @@ const smokeResultOption = forwardedArguments.find((argument) =>
 const compilerProofResultOption = forwardedArguments.find((argument) =>
   argument.startsWith("--compiler-proof-result="),
 );
+const sourceIntegrityManifestOption = forwardedArguments.find((argument) =>
+  argument.startsWith("--source-integrity-manifest="),
+);
+const sourceIntegritySha256Option = forwardedArguments.find((argument) =>
+  argument.startsWith("--source-integrity-sha256="),
+);
+const sourceCommitOption = forwardedArguments.find((argument) =>
+  argument.startsWith("--source-commit="),
+);
 if (compilerProofResultOption && command !== "make") {
   throw new Error(
     "--compiler-proof-result is supported only for Forge make runs.",
@@ -49,6 +64,16 @@ const compilerProofResultPath = compilerProofResultOption
       compilerProofResultOption.slice("--compiler-proof-result=".length),
     )
   : undefined;
+const sourceIntegrityManifestPath = sourceIntegrityManifestOption
+  ? path.resolve(
+      repositoryRoot,
+      sourceIntegrityManifestOption.slice("--source-integrity-manifest=".length),
+    )
+  : undefined;
+const configuredSourceIntegritySha256 = sourceIntegritySha256Option?.slice(
+  "--source-integrity-sha256=".length,
+);
+const configuredSourceCommit = sourceCommitOption?.slice("--source-commit=".length);
 if (smokeResultOption && command !== "make") {
   throw new Error("--smoke-result is supported only for Forge make runs.");
 }
@@ -80,7 +105,10 @@ const forgeArguments = forwardedArguments.filter(
   (argument) =>
     argument !== targetOption &&
     argument !== smokeResultOption &&
-    argument !== compilerProofResultOption,
+    argument !== compilerProofResultOption &&
+    argument !== sourceIntegrityManifestOption &&
+    argument !== sourceIntegritySha256Option &&
+    argument !== sourceCommitOption,
 );
 if (forgeArguments.length > 0) {
   throw new Error(
@@ -93,8 +121,48 @@ const forgeOutDir = await mkdtemp(
 const compilerProofRequested = Boolean(
   smokeResultPath || compilerProofResultPath,
 );
+const suppliedSourceIntegrityOptionCount = [
+  sourceIntegrityManifestPath,
+  configuredSourceIntegritySha256,
+  configuredSourceCommit,
+].filter(Boolean).length;
+if (
+  suppliedSourceIntegrityOptionCount !== 0 &&
+  suppliedSourceIntegrityOptionCount !== 3
+) {
+  throw new Error(
+    "--source-integrity-manifest, --source-integrity-sha256, and --source-commit must be supplied together.",
+  );
+}
+let sourceIntegrity;
+let effectiveSourceIntegritySha256 = configuredSourceIntegritySha256;
+if (sourceIntegrityManifestPath) {
+  sourceIntegrity = await loadAndVerifySourceIntegrityManifest({
+    manifestPath: sourceIntegrityManifestPath,
+    repositoryRoot,
+    expectedManifestSha256: configuredSourceIntegritySha256,
+    expectedCommit: configuredSourceCommit,
+  });
+} else if (compilerProofRequested) {
+  const sourceManifest = await captureSourceIntegrityManifest({
+    repositoryRoot,
+    commit: "HEAD",
+  });
+  effectiveSourceIntegritySha256 = createHash("sha256")
+    .update(serializeSourceIntegrityManifest(sourceManifest))
+    .digest("hex");
+  sourceIntegrity = {
+    manifest: sourceManifest,
+    source: await verifySourceIntegrityManifest({
+      manifest: sourceManifest,
+      repositoryRoot,
+      expectedManifestSha256: effectiveSourceIntegritySha256,
+      expectedCommit: sourceManifest.commit,
+    }),
+  };
+}
 const proofReceiver = compilerProofRequested
-  ? createCompilerProofMessageReceiver(targetId)
+  ? createCompilerProofMessageReceiver(target)
   : undefined;
 const proofListener = proofReceiver
   ? (message) => proofReceiver.accept(message)
@@ -153,6 +221,15 @@ try {
   });
   restoreForgeEnvironment();
 
+  if (sourceIntegrity) {
+    await verifySourceIntegrityManifest({
+      manifest: sourceIntegrity.manifest,
+      repositoryRoot,
+      expectedManifestSha256: effectiveSourceIntegritySha256,
+      expectedCommit: sourceIntegrity.source.commit,
+    });
+  }
+
   if (proofReceiver) {
     const capturedProof = proofReceiver.take();
     const proofDirectory = compilerProofResultPath
@@ -173,8 +250,18 @@ try {
       targetId,
       nativeTreeBytes,
     );
+    const sourceIntegrityBytes = serializeSourceIntegrityManifest(
+      sourceIntegrity.manifest,
+    );
+    const sourceIntegrityFileName = `${targetId}.source-integrity.json`;
+    const sourceProof = {
+      ...sourceIntegrity.source,
+      integrityManifestFileName: sourceIntegrityFileName,
+      integrityManifestSizeBytes: sourceIntegrityBytes.length,
+    };
     const compilerProof = createNativeBuildProof({
       target,
+      source: sourceProof,
       compiler: capturedProof.compiler,
       treeRecord: nativeTreeRecord,
     });
@@ -188,6 +275,13 @@ try {
       proofDirectory,
       nativeTreeRecord.fileName,
     );
+    const sourceIntegrityProofPath = path.join(
+      proofDirectory,
+      sourceIntegrityFileName,
+    );
+    await writeFile(sourceIntegrityProofPath, sourceIntegrityBytes, {
+      flag: "wx",
+    });
     await writeFile(nativeTreePath, nativeTreeBytes, { flag: "wx" });
     await writeFile(effectiveCompilerProofPath, proofBytes, { flag: "wx" });
     if (compilerProofResultPath && githubOutputPath) {
@@ -197,6 +291,8 @@ try {
           `compiler-proof-sha256=${proofSha256}`,
           `native-tree-sha256=${nativeTreeRecord.sha256}`,
           `native-tree-file=${nativeTreeRecord.fileName}`,
+          `source-integrity-sha256=${sourceProof.integrityManifestSha256}`,
+          `source-integrity-file=${sourceProof.integrityManifestFileName}`,
           "",
         ].join("\n"),
         "utf8",

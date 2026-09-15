@@ -2,6 +2,11 @@ import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 
+import {
+  getReleaseTarget,
+  releaseTargetSigningClass,
+} from "./release-manifest.mjs";
+
 export const REQUIRED_SMOKE_BEHAVIORS = Object.freeze([
   "package-inspection",
   "direct-file-isolation",
@@ -25,12 +30,6 @@ export const COMPLETED_SMOKE_BEHAVIORS = Object.freeze([
   "restart-persistence",
 ]);
 
-const supportedTargets = new Map([
-  ["darwin-arm64", { signingClass: "ad-hoc", kinds: ["dmg", "zip"] }],
-  ["darwin-x64", { signingClass: "ad-hoc", kinds: ["dmg", "zip"] }],
-  ["win32-x64", { signingClass: "unsigned", kinds: ["zip"] }],
-]);
-
 const digestPattern = /^[a-f0-9]{64}$/;
 
 function assert(condition, message) {
@@ -43,15 +42,19 @@ function isRecord(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-export function validateSmokeResult(value) {
+export function validateSmokeResult(value, manifest) {
   assert(isRecord(value), "result must be an object.");
+  assert(isRecord(manifest), "release manifest is required.");
   assert(value.schemaVersion === 1, "schemaVersion must be 1.");
-  const target = supportedTargets.get(value.targetId);
-  assert(target, `unsupported target ${value.targetId}.`);
+  const target = getReleaseTarget(manifest, value.targetId);
+  const signingClass = releaseTargetSigningClass(target);
+  const artifactsByKind = new Map(
+    target.artifacts.map((artifact) => [artifact.kind, artifact]),
+  );
   assert(value.status === "passed", "status must be passed.");
   assert(
-    value.signingClass === target.signingClass,
-    `signingClass must be ${target.signingClass} for ${value.targetId}.`,
+    value.signingClass === signingClass,
+    `signingClass must be ${signingClass} for ${value.targetId}.`,
   );
   assert(
     Array.isArray(value.completedBehaviors),
@@ -77,8 +80,8 @@ export function validateSmokeResult(value) {
   );
   assert(Array.isArray(value.packages), "packages must be an array.");
   assert(
-    value.packages.length === target.kinds.length,
-    `target ${value.targetId} must contain ${target.kinds.length} package results.`,
+    value.packages.length === target.artifacts.length,
+    `target ${value.targetId} must contain ${target.artifacts.length} package results.`,
   );
   const kinds = new Set();
   for (const entry of value.packages) {
@@ -87,9 +90,14 @@ export function validateSmokeResult(value) {
       typeof entry.fileName === "string" && entry.fileName === path.basename(entry.fileName),
       "package fileName must be a base name.",
     );
-    assert(target.kinds.includes(entry.kind), `unexpected package kind ${entry.kind}.`);
+    const artifact = artifactsByKind.get(entry.kind);
+    assert(artifact, `unexpected package kind ${entry.kind}.`);
     assert(!kinds.has(entry.kind), `duplicate package kind ${entry.kind}.`);
     kinds.add(entry.kind);
+    assert(
+      entry.fileName === artifact.fileName,
+      `package ${entry.kind} must use canonical file name ${artifact.fileName}.`,
+    );
     assert(
       digestPattern.test(entry.sha256),
       `package ${entry.fileName} needs a lowercase SHA-256 digest.`,
@@ -109,7 +117,7 @@ export function validateSmokeResult(value) {
     );
     assert(
       entry.visibilityEvidence.displayVisibility === "visible" ||
-        (value.targetId.startsWith("darwin-") &&
+        (target.platform === "darwin" &&
           entry.visibilityEvidence.displayVisibility === "screen-locked"),
       `package ${entry.fileName} has invalid display visibility evidence.`,
     );
@@ -124,25 +132,26 @@ export function validateSmokeResult(value) {
     );
   }
   assert(
-    target.kinds.every((kind) => kinds.has(kind)),
+    target.artifacts.every((artifact) => kinds.has(artifact.kind)),
     `target ${value.targetId} is missing an expected package kind.`,
   );
   return value;
 }
 
-export function createSmokeResult({ targetId, signingClass, packages }) {
+export function createSmokeResult({ targetId, packages }, manifest) {
+  const target = getReleaseTarget(manifest, targetId);
   return validateSmokeResult({
     schemaVersion: 1,
     targetId,
     status: "passed",
     completedBehaviors: [...COMPLETED_SMOKE_BEHAVIORS],
-    signingClass,
+    signingClass: releaseTargetSigningClass(target),
     packages,
-  });
+  }, manifest);
 }
 
-export async function writeSmokeResult(resultPath, result) {
-  const validated = validateSmokeResult(result);
+export async function writeSmokeResult(resultPath, result, manifest) {
+  const validated = validateSmokeResult(result, manifest);
   const parent = path.dirname(resultPath);
   const temporaryPath = path.join(
     parent,

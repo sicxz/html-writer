@@ -8,6 +8,7 @@
     "$schema",
     "schemaVersion",
     "target",
+    "source",
     "compiler",
     "nativeApplicationTree"
   ],
@@ -16,6 +17,39 @@
       "const": "https://raw.githubusercontent.com/sicxz/html-writer/v0.2.0-beta.1/config/native-build-proof.schema.json"
     },
     "schemaVersion": { "const": 1 },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "commit",
+        "tree",
+        "integrityManifestFileName",
+        "integrityManifestSizeBytes",
+        "integrityManifestSha256"
+      ],
+      "properties": {
+        "commit": {
+          "type": "string",
+          "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+        },
+        "tree": {
+          "type": "string",
+          "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+        },
+        "integrityManifestFileName": {
+          "enum": [
+            "darwin-arm64.source-integrity.json",
+            "darwin-x64.source-integrity.json",
+            "win32-x64.source-integrity.json"
+          ]
+        },
+        "integrityManifestSizeBytes": { "type": "integer", "minimum": 1 },
+        "integrityManifestSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
     "target": {
       "oneOf": [
         {

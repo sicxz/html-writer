@@ -37,6 +37,13 @@ const product = {
   applicationId: "io.github.sicxz.htmlwriter",
   version: "0.2.0-beta.1",
 };
+const source = {
+  commit: "c".repeat(40),
+  tree: "d".repeat(40),
+  integrityManifestFileName: "win32-x64.source-integrity.json",
+  integrityManifestSizeBytes: 123,
+  integrityManifestSha256: "e".repeat(64),
+};
 
 afterEach(async () => {
   await Promise.all(
@@ -257,7 +264,12 @@ describe("external compiler/native proof carrier", () => {
         },
       ],
     };
-    const buildProof = createNativeBuildProof({ target, compiler, treeRecord });
+    const buildProof = createNativeBuildProof({
+      target,
+      source,
+      compiler,
+      treeRecord,
+    });
     const buildProofBytes = serializeNativeBuildProof(buildProof);
     const buildProofPath = path.join(directory, `${target.id}.json`);
     const treePath = path.join(directory, nativeTreeManifestFileName(target.id));
@@ -308,9 +320,42 @@ describe("external compiler/native proof carrier", () => {
         nativeTreeSha256: treeRecord.sha256,
         expectedTarget: target,
         expectedProduct: product,
+        expectedSourceCommit: source.commit,
+        expectedSourceIntegritySha256: source.integrityManifestSha256,
         confinementRoot: directory,
       }),
     ).resolves.toEqual({ buildProof, nativeTreeManifest: tree });
+
+    await expect(
+      loadNativeBuildProofFiles({
+        buildProofPath,
+        buildProofSha256: createHash("sha256")
+          .update(buildProofBytes)
+          .digest("hex"),
+        nativeTreePath: treePath,
+        nativeTreeSha256: treeRecord.sha256,
+        expectedTarget: target,
+        expectedProduct: product,
+        expectedSourceCommit: "f".repeat(40),
+        confinementRoot: directory,
+      }),
+    ).rejects.toThrow(/source commit differs/i);
+
+    await expect(
+      loadNativeBuildProofFiles({
+        buildProofPath,
+        buildProofSha256: createHash("sha256")
+          .update(buildProofBytes)
+          .digest("hex"),
+        nativeTreePath: treePath,
+        nativeTreeSha256: treeRecord.sha256,
+        expectedTarget: target,
+        expectedProduct: product,
+        expectedSourceCommit: source.commit,
+        expectedSourceIntegritySha256: "f".repeat(64),
+        confinementRoot: directory,
+      }),
+    ).rejects.toThrow(/source integrity digest differs/i);
 
     const confinedDirectory = path.join(directory, "confined");
     await mkdir(confinedDirectory);

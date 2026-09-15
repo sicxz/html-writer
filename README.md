@@ -206,9 +206,13 @@ npm run make -- --target=win32-x64 --compiler-proof-result=out/compiler-proof/wi
 ~~~
 
 Canonical release files and the smoke result are written under
-`out/release/<target>/`; the compact compiler/native proof and its canonical
-`<target>.native-application-tree.json` sidecar are written under
-`out/compiler-proof/`. The sidecar binds every post-package application entry
+`out/release/<target>/`; the compact compiler/native proof plus canonical
+`<target>.native-application-tree.json` and
+`<target>.source-integrity.json` sidecars are written under
+`out/compiler-proof/`. The source sidecar binds the build to the committed Git
+tree captured before dependency preparation; proof-producing local builds fail
+if any tracked working file differs from `HEAD`. The application sidecar binds
+every post-package application entry
 by relative path and type, including symlink targets, plus every file's size
 and SHA-256 digest. It also binds macOS permission bits; Windows permissions
 are normalized because ZIP extraction does not preserve POSIX modes. Unpacked

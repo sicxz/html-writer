@@ -61,7 +61,8 @@ const {
   verifyReleaseBundle,
 } = releaseBundleModule;
 const { validateReleaseCandidate } = releaseCandidateModule;
-const { loadReleaseManifest } = releaseManifestModule;
+const { loadReleaseManifest, releaseTargetSigningClass } =
+  releaseManifestModule;
 const {
   createNativeReleaseReceipt,
   hashFile,
@@ -71,6 +72,7 @@ const {
   requiredPackageVerificationResults,
   validatePackagedSmokeResult,
   validateNativeReleaseReceipt,
+  verifyNativeReceiptArtifactFacts,
 } = releaseReceiptModule;
 const { parseCliOptions } = cliOptionsModule;
 const execFileAsync = promisify(execFile);
@@ -111,7 +113,7 @@ function smokeResult(target: TargetSpecification) {
     schemaVersion: 1,
     targetId: target.id,
     status: "passed",
-    signingClass: target.platform === "darwin" ? "ad-hoc" : "unsigned",
+    signingClass: releaseTargetSigningClass(target),
     completedBehaviors: [...REQUIRED_SMOKE_BEHAVIORS],
     packages: target.artifacts.map((artifact) => ({
       fileName: artifact.fileName,
@@ -126,6 +128,49 @@ function smokeResult(target: TargetSpecification) {
       },
       verificationResults: requiredPackageVerificationResults(target, artifact),
     })),
+  };
+}
+
+function nativeBuildProof(target: TargetSpecification) {
+  const carrierDigest = "b".repeat(64);
+  return {
+    $schema:
+      "https://raw.githubusercontent.com/sicxz/html-writer/v0.2.0-beta.1/config/native-build-proof.schema.json",
+    schemaVersion: 1,
+    source: {
+      commit,
+      tree: "c".repeat(40),
+      integrityManifestFileName: `${target.id}.source-integrity.json`,
+      integrityManifestSizeBytes: 1,
+      integrityManifestSha256: "d".repeat(64),
+    },
+    target: {
+      id: target.id,
+      platform: target.platform,
+      arch: target.arch,
+    },
+    compiler: {
+      schemaVersion: 1,
+      assets: [
+        {
+          relativePath: "main/index.js",
+          sha256: "a".repeat(64),
+          sizeBytes: 1,
+        },
+      ],
+      carriers: [
+        {
+          relativePath: `main/html-writer-compilation-proof-${carrierDigest}.json`,
+          sha256: carrierDigest,
+          sizeBytes: 1,
+        },
+      ],
+    },
+    nativeApplicationTree: {
+      fileName: `${target.id}.native-application-tree.json`,
+      sha256: "e".repeat(64),
+      sizeBytes: 1,
+    },
   };
 }
 
@@ -153,7 +198,7 @@ async function createNativeInputs(
     const receipt = await createNativeReleaseReceipt({
       manifest,
       targetId: target.id,
-      commit,
+      buildProof: nativeBuildProof(target),
       artifactDirectory: targetRoot,
       smokeResult: packagedSmoke,
       build: {
@@ -455,7 +500,7 @@ describe("native release receipts", () => {
       createNativeReleaseReceipt({
         manifest,
         targetId: target!.id,
-        commit,
+        buildProof: nativeBuildProof(target!),
         artifactDirectory: root,
         smokeResult: packagedSmoke,
         build: {
@@ -509,6 +554,51 @@ describe("release bundle", () => {
     expect(verification.aggregateReceipt.targets).toHaveLength(3);
     expect(verification.aggregateReceipt.artifacts).toHaveLength(5);
     expect(verification.aggregateReceipt.state).toBe("assembled-candidate");
+
+    const hashCalls = new Map<string, number>();
+    await verifyReleaseBundle({
+      manifest,
+      bundleRoot: output,
+      commit,
+      repository,
+      hashFileOperation: async (filePath: string) => {
+        const fileName = path.basename(filePath);
+        hashCalls.set(fileName, (hashCalls.get(fileName) ?? 0) + 1);
+        return hashFile(filePath);
+      },
+    });
+    expect([...hashCalls.keys()].sort()).toEqual(
+      expectedReleaseBundleNames(manifest)
+        .filter((fileName: string) => fileName !== "SHA256SUMS.txt")
+        .sort(),
+    );
+    expect(new Set(hashCalls.values())).toEqual(new Set([1]));
+
+    const firstReceipt = verification.aggregateReceipt.targets[0];
+    const mismatchedFacts = new Map<
+      string,
+      { sha256: string; sizeBytes: number }
+    >(
+      firstReceipt.artifacts.map(
+        (artifact: { fileName: string; sha256: string; sizeBytes: number }) => [
+          artifact.fileName,
+          { sha256: artifact.sha256, sizeBytes: artifact.sizeBytes },
+        ] as [string, { sha256: string; sizeBytes: number }],
+      ),
+    );
+    const firstArtifact = firstReceipt.artifacts[0];
+    mismatchedFacts.set(firstArtifact.fileName, {
+      ...mismatchedFacts.get(firstArtifact.fileName)!,
+      sha256: "0".repeat(64),
+    });
+    expect(() =>
+      verifyNativeReceiptArtifactFacts({
+        receipt: firstReceipt,
+        manifest,
+        artifactFacts: mismatchedFacts,
+        commit,
+      }),
+    ).toThrow(/digest does not match its receipt/i);
     const schemas = await receiptSchemaValidators();
     expect(
       schemas.aggregate(verification.aggregateReceipt),
@@ -1031,8 +1121,12 @@ describe("release bundle", () => {
 
   it("requires the draft to retain the exact canonical asset set", async () => {
     const manifest = (await loadReleaseManifest()) as ReleaseManifest;
+    const expectedTitle = "HTML Writer 0.2.0-beta.1";
+    const expectedBody = "Canonical release notes.\n";
     const release = {
       tagName: "v0.2.0-beta.1",
+      name: expectedTitle,
+      body: expectedBody,
       isDraft: true,
       isPrerelease: true,
       targetCommitish: commit,
@@ -1040,13 +1134,36 @@ describe("release bundle", () => {
         name,
       })),
     };
-    expect(validateDraftReleaseState(release, manifest, commit)).toBe(release);
+    expect(
+      validateDraftReleaseState(release, manifest, commit, {
+        expectedTitle,
+        expectedBody,
+      }),
+    ).toBe(release);
     const resumable = { ...release, assets: release.assets.slice(0, 2) };
     expect(
       validateDraftReleaseState(resumable, manifest, commit, {
         allowIncomplete: true,
+        expectedTitle,
+        expectedBody,
       }),
     ).toBe(resumable);
+    expect(() =>
+      validateDraftReleaseState(
+        { ...resumable, name: "Stale title" },
+        manifest,
+        commit,
+        { allowIncomplete: true, expectedTitle, expectedBody },
+      ),
+    ).toThrow(/title/i);
+    expect(() =>
+      validateDraftReleaseState(
+        { ...resumable, body: "Stale notes.\n" },
+        manifest,
+        commit,
+        { allowIncomplete: true, expectedTitle, expectedBody },
+      ),
+    ).toThrow(/notes/i);
     release.assets.push({ name: "stale-build.zip" });
     expect(() => validateDraftReleaseState(release, manifest, commit)).toThrow(
       /asset set/i,

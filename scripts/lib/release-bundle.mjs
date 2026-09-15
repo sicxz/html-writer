@@ -16,6 +16,7 @@ import {
   isCanonicalReceiptDateTime,
   nativeReceiptFileName,
   validateNativeReleaseReceipt,
+  verifyNativeReceiptArtifactFacts,
   verifyNativeReceiptArtifacts,
 } from "./release-receipt.mjs";
 import { isExplicitlyRedistributedPackage } from "../production-licenses.mjs";
@@ -608,6 +609,7 @@ export async function verifyReleaseBundle({
   bundleRoot,
   commit,
   repository,
+  hashFileOperation = hashFile,
 }) {
   const root = path.resolve(bundleRoot);
   const paths = await listRegularFiles(root);
@@ -631,9 +633,11 @@ export async function verifyReleaseBundle({
     checksums.set(match[2], match[1]);
   }
   assert(JSON.stringify([...checksums.keys()].sort()) === JSON.stringify(expectedChecksumNames), "checksum names do not match the bundle.");
+  const verifiedFileFacts = new Map();
   for (const [fileName, expectedDigest] of checksums) {
-    const actual = await hashFile(path.join(root, fileName));
+    const actual = await hashFileOperation(path.join(root, fileName));
     assert(actual.sha256 === expectedDigest, `${fileName} does not match SHA256SUMS.txt.`);
+    verifiedFileFacts.set(fileName, actual);
   }
 
   const aggregateReceipt = JSON.parse(
@@ -652,17 +656,21 @@ export async function verifyReleaseBundle({
       (candidate) => candidate.target.id === target.id,
     );
     assert(JSON.stringify(receipt) === JSON.stringify(embeddedReceipt), `${target.id} receipt differs from the aggregate receipt.`);
-    await verifyNativeReceiptArtifacts({
+    verifyNativeReceiptArtifactFacts({
       receipt,
       manifest,
-      artifactPaths: target.artifacts.map((artifact) =>
-        path.join(root, artifact.fileName),
+      artifactFacts: new Map(
+        target.artifacts.map((artifact) => [
+          artifact.fileName,
+          verifiedFileFacts.get(artifact.fileName),
+        ]),
       ),
       commit: commit ?? aggregateReceipt.source.commit,
     });
   }
   for (const material of aggregateReceipt.materials) {
-    const actual = await hashFile(path.join(root, material.fileName));
+    const actual = verifiedFileFacts.get(material.fileName);
+    assert(actual, `${material.fileName} is missing verified file facts.`);
     assert(actual.sha256 === material.sha256, `${material.fileName} digest differs from the aggregate receipt.`);
     assert(actual.sizeBytes === material.sizeBytes, `${material.fileName} size differs from the aggregate receipt.`);
   }
@@ -676,13 +684,23 @@ export function validateDraftReleaseState(
   release,
   manifest,
   commit,
-  { allowIncomplete = false } = {},
+  {
+    allowIncomplete = false,
+    expectedTitle,
+    expectedBody,
+  } = {},
 ) {
   assert(isObject(release), "draft release response must be an object.");
   assert(release.tagName === `v${manifest.product.version}`, "draft release tag is incorrect.");
   assert(release.isDraft === true, "release must remain a draft.");
   assert(release.isPrerelease === true, "release must be marked as a prerelease.");
   assert(release.targetCommitish === commit, "draft release targets a different commit.");
+  if (expectedTitle !== undefined) {
+    assert(release.name === expectedTitle, "draft release title is not canonical.");
+  }
+  if (expectedBody !== undefined) {
+    assert(release.body === expectedBody, "draft release notes are not canonical.");
+  }
   const expectedNames = expectedReleaseBundleNames(manifest);
   assert(Array.isArray(release.assets), "draft release assets are missing.");
   const assetNames = release.assets.map((asset) => asset.name).sort();

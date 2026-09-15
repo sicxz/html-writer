@@ -14,6 +14,7 @@ interface WorkflowStep {
 interface WorkflowJob {
   needs?: string | string[];
   environment?: string;
+  env?: Record<string, string>;
   permissions?: Record<string, string>;
   strategy?: {
     matrix?: {
@@ -125,11 +126,16 @@ describe("GitHub Actions policy", () => {
         "Download the immutable compiler/native-bound candidates",
       );
       expect(buildCommands).toContain("--compiler-proof-result=");
+      expect(buildCommands).toContain("--source-integrity-manifest=");
+      expect(buildCommands).toContain("--source-integrity-sha256=");
       expect(String(frozenUpload?.with?.name)).toContain(
         "${{ steps.build.outputs.compiler-proof-sha256 }}",
       );
       expect(String(frozenUpload?.with?.name)).toContain(
         "${{ steps.build.outputs.native-tree-sha256 }}",
+      );
+      expect(String(frozenUpload?.with?.name)).toContain(
+        "${{ steps.build.outputs.source-integrity-sha256 }}",
       );
       expect(String(frozenUpload?.with?.path)).toContain(
         "out/release/${{ matrix.target }}/",
@@ -139,6 +145,9 @@ describe("GitHub Actions policy", () => {
       );
       expect(String(frozenUpload?.with?.path)).toContain(
         "out/compiler-proof/${{ matrix.target }}.native-application-tree.json",
+      );
+      expect(String(frozenUpload?.with?.path)).toContain(
+        "out/compiler-proof/${{ matrix.target }}.source-integrity.json",
       );
       expect(String(frozenUpload?.with?.path)).toContain(
         ".webpack/${{ matrix.arch }}/",
@@ -250,6 +259,18 @@ describe("GitHub Actions policy", () => {
     expect(draftCommands).toContain("--draft");
     expect(draftCommands).toContain("--prerelease");
     expect(draftCommands).toContain("--latest=false");
+    expect(draftCommands).toContain('gh release edit "${RELEASE_TAG}"');
+    expect(draftCommands).toContain(
+      "--json tagName,name,body,isDraft,isPrerelease,targetCommitish,assets,url",
+    );
+    expect(release.jobs["verified-draft"]?.env).toEqual({
+      RELEASE_TITLE: "HTML Writer 0.2.0-beta.1",
+    });
+    expect(draftCommands).toContain('--title "${RELEASE_TITLE}"');
+    expect(draftCommands).toContain('--notes-file "${notes_file}"');
+    expect(draftCommands).toContain(
+      '--notes-file "${RUNNER_TEMP}/release-notes.md"',
+    );
     expect(draftCommands).toContain("This is a public preview.");
     expect(draftCommands).toContain("Before installing");
     for (const releaseNoteLine of [
@@ -279,9 +300,81 @@ describe("GitHub Actions policy", () => {
     const policyIndex = gateSteps.findIndex((step) =>
       step.run?.includes("verify-release-tag-policy.mjs"),
     );
-    const installIndex = gateSteps.findIndex((step) => step.run === "npm ci");
+    const installIndex = gateSteps.findIndex(
+      (step) => step.run === "npm ci --ignore-scripts",
+    );
     expect(policyIndex).toBeGreaterThanOrEqual(0);
     expect(policyIndex).toBeLessThan(installIndex);
+  });
+
+  it("disables dependency lifecycle hooks and proves source integrity at install and build boundaries", async () => {
+    for (const document of await Promise.all([
+      workflow("ci.yml"),
+      workflow("release.yml"),
+    ])) {
+      for (const [jobName, job] of Object.entries(document.jobs)) {
+        const steps = job.steps ?? [];
+        const installIndexes = steps
+          .map((step, index) => ({ step, index }))
+          .filter(({ step }) => step.run?.startsWith("npm ci"));
+        for (const { step, index } of installIndexes) {
+          expect(step.run, `${jobName} install`).toBe("npm ci --ignore-scripts");
+          const before = steps
+            .slice(0, index)
+            .some((candidate) => candidate.run?.includes("source-integrity.mjs capture"));
+          const after = steps
+            .slice(index + 1)
+            .some((candidate) => candidate.run?.includes("source-integrity.mjs verify"));
+          expect(before, `${jobName} captures source before install`).toBe(true);
+          expect(after, `${jobName} verifies source after install`).toBe(true);
+        }
+        for (const preparation of steps.filter((step) =>
+          step.run?.includes("prepare-release-dependencies.mjs"),
+        )) {
+          expect(preparation.run).toContain(
+            '--source-integrity-manifest "${{ runner.temp }}/html-writer-source-integrity.json"',
+          );
+          expect(preparation.run).not.toContain("${RUNNER_TEMP}");
+          expect(preparation.run).toContain("--source-integrity-sha256");
+          expect(preparation.run).toContain("--source-commit");
+        }
+      }
+
+      const nativeBuild = document.jobs["native-build"]!;
+      const buildSteps = nativeBuild.steps ?? [];
+      const prepareIndex = buildSteps.findIndex((step) =>
+        step.run?.includes("prepare-release-dependencies.mjs --profile native-build"),
+      );
+      const buildIndex = buildSteps.findIndex((step) =>
+        step.run?.includes("npm run make"),
+      );
+      expect(prepareIndex).toBeGreaterThanOrEqual(0);
+      expect(buildIndex).toBeGreaterThan(prepareIndex);
+      expect(buildSteps[buildIndex]?.run).toContain(
+        '--source-integrity-manifest="${{ runner.temp }}/html-writer-source-integrity.json"',
+      );
+      expect(buildSteps[buildIndex]?.run).not.toContain("${RUNNER_TEMP}");
+      expect(
+        buildSteps
+          .slice(prepareIndex + 1, buildIndex)
+          .some((step) => step.run?.includes("source-integrity.mjs verify")),
+      ).toBe(true);
+      expect(
+        buildSteps
+          .slice(buildIndex + 1)
+          .some((step) => step.run?.includes("source-integrity.mjs verify")),
+      ).toBe(true);
+
+      const receiptCommands =
+        document.jobs["native-package"]!.steps?.find((step) =>
+          step.run?.includes("create-release-receipt.mjs"),
+        )?.run ?? "";
+      expect(receiptCommands).toContain("--compiler-proof");
+      expect(receiptCommands).toContain("--compiler-proof-sha256");
+      expect(receiptCommands).toContain("--expected-commit");
+      expect(receiptCommands).toContain("--source-integrity-sha256");
+      expect(receiptCommands).not.toMatch(/(?:^|\s)--commit(?:\s|=)/);
+    }
   });
 
   it("configures weekly npm and Actions dependency updates", async () => {

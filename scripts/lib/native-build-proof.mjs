@@ -70,6 +70,52 @@ function normalizedTarget(target) {
   return normalized;
 }
 
+function normalizedSource(source) {
+  assert(isRecord(source), "source identity must be an object.");
+  assertExactKeys(
+    source,
+    [
+      "commit",
+      "integrityManifestFileName",
+      "integrityManifestSha256",
+      "integrityManifestSizeBytes",
+      "tree",
+    ],
+    "source identity",
+  );
+  const normalized = {
+    commit: source.commit,
+    tree: source.tree,
+    integrityManifestFileName: source.integrityManifestFileName,
+    integrityManifestSizeBytes: source.integrityManifestSizeBytes,
+    integrityManifestSha256: source.integrityManifestSha256,
+  };
+  assert(
+    /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(normalized.commit),
+    "source commit must be a full lowercase Git object ID.",
+  );
+  assert(
+    /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(normalized.tree),
+    "source tree must be a full lowercase Git object ID.",
+  );
+  assert(
+    /^win32-x64\.source-integrity\.json$|^darwin-(?:arm64|x64)\.source-integrity\.json$/.test(
+      normalized.integrityManifestFileName,
+    ),
+    "source integrity manifest filename must be canonical.",
+  );
+  assert(
+    Number.isSafeInteger(normalized.integrityManifestSizeBytes) &&
+      normalized.integrityManifestSizeBytes > 0,
+    "source integrity manifest size must be positive.",
+  );
+  assert(
+    SHA256_PATTERN.test(normalized.integrityManifestSha256),
+    "source integrity manifest digest must be a lowercase SHA-256 digest.",
+  );
+  return normalized;
+}
+
 function normalizedProduct(product) {
   assert(isRecord(product), "product identity must be an object.");
   const normalized = {
@@ -520,7 +566,14 @@ function validateAssetRecords(records, label, { carriers = false } = {}) {
 export function validateNativeBuildProof(value, options = {}) {
   assertExactKeys(
     value,
-    ["$schema", "compiler", "nativeApplicationTree", "schemaVersion", "target"],
+    [
+      "$schema",
+      "compiler",
+      "nativeApplicationTree",
+      "schemaVersion",
+      "source",
+      "target",
+    ],
     "build proof",
   );
   assert(
@@ -529,6 +582,11 @@ export function validateNativeBuildProof(value, options = {}) {
   );
   assert(value.schemaVersion === 1, "build proof schemaVersion must be 1.");
   const target = normalizedTarget(value.target);
+  const source = normalizedSource(value.source);
+  assert(
+    source.integrityManifestFileName === `${target.id}.source-integrity.json`,
+    "source integrity manifest filename differs from the build target.",
+  );
   assertExactKeys(value.target, ["arch", "id", "platform"], "build target");
   assertExactKeys(
     value.compiler,
@@ -569,15 +627,29 @@ export function validateNativeBuildProof(value, options = {}) {
       "build proof target differs from the requested release target.",
     );
   }
+  if (options.expectedSourceCommit) {
+    assert(
+      source.commit === options.expectedSourceCommit,
+      "build proof source commit differs from the expected immutable commit.",
+    );
+  }
+  if (options.expectedSourceIntegritySha256) {
+    assert(
+      source.integrityManifestSha256 ===
+        options.expectedSourceIntegritySha256,
+      "build proof source integrity digest differs from the immutable snapshot.",
+    );
+  }
   return value;
 }
 
-export function createNativeBuildProof({ target, compiler, treeRecord }) {
+export function createNativeBuildProof({ target, source, compiler, treeRecord }) {
   const normalizedReleaseTarget = normalizedTarget(target);
   return validateNativeBuildProof({
     $schema: NATIVE_BUILD_PROOF_SCHEMA,
     schemaVersion: 1,
     target: normalizedReleaseTarget,
+    source: normalizedSource(source),
     compiler: {
       schemaVersion: compiler.schemaVersion,
       assets: [...compiler.assets],
@@ -645,22 +717,17 @@ async function assertContainedProofPath(confinementRoot, filePath, label) {
   );
 }
 
-export async function loadNativeBuildProofFiles({
+export async function loadNativeBuildProofFile({
   buildProofPath,
   buildProofSha256,
-  nativeTreePath,
-  nativeTreeSha256,
   expectedTarget,
-  expectedProduct,
+  expectedSourceCommit,
+  expectedSourceIntegritySha256,
   confinementRoot = path.dirname(buildProofPath),
 }) {
   assert(
     typeof buildProofPath === "string" && path.isAbsolute(buildProofPath),
     "build proof path must be absolute.",
-  );
-  assert(
-    typeof nativeTreePath === "string" && path.isAbsolute(nativeTreePath),
-    "native-tree path must be absolute.",
   );
   assert(
     typeof confinementRoot === "string" && path.isAbsolute(confinementRoot),
@@ -670,18 +737,11 @@ export async function loadNativeBuildProofFiles({
     SHA256_PATTERN.test(buildProofSha256),
     "build proof needs an immutable expected SHA-256 digest.",
   );
-  assert(
-    SHA256_PATTERN.test(nativeTreeSha256),
-    "native-tree proof needs an immutable expected SHA-256 digest.",
+  await assertContainedProofPath(
+    confinementRoot,
+    buildProofPath,
+    "build proof file",
   );
-  assert(
-    path.dirname(buildProofPath) === path.dirname(nativeTreePath),
-    "build proof and native-tree sidecar must share one confined directory.",
-  );
-  await Promise.all([
-    assertContainedProofPath(confinementRoot, buildProofPath, "build proof file"),
-    assertContainedProofPath(confinementRoot, nativeTreePath, "native-tree sidecar"),
-  ]);
   const buildProofBytes = await readStableRegularFile(
     buildProofPath,
     "build proof file",
@@ -693,11 +753,63 @@ export async function loadNativeBuildProofFiles({
   );
   const buildProof = validateNativeBuildProof(
     parseJson(buildProofBytes, "build proof file"),
-    { expectedTarget },
+    {
+      expectedTarget,
+      expectedSourceCommit,
+      expectedSourceIntegritySha256,
+    },
   );
   assert(
     buildProofBytes.equals(serializeNativeBuildProof(buildProof)),
     "build proof file does not use canonical serialized bytes.",
+  );
+  await assertContainedProofPath(
+    confinementRoot,
+    buildProofPath,
+    "build proof file",
+  );
+  return buildProof;
+}
+
+export async function loadNativeBuildProofFiles({
+  buildProofPath,
+  buildProofSha256,
+  nativeTreePath,
+  nativeTreeSha256,
+  expectedTarget,
+  expectedProduct,
+  expectedSourceCommit,
+  expectedSourceIntegritySha256,
+  confinementRoot = path.dirname(buildProofPath),
+}) {
+  assert(
+    typeof nativeTreePath === "string" && path.isAbsolute(nativeTreePath),
+    "native-tree path must be absolute.",
+  );
+  assert(
+    typeof confinementRoot === "string" && path.isAbsolute(confinementRoot),
+    "proof confinement root must be absolute.",
+  );
+  assert(
+    SHA256_PATTERN.test(nativeTreeSha256),
+    "native-tree proof needs an immutable expected SHA-256 digest.",
+  );
+  assert(
+    path.dirname(buildProofPath) === path.dirname(nativeTreePath),
+    "build proof and native-tree sidecar must share one confined directory.",
+  );
+  const buildProof = await loadNativeBuildProofFile({
+    buildProofPath,
+    buildProofSha256,
+    expectedTarget,
+    expectedSourceCommit,
+    expectedSourceIntegritySha256,
+    confinementRoot,
+  });
+  await assertContainedProofPath(
+    confinementRoot,
+    nativeTreePath,
+    "native-tree sidecar",
   );
   assert(
     path.basename(nativeTreePath) === buildProof.nativeApplicationTree.fileName,
