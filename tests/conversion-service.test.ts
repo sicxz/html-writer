@@ -4,6 +4,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  rename,
   rm,
   stat,
   writeFile,
@@ -615,6 +616,90 @@ describe("ConversionService HTML export", () => {
     );
   });
 
+  it("reports a recoverable asset collision when partial publication cleanup fails", async () => {
+    const fixture = await createFixture();
+    const markdownPath = path.join(fixture.workspaceRoot, "recovery.md");
+    const destination = path.join(fixture.workspaceRoot, "recovery.html");
+    let assetRoot = "";
+    await writeFile(
+      markdownPath,
+      "# Recovery\n\n![Local image](images/a.png)\n",
+    );
+
+    let publishedEntryCount = 0;
+    let rollbackAttemptCount = 0;
+    const renameDestinations: string[] = [];
+    const removalTargets: string[] = [];
+    const service = fixture.createService({
+      fileSystem: {
+        async rename(sourcePath, destinationPath) {
+          renameDestinations.push(destinationPath);
+          await rename(sourcePath, destinationPath);
+          publishedEntryCount += 1;
+          throw new Error("simulated asset publication failure after rename");
+        },
+        async rm(targetPath, options) {
+          removalTargets.push(targetPath);
+          if (targetPath === assetRoot) {
+            rollbackAttemptCount += 1;
+            throw new Error("simulated rollback cleanup failure");
+          }
+          await rm(targetPath, options);
+        },
+      },
+    });
+    const source = await service.registerMarkdownSource(markdownPath);
+    const target = await service.registerDestination(destination);
+    assetRoot = path.join(path.dirname(target.displayPath), "recovery.assets");
+    const preview = await service.analyzeMarkdownImport(
+      source.sourceHandle,
+      "builtin.foundry",
+      target.destinationHandle,
+    );
+
+    expect(preview.canCommit).toBe(true);
+    expect(
+      preview.assets.some((asset) => asset.destination?.includes("/content/")),
+    ).toBe(true);
+    expect(
+      preview.assets.some((asset) => asset.destination?.includes("/template/")),
+    ).toBe(true);
+
+    const outcome = await service.commitConversion(preview.id);
+
+    expect(outcome.status).toBe("failed");
+    expect(outcome.message).toContain(
+      "simulated asset publication failure after rename",
+    );
+    expect(outcome.message).toContain("simulated rollback cleanup failure");
+    expect(outcome.message).toContain(assetRoot);
+    expect(outcome.message).toMatch(/move or delete.*before retrying/i);
+    expect(publishedEntryCount).toBe(1);
+    expect(renameDestinations).toHaveLength(1);
+    expect(removalTargets).toContain(assetRoot);
+    expect(rollbackAttemptCount).toBe(1);
+    expect(await exists(destination)).toBe(false);
+    expect(await exists(assetRoot)).toBe(true);
+
+    const retry = await service.analyzeMarkdownImport(
+      source.sourceHandle,
+      "builtin.foundry",
+      target.destinationHandle,
+    );
+
+    expect(retry.canCommit).toBe(false);
+    expect(retry.findings).toContainEqual(
+      expect.objectContaining({
+        severity: "blocker",
+        code: "asset-directory-collision",
+        message: expect.stringMatching(
+          /choose another destination or move that directory/i,
+        ),
+        source: assetRoot,
+      }),
+    );
+  });
+
   it("honors cancellation while a commit is still staging and publishes nothing", async () => {
     const fixture = await createFixture();
     const destination = path.join(fixture.workspaceRoot, "cancelled.md");
@@ -656,6 +741,59 @@ describe("ConversionService HTML export", () => {
     expect(await exists(path.join(fixture.workspaceRoot, "cancelled.assets"))).toBe(
       false,
     );
+  });
+
+  it("reports cancellation as failed when staging cleanup leaves recoverable files", async () => {
+    const fixture = await createFixture();
+    const destination = path.join(fixture.workspaceRoot, "cancelled-residue.md");
+    let releaseStaging!: () => void;
+    let stagingStarted!: () => void;
+    let stagingRoot = "";
+    const started = new Promise<void>((resolve) => {
+      stagingStarted = resolve;
+    });
+    const release = new Promise<void>((resolve) => {
+      releaseStaging = resolve;
+    });
+    const service = fixture.createService({
+      fileSystem: {
+        async atomicWriteFile(filePath, data) {
+          if (path.basename(filePath) === "output") {
+            stagingRoot = path.dirname(filePath);
+            stagingStarted();
+            await release;
+          }
+          await atomicWriteFile(filePath, data);
+        },
+        async rm(targetPath, options) {
+          if (targetPath === stagingRoot) {
+            throw new Error("simulated staging cleanup failure");
+          }
+          await rm(targetPath, options);
+        },
+      },
+    });
+    const choice = await service.registerDestination(destination);
+    const preview = await service.analyzeMarkdownExport(
+      fixture.documentId,
+      undefined,
+      choice.destinationHandle,
+      { includeFrontMatter: false },
+    );
+
+    const committing = service.commitConversion(preview.id);
+    await started;
+    await service.cancelConversion(preview.id);
+    releaseStaging();
+    const outcome = await committing;
+
+    expect(outcome.status).toBe("failed");
+    expect(outcome.message).toContain("The conversion was cancelled.");
+    expect(outcome.message).toContain("simulated staging cleanup failure");
+    expect(outcome.message).toContain(stagingRoot);
+    expect(outcome.message).not.toContain("Nothing was written");
+    expect(await exists(stagingRoot)).toBe(true);
+    expect(await exists(destination)).toBe(false);
   });
 
   it("removes missing reference-style images and their definitions", async () => {

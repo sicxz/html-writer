@@ -12,7 +12,6 @@ import {
 import path from "node:path";
 import { TextDecoder } from "node:util";
 
-import type { Root as MdastRoot } from "mdast";
 import {
   parse,
   parseFragment,
@@ -21,7 +20,6 @@ import {
 import remarkFrontmatter from "remark-frontmatter";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
-import remarkStringify from "remark-stringify";
 import { unified } from "unified";
 
 import type {
@@ -55,6 +53,7 @@ import {
   type MarkdownToHtmlOptions,
   type MarkdownToHtmlResult,
   type PortableMetadata,
+  stringifyMarkdown,
 } from "./conversion-engine";
 import {
   applyCssReplacements,
@@ -366,6 +365,44 @@ function revisionSignature(revision: FileRevision): string {
 
 function isCollisionError(error: unknown): boolean {
   return (error as NodeJS.ErrnoException).code === "EEXIST";
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error && error.message
+    ? error.message
+    : String(error);
+}
+
+interface ConversionCleanupFailure {
+  path: string;
+  error: unknown;
+}
+
+function appendCleanupFailureMessage(
+  outcome: ConversionOutcome,
+  failures: readonly ConversionCleanupFailure[],
+): ConversionOutcome {
+  if (failures.length === 0) {
+    return outcome;
+  }
+  const cleanupDetails = failures
+    .map(
+      (failure) =>
+        `Cleanup failed at ${JSON.stringify(failure.path)}: ${errorMessage(failure.error)}`,
+    )
+    .join(" ");
+  const originalMessage = outcome.message
+    ? `${outcome.message} `
+    : outcome.status === "committed"
+      ? "The conversion output was created. "
+      : "The conversion did not complete. ";
+  return {
+    ...outcome,
+    status: outcome.status === "committed" ? "committed" : "failed",
+    message:
+      `${originalMessage}HTML Writer could not remove every temporary or partially published file. ` +
+      `${cleanupDetails} Move or delete the listed path before retrying.`,
+  };
 }
 
 function throwIfAnalysisCancelled(
@@ -703,23 +740,6 @@ function parsePackReference(value: string, fromRelativePath: string): PackRefere
     relativePath,
     suffix,
   };
-}
-
-function stringifyMarkdown(root: MarkdownNode): string {
-  return String(
-    unified()
-      .use(remarkFrontmatter, ["yaml"])
-      .use(remarkGfm)
-      .use(remarkStringify, {
-        bullet: "-",
-        emphasis: "*",
-        fences: true,
-        listItemIndent: "one",
-        rule: "-",
-        strong: "*",
-      })
-      .stringify(root as unknown as MdastRoot),
-  ).trimEnd();
 }
 
 function rewriteMarkdownAssets(
@@ -1077,6 +1097,8 @@ export class ConversionService {
     const stagedOutput = path.join(stagingRoot, "output");
     const stagedAssets = path.join(stagingRoot, "assets");
     let publishedAssets = false;
+    const cleanupFailures: ConversionCleanupFailure[] = [];
+    let outcome: ConversionOutcome;
 
     try {
       this.assertNotCancelled(conversionId);
@@ -1154,7 +1176,7 @@ export class ConversionService {
           // The conversion is already durable. A caller may refresh the rail.
         }
       }
-      return {
+      outcome = {
         status: "committed",
         conversionId,
         files: [...record.preview.files],
@@ -1162,9 +1184,14 @@ export class ConversionService {
       };
     } catch (error) {
       if (publishedAssets && record.assetRoot) {
-        await this.fileSystem
-          .rm(record.assetRoot, { recursive: true, force: true })
-          .catch(() => undefined);
+        try {
+          await this.fileSystem.rm(record.assetRoot, {
+            recursive: true,
+            force: true,
+          });
+        } catch (cleanupError) {
+          cleanupFailures.push({ path: record.assetRoot, error: cleanupError });
+        }
       }
       this.conversions.delete(conversionId);
       if (error instanceof ConversionCancelledError) {
@@ -1172,7 +1199,7 @@ export class ConversionService {
       }
       const invalidated =
         error instanceof FileConflictError || isCollisionError(error);
-      return {
+      outcome = {
         status:
           error instanceof ConversionCancelledError
             ? "cancelled"
@@ -1180,15 +1207,21 @@ export class ConversionService {
               ? "invalidated"
               : "failed",
         conversionId,
-        message: (error as Error).message,
+        message: errorMessage(error),
       };
     } finally {
       this.activeCommits.delete(conversionId);
       this.cancelledConversions.delete(conversionId);
-      await this.fileSystem
-        .rm(stagingRoot, { recursive: true, force: true })
-        .catch(() => undefined);
+      try {
+        await this.fileSystem.rm(stagingRoot, {
+          recursive: true,
+          force: true,
+        });
+      } catch (cleanupError) {
+        cleanupFailures.push({ path: stagingRoot, error: cleanupError });
+      }
     }
+    return appendCleanupFailureMessage(outcome, cleanupFailures);
   }
 
   private releaseRecordHandles(record: ConversionRecord): void {

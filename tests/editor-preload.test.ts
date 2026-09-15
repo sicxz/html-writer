@@ -25,6 +25,7 @@ interface HarnessStep {
     | "input"
     | "edit"
     | "ime"
+    | "preload-evaluate"
     | "evaluate";
   value: unknown;
 }
@@ -193,6 +194,12 @@ app.whenReady().then(async () => {
       } finally {
         window.webContents.debugger.detach();
       }
+    } else if (step.type === "preload-evaluate") {
+      const evaluation = await window.webContents.executeJavaScriptInIsolatedWorld(
+        999,
+        [{ code: String(step.value) }],
+      );
+      evaluations.push(evaluation);
     } else if (step.type === "evaluate") {
       evaluations.push(await window.webContents.executeJavaScript(step.value, true));
     }
@@ -285,6 +292,72 @@ function findState(
 }
 
 describe("document-view preload", () => {
+  it("stops visible-text traversal as soon as the find cap is reached", async () => {
+    const cappedText = "x".repeat(10_000);
+    const tail = Array.from(
+      { length: 1_000 },
+      (_, index) => `<p data-find-tail="${index}">Tail ${index}</p>`,
+    ).join("");
+    const result = await runHarness({
+      html: `<!doctype html><html><head></head><body>
+        <main><p>${cappedText}</p>${tail}</main>
+      </body></html>`,
+      steps: [
+        {
+          type: "preload-evaluate",
+          value: `(() => {
+            const original = globalThis.getComputedStyle.bind(globalThis);
+            globalThis.__findStyleReads = { total: 0, tail: 0 };
+            globalThis.getComputedStyle = (element, pseudo) => {
+              globalThis.__findStyleReads.total += 1;
+              if (element instanceof HTMLElement && element.hasAttribute('data-find-tail')) {
+                globalThis.__findStyleReads.tail += 1;
+              }
+              return original(element, pseudo);
+            };
+            return true;
+          })()`,
+        },
+        {
+          type: "find",
+          value: { name: "find", query: "x", matchCase: true },
+        },
+        {
+          type: "preload-evaluate",
+          value: `({ ...globalThis.__findStyleReads })`,
+        },
+      ],
+    });
+
+    expect(
+      findState(result, (candidate) => candidate.query === "x"),
+    ).toMatchObject({
+      matchCount: 10_000,
+      activeMatch: 1,
+      truncated: true,
+      scopeAvailable: true,
+    });
+    expect(result.evaluations[1]).toMatchObject({ tail: 0 });
+  });
+
+  it("matches visible text across inline nodes without entering hidden content", async () => {
+    const result = await runHarness({
+      html: `<!doctype html><html><head><style>.hidden { display: none }</style></head><body>
+        <p><span>cross</span><em>-node</em><span class="hidden"> cross-node</span></p>
+      </body></html>`,
+      steps: [
+        {
+          type: "find",
+          value: { name: "find", query: "cross-node", matchCase: true },
+        },
+      ],
+    });
+
+    expect(
+      findState(result, (candidate) => candidate.query === "cross-node"),
+    ).toMatchObject({ matchCount: 1, activeMatch: 1, truncated: false });
+  });
+
   it("finds visible text in a zero-island read-only document", async () => {
     const result = await runHarness({
       html: `<!doctype html><html><head></head><body>
@@ -658,6 +731,156 @@ describe("document-view preload", () => {
     ]);
   });
 
+  it("serializes only the changed island for an ordinary native history entry", async () => {
+    const islands = Array.from(
+      { length: 250 },
+      (_, index) =>
+        `<p data-hw-island="mapped_${index}">Island ${index}</p>`,
+    ).join("");
+    const result = await runHarness({
+      html: `<!doctype html><html><head></head><body>${islands}</body></html>`,
+      steps: [
+        { type: "mode", value: "edit" },
+        {
+          type: "evaluate",
+          value: `(() => {
+            const island = document.querySelector('[data-hw-island="mapped_249"]');
+            island.focus();
+            const range = document.createRange();
+            range.selectNodeContents(island);
+            range.collapse(false);
+            const selection = document.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            return true;
+          })()`,
+        },
+        {
+          type: "preload-evaluate",
+          value: `(() => {
+            const original = Element.prototype.cloneNode;
+            globalThis.__historyClonedIslands = [];
+            Element.prototype.cloneNode = function(deep) {
+              if (this instanceof HTMLElement && this.dataset.hwIsland) {
+                globalThis.__historyClonedIslands.push(this.dataset.hwIsland);
+              }
+              return Reflect.apply(original, this, [deep]);
+            };
+            return true;
+          })()`,
+        },
+        { type: "edit", value: "!" },
+        {
+          type: "preload-evaluate",
+          value: `({
+            count: globalThis.__historyClonedIslands.length,
+            ids: [...new Set(globalThis.__historyClonedIslands)],
+          })`,
+        },
+      ],
+    });
+
+    expect(result.evaluations[2]).toEqual({
+      count: 2,
+      ids: ["mapped_249"],
+    });
+  });
+
+  it("keeps incremental history ordered across islands and rejects structural drift", async () => {
+    const result = await runHarness({
+      html: `<!doctype html><html><head></head><body>
+        <p data-hw-island="mapped_one">First</p>
+        <p data-hw-island="mapped_two">Second</p>
+      </body></html>`,
+      steps: [
+        { type: "mode", value: "edit" },
+        {
+          type: "evaluate",
+          value: `(() => {
+            const island = document.querySelector('[data-hw-island="mapped_one"]');
+            island.focus();
+            const range = document.createRange();
+            range.selectNodeContents(island);
+            range.collapse(false);
+            const selection = document.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            return true;
+          })()`,
+        },
+        { type: "command", value: { name: "format-block", value: "h2" } },
+        {
+          type: "evaluate",
+          value: `(() => {
+            const island = document.querySelector('[data-hw-island="mapped_two"]');
+            island.focus();
+            const range = document.createRange();
+            range.selectNodeContents(island);
+            range.collapse(false);
+            const selection = document.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            return true;
+          })()`,
+        },
+        { type: "edit", value: "!" },
+        { type: "command", value: { name: "undo" } },
+        {
+          type: "evaluate",
+          value: `(() => [...document.querySelectorAll('[data-hw-island]')].map(
+            (island) => [island.tagName, island.textContent],
+          ))()`,
+        },
+        { type: "command", value: { name: "undo" } },
+        {
+          type: "evaluate",
+          value: `(() => [...document.querySelectorAll('[data-hw-island]')].map(
+            (island) => [island.tagName, island.textContent],
+          ))()`,
+        },
+        { type: "command", value: { name: "redo" } },
+        { type: "command", value: { name: "redo" } },
+        {
+          type: "evaluate",
+          value: `(() => [...document.querySelectorAll('[data-hw-island]')].map(
+            (island) => [island.tagName, island.textContent],
+          ))()`,
+        },
+        {
+          type: "evaluate",
+          value: `(() => {
+            document.querySelector('[data-hw-island="mapped_one"]').textContent = 'Drift';
+            return true;
+          })()`,
+        },
+        { type: "command", value: { name: "undo" } },
+        {
+          type: "evaluate",
+          value: `(() => [...document.querySelectorAll('[data-hw-island]')].map(
+            (island) => [island.tagName, island.textContent],
+          ))()`,
+        },
+      ],
+    });
+
+    expect(result.evaluations[2]).toEqual([
+      ["H2", "First"],
+      ["P", "Second"],
+    ]);
+    expect(result.evaluations[3]).toEqual([
+      ["P", "First"],
+      ["P", "Second"],
+    ]);
+    expect(result.evaluations[4]).toEqual([
+      ["H2", "First"],
+      ["P", "Second!"],
+    ]);
+    expect(result.evaluations[6]).toEqual([
+      ["H2", "Drift"],
+      ["P", "Second!"],
+    ]);
+  });
+
   it("keeps Chromium undo and redo for text-only editing", async () => {
     const result = await runHarness({
       html: `<!doctype html><html><head></head><body>
@@ -852,6 +1075,149 @@ describe("document-view preload", () => {
       "P",
       "H2",
       "Title完成",
+    ]);
+  });
+
+  it("rejects formatting, list, and replace mutations during active IME composition", async () => {
+    const result = await runHarness({
+      html: `<!doctype html><html><head></head><body>
+        <p data-hw-island="mapped_one">Needle</p>
+      </body></html>`,
+      steps: [
+        { type: "mode", value: "edit" },
+        {
+          type: "find",
+          value: { name: "find", query: "Needle", matchCase: true },
+        },
+        {
+          type: "evaluate",
+          value: `(() => {
+            const island = document.querySelector('[data-hw-island]');
+            island.focus();
+            const range = document.createRange();
+            range.selectNodeContents(island);
+            const selection = document.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            island.dispatchEvent(new CompositionEvent('compositionstart', {
+              bubbles: true,
+              data: '仮',
+            }));
+            return true;
+          })()`,
+        },
+        { type: "command", value: { name: "bold" } },
+        { type: "command", value: { name: "unordered-list" } },
+        {
+          type: "find",
+          value: {
+            name: "replace-current",
+            query: "Needle",
+            replacement: "Changed",
+            matchCase: true,
+          },
+        },
+        {
+          type: "evaluate",
+          value: `(() => {
+            const island = document.querySelector('[data-hw-island]');
+            const result = {
+              tagName: island.tagName,
+              html: island.innerHTML,
+              text: island.textContent,
+            };
+            island.dispatchEvent(new CompositionEvent('compositionend', {
+              bubbles: true,
+              data: '仮',
+            }));
+            return result;
+          })()`,
+        },
+      ],
+    });
+
+    expect(result.evaluations[1]).toEqual({
+      tagName: "P",
+      html: "Needle",
+      text: "Needle",
+    });
+    expect(
+      result.states
+        .filter((state) => state.replacements !== undefined)
+        .at(-1),
+    ).toMatchObject({ replacements: 0 });
+  });
+
+  it("finalizes an ended IME transaction before same-tick formatting", async () => {
+    const result = await runHarness({
+      html: `<!doctype html><html><head></head><body>
+        <p data-hw-island="mapped_one">Title</p>
+      </body></html>`,
+      steps: [
+        { type: "mode", value: "edit" },
+        {
+          type: "evaluate",
+          value: `(() => {
+            const island = document.querySelector('[data-hw-island]');
+            island.focus();
+            let range = document.createRange();
+            range.selectNodeContents(island);
+            range.collapse(false);
+            const selection = document.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            island.dispatchEvent(new CompositionEvent('compositionstart', {
+              bubbles: true,
+              data: '完成',
+            }));
+            document.execCommand('insertText', false, '完成');
+            const text = island.firstChild;
+            range = document.createRange();
+            range.setStart(text, 5);
+            range.setEnd(text, 7);
+            selection.removeAllRanges();
+            selection.addRange(range);
+            document.dispatchEvent(new Event('selectionchange'));
+            island.dispatchEvent(new CompositionEvent('compositionend', {
+              bubbles: true,
+              data: '完成',
+            }));
+            document.dispatchEvent(new KeyboardEvent('keydown', {
+              bubbles: true,
+              cancelable: true,
+              metaKey: true,
+              key: 'b',
+            }));
+            return true;
+          })()`,
+        },
+        {
+          type: "evaluate",
+          value: `(() => ({
+            formatted: Boolean(document.querySelector('[data-hw-island] b, [data-hw-island] strong')),
+            text: document.querySelector('[data-hw-island]').textContent,
+          }))()`,
+        },
+        { type: "command", value: { name: "undo" } },
+        {
+          type: "evaluate",
+          value: `(() => ({
+            formatted: Boolean(document.querySelector('[data-hw-island] b, [data-hw-island] strong')),
+            text: document.querySelector('[data-hw-island]').textContent,
+          }))()`,
+        },
+        { type: "command", value: { name: "undo" } },
+        {
+          type: "evaluate",
+          value: `document.querySelector('[data-hw-island]').textContent`,
+        },
+      ],
+    });
+
+    expect(result.evaluations.slice(1)).toEqual([
+      { formatted: true, text: "Title完成" },
+      { formatted: false, text: "Title完成" },
+      "Title",
     ]);
   });
 

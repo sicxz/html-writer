@@ -166,7 +166,8 @@ let conversion: ConversionPreview | null = null;
 let pendingAnalysisId: string | null = null;
 let conversionAnalysisGeneration = 0;
 let boundsFrame: number | null = null;
-let findInputFrame: number | null = null;
+const FIND_INPUT_DEBOUNCE_MS = 150;
+let findInputTimer: number | null = null;
 let dialogReturnFocus: HTMLElement | null = null;
 let findReturnFocus: HTMLElement | null = null;
 let conversionReturnFocus: HTMLElement | null = null;
@@ -331,20 +332,18 @@ async function runFind(
 }
 
 function cancelScheduledFind(): void {
-  if (findInputFrame !== null) {
-    cancelAnimationFrame(findInputFrame);
-    findInputFrame = null;
+  if (findInputTimer !== null) {
+    window.clearTimeout(findInputTimer);
+    findInputTimer = null;
   }
 }
 
 function scheduleFind(): void {
-  if (findInputFrame !== null) {
-    return;
-  }
-  findInputFrame = requestAnimationFrame(() => {
-    findInputFrame = null;
+  cancelScheduledFind();
+  findInputTimer = window.setTimeout(() => {
+    findInputTimer = null;
     void runFind("find");
-  });
+  }, FIND_INPUT_DEBOUNCE_MS);
 }
 
 function setFindPanel(
@@ -379,6 +378,7 @@ function setFindPanel(
       input.select();
     });
   } else if (wasOpen) {
+    cancelScheduledFind();
     void window.htmlWriter.runEditorFindCommand({ name: "clear-find" });
     findState = null;
     if (focusWasInside) {
@@ -1646,8 +1646,9 @@ async function commitConversion(): Promise<void> {
     }
     if (outcome.status === "committed") {
       setStatus(
-        `Created ${outcome.files?.join(", ") ?? "conversion output"}.`,
-        "success",
+        outcome.message ??
+          `Created ${outcome.files?.join(", ") ?? "conversion output"}.`,
+        outcome.message ? "warning" : "success",
       );
       conversion = null;
       ui.conversionResult.hidden = true;

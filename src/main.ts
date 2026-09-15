@@ -598,7 +598,7 @@ function syncApplicationChrome(
   if (saveItem) {
     saveItem.label =
       runtimePlatform === "windows"
-        ? state.save.label === "Save"
+        ? state.save.command === "save"
           ? "&Save"
           : "Save a &Copy…"
         : state.save.label;

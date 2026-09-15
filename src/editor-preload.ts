@@ -224,7 +224,15 @@ const editableIslandIds = new Set<string>();
 const editorHistory: EditorHistoryEntry[] = [];
 let editorHistoryCursor = 0;
 const historyKnownHtml = new Map<string, string>();
+const historyKnownContributions = new Map<
+  string,
+  HistoryFingerprintContribution
+>();
+const historyIslandIndexById = new Map<string, number>();
 let historyKnownFingerprint = "";
+let historyKnownLength = 0;
+let historyKnownFirstHash = 0;
+let historyKnownSecondHash = 0;
 const originalIslandTags = new Map<string, string>();
 const islandRuntimeBaselines = new Map<
   string,
@@ -450,11 +458,29 @@ function normalizedOuterHtml(element: HTMLElement): string {
   return clone.outerHTML;
 }
 
-function structuralDocumentFingerprint(): string {
+interface HistoryStateSnapshot {
+  fingerprint: string;
+  htmlByIsland: Map<string, string>;
+  contributionsByIsland: Map<string, HistoryFingerprintContribution>;
+  length: number;
+  firstHash: number;
+  secondHash: number;
+}
+
+interface HistoryFingerprintContribution {
+  length: number;
+  firstHash: number;
+  secondHash: number;
+}
+
+function historyFingerprintContribution(
+  islandId: string,
+  html: string,
+  islandIndex: number,
+): HistoryFingerprintContribution {
   let firstHash = 0x811c9dc5;
   let secondHash = 0x9e3779b9;
   let length = 0;
-  let islandCount = 0;
   const append = (value: string): void => {
     length += value.length;
     for (let index = 0; index < value.length; index += 1) {
@@ -464,18 +490,69 @@ function structuralDocumentFingerprint(): string {
         (Math.imul(secondHash ^ code, 33) + (code << (index % 5))) >>> 0;
     }
   };
+  append(String(islandIndex));
+  append("\u0000");
+  append(islandId);
+  append("\u0000");
+  append(html);
+  append("\u0001");
+  return { length, firstHash, secondHash };
+}
 
+function historyFingerprint(
+  islandCount: number,
+  length: number,
+  firstHash: number,
+  secondHash: number,
+): string {
+  return `${islandCount}:${length}:${firstHash.toString(16)}:${secondHash.toString(16)}`;
+}
+
+function captureHistoryState(): HistoryStateSnapshot {
+  let length = 0;
+  let firstHash = 0;
+  let secondHash = 0;
+  const htmlByIsland = new Map<string, string>();
+  const contributionsByIsland = new Map<
+    string,
+    HistoryFingerprintContribution
+  >();
+
+  let islandIndex = 0;
   for (const islandId of baseline.keys()) {
     const island = document.querySelector<HTMLElement>(
       `[data-hw-island="${CSS.escape(islandId)}"]`,
     );
-    append(islandId);
-    append("\u0000");
-    append(island ? normalizedOuterHtml(island) : "");
-    append("\u0001");
-    islandCount += 1;
+    const html = island ? normalizedOuterHtml(island) : "";
+    const contribution = historyFingerprintContribution(
+      islandId,
+      html,
+      islandIndex,
+    );
+    htmlByIsland.set(islandId, html);
+    contributionsByIsland.set(islandId, contribution);
+    length += contribution.length;
+    firstHash = (firstHash ^ contribution.firstHash) >>> 0;
+    secondHash = (secondHash + contribution.secondHash) >>> 0;
+    islandIndex += 1;
   }
-  return `${islandCount}:${length}:${firstHash.toString(16)}:${secondHash.toString(16)}`;
+  return {
+    fingerprint: historyFingerprint(
+      islandIndex,
+      length,
+      firstHash,
+      secondHash,
+    ),
+    htmlByIsland,
+    contributionsByIsland,
+    length,
+    firstHash,
+    secondHash,
+  };
+}
+
+function structuralDocumentFingerprint(): string {
+  return captureHistoryState().fingerprint;
 }
 
 function isHiddenForFind(
@@ -503,67 +580,63 @@ function isHiddenForFind(
   return false;
 }
 
-function findChildren(element: Element): readonly Node[] {
-  if (element.tagName !== "DETAILS" || element.hasAttribute("open")) {
-    return [...element.childNodes];
-  }
-  const summary = [...element.children].find(
-    (child) => child.tagName === "SUMMARY",
-  );
-  return summary ? [summary] : [];
-}
-
-function collectTextRuns(root: HTMLElement): TextRun[] {
+function visitTextRuns(
+  root: HTMLElement,
+  visitor: (run: TextRun) => boolean,
+): void {
   if (isHiddenForFind(root, true)) {
-    return [];
+    return;
   }
-  const runs: TextRun[] = [];
   let text = "";
   let pieces: TextPiece[] = [];
   let runIslandId: string | null = null;
 
-  const flush = (): void => {
+  const flush = (): boolean => {
+    let shouldContinue = true;
     if (text.length > 0 && pieces.length > 0) {
-      runs.push({ text, pieces, islandId: runIslandId });
+      shouldContinue = visitor({ text, pieces, islandId: runIslandId });
     }
     text = "";
     pieces = [];
     runIslandId = null;
+    return shouldContinue;
   };
 
   const visit = (
     node: Node,
     inheritedIslandId: string | null,
     inheritedEditingLock = false,
-  ): void => {
+  ): boolean => {
     if (node instanceof Text) {
       const value = node.data;
       if (value.length > 0) {
-        if (pieces.length > 0 && runIslandId !== inheritedIslandId) {
-          flush();
+        if (
+          pieces.length > 0 &&
+          runIslandId !== inheritedIslandId &&
+          !flush()
+        ) {
+          return false;
         }
         runIslandId = inheritedIslandId;
         const start = text.length;
         text += value;
         pieces.push({ node, start, end: text.length });
       }
-      return;
+      return true;
     }
     if (!(node instanceof Element)) {
-      return;
+      return true;
     }
     if (isHiddenForFind(node) || FIND_OMITTED_TAGS.has(node.tagName)) {
-      flush();
-      return;
+      return flush();
     }
     if (node.tagName === "BR") {
-      flush();
-      return;
+      return flush();
     }
     const isRoot = node === root;
     const boundary = !isRoot && FIND_BOUNDARY_TAGS.has(node.tagName);
-    if (boundary) {
-      flush();
+    if (boundary && !flush()) {
+      return false;
     }
     const editingLocked =
       inheritedEditingLock ||
@@ -577,25 +650,42 @@ function collectTextRuns(root: HTMLElement): TextRun[] {
           baseline.has(node.dataset.hwIsland)
         ? node.dataset.hwIsland
         : inheritedIslandId;
-    for (const child of findChildren(node)) {
-      visit(child, ownIslandId, editingLocked);
+    if (node.tagName === "DETAILS" && !node.hasAttribute("open")) {
+      let summary: Element | null = node.firstElementChild;
+      while (summary && summary.tagName !== "SUMMARY") {
+        summary = summary.nextElementSibling;
+      }
+      if (summary && !visit(summary, ownIslandId, editingLocked)) {
+        return false;
+      }
+    } else {
+      for (let child = node.firstChild; child; child = child.nextSibling) {
+        if (!visit(child, ownIslandId, editingLocked)) {
+          return false;
+        }
+      }
     }
-    if (boundary) {
-      flush();
-    }
+    return !boundary || flush();
   };
 
-  visit(root, null);
-  flush();
-  return runs;
+  if (visit(root, null)) {
+    flush();
+  }
 }
 
-function documentTextRuns(): TextRun[] {
-  return document.body ? collectTextRuns(document.body) : [];
+function visitDocumentTextRuns(visitor: (run: TextRun) => boolean): void {
+  if (document.body) {
+    visitTextRuns(document.body, visitor);
+  }
 }
 
-function hasFindableText(runs: readonly TextRun[] = documentTextRuns()): boolean {
-  return runs.some((run) => /\S/u.test(run.text));
+function hasFindableText(): boolean {
+  let found = false;
+  visitDocumentTextRuns((run) => {
+    found = /\S/u.test(run.text);
+    return !found;
+  });
+  return found;
 }
 
 function rangeForOffsets(run: TextRun, start: number, end: number): Range | null {
@@ -702,12 +792,11 @@ function recomputeFind(
   findMatchCase = matchCase;
   findMatches = [];
   findTruncated = false;
-  const textRuns = documentTextRuns();
-  findScopeAvailable = hasFindableText(textRuns);
+  findScopeAvailable = hasFindableText();
 
   if (query.length > 0) {
     const matchText = createLiteralMatcher(query, matchCase);
-    outer: for (const run of textRuns) {
+    visitDocumentTextRuns((run) => {
       for (const match of matchText(
         run.text,
         FIND_MATCH_LIMIT - findMatches.length,
@@ -721,10 +810,11 @@ function recomputeFind(
         }
         if (findMatches.length >= FIND_MATCH_LIMIT) {
           findTruncated = true;
-          break outer;
+          return false;
         }
       }
-    }
+      return true;
+    });
   }
 
   const startAtOrAfterIndex = options.startAtOrAfter
@@ -1244,15 +1334,47 @@ function preserveMarkerAfterCommand(islandId: string): HTMLElement | null {
   return null;
 }
 
-function synchronizeKnownHistoryState(): void {
+function synchronizeKnownHistoryState(
+  snapshot = captureHistoryState(),
+): void {
   historyKnownHtml.clear();
-  for (const islandId of baseline.keys()) {
-    const island = document.querySelector<HTMLElement>(
-      `[data-hw-island="${CSS.escape(islandId)}"]`,
-    );
-    historyKnownHtml.set(islandId, island ? normalizedOuterHtml(island) : "");
+  for (const [islandId, html] of snapshot.htmlByIsland) {
+    historyKnownHtml.set(islandId, html);
   }
-  historyKnownFingerprint = structuralDocumentFingerprint();
+  historyKnownContributions.clear();
+  for (const [islandId, contribution] of snapshot.contributionsByIsland) {
+    historyKnownContributions.set(islandId, contribution);
+  }
+  historyKnownFingerprint = snapshot.fingerprint;
+  historyKnownLength = snapshot.length;
+  historyKnownFirstHash = snapshot.firstHash;
+  historyKnownSecondHash = snapshot.secondHash;
+}
+
+function updateKnownHistoryIsland(
+  islandId: string,
+  html: string,
+): string | null {
+  const islandIndex = historyIslandIndexById.get(islandId);
+  const previous = historyKnownContributions.get(islandId);
+  if (islandIndex === undefined || !previous) {
+    return null;
+  }
+  const next = historyFingerprintContribution(islandId, html, islandIndex);
+  historyKnownLength += next.length - previous.length;
+  historyKnownFirstHash =
+    (historyKnownFirstHash ^ previous.firstHash ^ next.firstHash) >>> 0;
+  historyKnownSecondHash =
+    (historyKnownSecondHash - previous.secondHash + next.secondHash) >>> 0;
+  historyKnownHtml.set(islandId, html);
+  historyKnownContributions.set(islandId, next);
+  historyKnownFingerprint = historyFingerprint(
+    baseline.size,
+    historyKnownLength,
+    historyKnownFirstHash,
+    historyKnownSecondHash,
+  );
+  return historyKnownFingerprint;
 }
 
 function recordEditorHistory(
@@ -1262,8 +1384,26 @@ function recordEditorHistory(
   beforeFingerprint: string,
   afterIsland: HTMLElement,
 ): void {
-  const afterHtml = normalizedOuterHtml(afterIsland);
+  const mayUpdateIncrementally =
+    kind === "native" &&
+    historyKnownFingerprint === beforeFingerprint &&
+    historyKnownHtml.get(islandId) === beforeHtml &&
+    historyKnownContributions.has(islandId) &&
+    historyIslandIndexById.has(islandId);
+  const snapshot = mayUpdateIncrementally ? null : captureHistoryState();
+  const afterHtml = snapshot
+    ? snapshot.htmlByIsland.get(islandId) ?? normalizedOuterHtml(afterIsland)
+    : normalizedOuterHtml(afterIsland);
   if (afterHtml === beforeHtml) {
+    if (snapshot) {
+      synchronizeKnownHistoryState(snapshot);
+    }
+    return;
+  }
+  const afterFingerprint = snapshot
+    ? snapshot.fingerprint
+    : updateKnownHistoryIsland(islandId, afterHtml);
+  if (!afterFingerprint) {
     synchronizeKnownHistoryState();
     return;
   }
@@ -1276,7 +1416,7 @@ function recordEditorHistory(
     beforeHtml,
     afterHtml,
     beforeFingerprint,
-    afterFingerprint: structuralDocumentFingerprint(),
+    afterFingerprint,
   });
   editorHistoryCursor = editorHistory.length;
   if (kind === "structural") {
@@ -1287,7 +1427,9 @@ function recordEditorHistory(
     editorHistory.splice(0, excess);
     editorHistoryCursor -= excess;
   }
-  synchronizeKnownHistoryState();
+  if (snapshot) {
+    synchronizeKnownHistoryState(snapshot);
+  }
 }
 
 function clearCompositionFinalizeTimer(): void {
@@ -1333,6 +1475,17 @@ function scheduleCompositionHistoryFinalization(): void {
     finalizeCompositionHistory,
     0,
   );
+}
+
+function settleCompositionBeforeMutation(): boolean {
+  if (!compositionHistory) {
+    return true;
+  }
+  if (!compositionHistory.ended) {
+    return false;
+  }
+  finalizeCompositionHistory();
+  return true;
 }
 
 function beginCompositionHistory(target: EventTarget | null): void {
@@ -1490,12 +1643,6 @@ function executeHistoryCommand(
   if (mode !== "edit" || suspended) {
     return { changed: false };
   }
-  if (compositionHistory) {
-    if (!compositionHistory.ended) {
-      return { changed: false };
-    }
-    finalizeCompositionHistory();
-  }
   if (appHistoryOwnsCommands) {
     return replayEditorHistory(direction) ?? { changed: false };
   }
@@ -1617,6 +1764,9 @@ function replaceIslandBlock(
 }
 
 function execute(command: EditorCommand): boolean {
+  if (!settleCompositionBeforeMutation()) {
+    return false;
+  }
   if (command.name === "undo" || command.name === "redo") {
     const result = executeHistoryCommand(command.name);
     if (result.islandId) {
@@ -1767,6 +1917,10 @@ function executeFindCommand(command: EditorFindCommand): boolean {
   }
   if (mode !== "edit" || suspended) {
     emitFindState();
+    return false;
+  }
+  if (!settleCompositionBeforeMutation()) {
+    emitFindState(0);
     return false;
   }
 
@@ -1930,6 +2084,7 @@ function initialize(): void {
     if (!islandId) {
       continue;
     }
+    historyIslandIndexById.set(islandId, baseline.size);
     captureIslandRuntimeBaseline(islandId, island);
     originalIslandTags.set(islandId, island.tagName);
     baseline.set(islandId, normalizedOuterHtml(island));

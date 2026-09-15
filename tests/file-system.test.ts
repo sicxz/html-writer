@@ -1,6 +1,7 @@
 import {
   mkdtemp,
   mkdir,
+  open,
   readFile,
   readdir,
   stat,
@@ -116,6 +117,42 @@ describe("saveWithBackup", () => {
         name.endsWith(".tmp"),
       ),
     ).toEqual([]);
+  });
+
+  it("keeps a recoverable copy when an open external writer finishes after publication", async () => {
+    const root = await fixtureRoot();
+    const target = path.join(root, "document.html");
+    await writeFile(target, "version one");
+    const expectedRevision = await fileRevision(target);
+    let externalHandle: Awaited<ReturnType<typeof open>> | undefined;
+
+    try {
+      await saveWithBackup({
+        workspaceRoot: root,
+        filePath: target,
+        data: "editor version",
+        expectedRevision,
+        beforePublish: async () => {
+          // Model an external process that already has the original file object
+          // open when HTML Writer atomically replaces its directory entry.
+          externalHandle = await open(target, "r+");
+        },
+      });
+
+      await externalHandle!.truncate(0);
+      await externalHandle!.writeFile("late external version");
+      await externalHandle!.sync();
+    } finally {
+      await externalHandle?.close();
+    }
+
+    expect(await readFile(target, "utf8")).toBe("editor version");
+    const backupDir = path.join(root, ".html-writer-backups", "document.html");
+    const backups = await readdir(backupDir);
+    expect(backups).toHaveLength(1);
+    expect(await readFile(path.join(backupDir, backups[0]!), "utf8")).toBe(
+      "late external version",
+    );
   });
 
   it("rejects a symbolic-link backup root without writing outside the workspace", async () => {

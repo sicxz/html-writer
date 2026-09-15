@@ -277,6 +277,31 @@ describe("formatting toolbar semantics", () => {
   });
 });
 
+describe("find input responsiveness", () => {
+  it("debounces query typing while explicit find commands remain immediate", () => {
+    const runFind = sourceSection(
+      renderer,
+      "async function runFind(",
+      "function cancelScheduledFind(",
+    );
+    const scheduling = sourceSection(
+      renderer,
+      "function cancelScheduledFind(",
+      "function setFindPanel(",
+    );
+
+    expect(renderer).toContain("const FIND_INPUT_DEBOUNCE_MS = 150");
+    expect(scheduling).toContain("window.clearTimeout(findInputTimer)");
+    expect(scheduling).toContain("cancelScheduledFind()");
+    expect(scheduling).toContain("window.setTimeout(");
+    expect(scheduling).toContain("FIND_INPUT_DEBOUNCE_MS");
+    expect(runFind).toContain("cancelScheduledFind()");
+    expect(runFind.indexOf("cancelScheduledFind()")).toBeLessThan(
+      runFind.indexOf("window.htmlWriter.runEditorFindCommand"),
+    );
+  });
+});
+
 describe("shell contrast tokens", () => {
   it("keeps focus, primary text, placeholders, success, and info labels legible", () => {
     const light = colorVariables(cssBlock(styles, ":root"));

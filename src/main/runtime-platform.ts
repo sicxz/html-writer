@@ -46,6 +46,7 @@ interface RuntimeMenuSelection {
 export interface RuntimeApplicationMenuState {
   enabled: Record<string, boolean>;
   save: {
+    command: "save" | "save-copy";
     label: "Save" | "Save a Copy…";
   };
   preview: {
@@ -406,6 +407,7 @@ export function deriveApplicationMenuState(
       "view-zoom-out": hasDocument && document.state !== "missing",
     },
     save: {
+      command: primarySave.command,
       label: primarySave.label,
     },
     preview: {
