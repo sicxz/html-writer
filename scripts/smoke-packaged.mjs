@@ -325,9 +325,9 @@ async function runBehaviorSmoke({
       [
         "      <p>Search token alpha. Current token alpha. Loop token alpha.</p>",
         "      <p>Search token beta. Current token beta. Loop token beta.</p>",
-        "      <p hidden>Hidden token attribute.</p>",
-        "      <p style=\"display: none\">Hidden token style.</p>",
-        "      <div aria-hidden=\"true\"><p>Hidden token ancestor.</p></div>",
+        "      <p id=\"smoke-hidden-attribute\" hidden>Hidden token attribute.</p>",
+        "      <p id=\"smoke-hidden-style\" style=\"display: none\">Hidden token style.</p>",
+        "      <div aria-hidden=\"true\"><p>Accessibility-only ancestor text.</p></div>",
         "    </main>",
       ].join("\n"),
     );
@@ -904,15 +904,39 @@ async function runBehaviorSmoke({
           documentClient,
           `(() => {
             const islands = [...document.querySelectorAll("[data-hw-island]")];
+            const editableIslands = islands.filter(
+              (island) => island.getAttribute("data-hw-editing") === "true",
+            );
+            const lockedIslands = islands.filter(
+              (island) => island.getAttribute("data-hw-editing") !== "true",
+            );
+            const expectedLockedIslands = [
+              document.querySelector("#smoke-hidden-attribute"),
+              document.querySelector("#smoke-hidden-style"),
+            ];
             return {
               ready: document.readyState === "complete" &&
                 document.documentElement.dataset.hwMode === "edit" &&
                 islands.length > 0 &&
-                islands.every((island) => island.contentEditable === "true"),
+                editableIslands.length > 0 &&
+                editableIslands.every((island) => island.isContentEditable) &&
+                lockedIslands.length === expectedLockedIslands.length &&
+                lockedIslands.every((island) => !island.isContentEditable) &&
+                expectedLockedIslands.every(
+                  (island) => island && lockedIslands.includes(island),
+                ),
               islandCount: islands.length,
-              editableCount: islands.filter(
-                (island) => island.contentEditable === "true",
-              ).length,
+              editableCount: editableIslands.length,
+              lockedCount: lockedIslands.length,
+              nonEditableIslands: lockedIslands
+                .map((island) => ({
+                  id: island.id,
+                  tag: island.tagName,
+                  text: island.textContent?.slice(0, 120),
+                  contentEditable: island.contentEditable,
+                  isContentEditable: island.isContentEditable,
+                  outerHTML: island.outerHTML.slice(0, 300),
+                })),
               scriptElementCount: document.scripts.length,
               scriptSentinelWasSet: window.thisMustNeverRun === true,
               nodeGlobalsExposed:
@@ -926,12 +950,21 @@ async function runBehaviorSmoke({
             };
           })()`,
         );
-        return value.ready ? value : null;
+        if (!value.ready) {
+          throw new Error(
+            `Document edit state: ${JSON.stringify(value)}`,
+          );
+        }
+        return value;
       },
     );
 
-    assert(documentResult.islandCount >= 10, "Too few editable islands were mapped.");
-    assert.equal(documentResult.editableCount, documentResult.islandCount);
+    assert(documentResult.editableCount >= 10, "Too few editable islands were mapped.");
+    assert.equal(documentResult.lockedCount, 2);
+    assert.equal(
+      documentResult.editableCount + documentResult.lockedCount,
+      documentResult.islandCount,
+    );
     assert.equal(documentResult.scriptElementCount, 1);
     assert.equal(
       documentResult.scriptSentinelWasSet,
@@ -1091,10 +1124,16 @@ async function runBehaviorSmoke({
             ready:
               document.documentElement.dataset.hwMode === "preview" &&
               islands.length > 0 &&
-              islands.every((island) => island.contentEditable === "false"),
+              islands.every((island) => !island.isContentEditable) &&
+              islands.every(
+                (island) => !island.hasAttribute("data-hw-editing"),
+              ),
             mode: document.documentElement.dataset.hwMode,
             editableCount: islands.filter(
-              (island) => island.contentEditable === "true",
+              (island) => island.isContentEditable,
+            ).length,
+            editingMarkerCount: islands.filter(
+              (island) => island.hasAttribute("data-hw-editing"),
             ).length,
           };
         })()`,
@@ -1103,6 +1142,7 @@ async function runBehaviorSmoke({
     });
     assert.equal(previewResult.mode, "preview");
     assert.equal(previewResult.editableCount, 0);
+    assert.equal(previewResult.editingMarkerCount, 0);
     const shellPreviewState = await waitFor(
       "the shell Preview presentation",
       async () => {
@@ -1353,22 +1393,32 @@ async function runBehaviorSmoke({
         documentClient,
         `(() => {
           const islands = [...document.querySelectorAll("[data-hw-island]")];
+          const editableIslands = islands.filter(
+            (island) => island.getAttribute("data-hw-editing") === "true",
+          );
+          const lockedIslands = islands.filter(
+            (island) => island.getAttribute("data-hw-editing") !== "true",
+          );
           return {
             ready:
               document.documentElement.dataset.hwMode === "edit" &&
               islands.length > 0 &&
-              islands.every((island) => island.contentEditable === "true"),
+              editableIslands.length > 0 &&
+              editableIslands.every((island) => island.isContentEditable) &&
+              lockedIslands.every((island) => !island.isContentEditable),
             mode: document.documentElement.dataset.hwMode,
-            editableCount: islands.filter(
-              (island) => island.contentEditable === "true",
-            ).length,
+            islandCount: islands.length,
+            editableCount: editableIslands.length,
+            lockedCount: lockedIslands.length,
           };
         })()`,
       );
       return value.ready ? value : null;
     });
     assert.equal(restoredEditResult.mode, "edit");
-    assert.equal(restoredEditResult.editableCount, documentResult.islandCount);
+    assert.equal(restoredEditResult.islandCount, documentResult.islandCount);
+    assert.equal(restoredEditResult.editableCount, documentResult.editableCount);
+    assert.equal(restoredEditResult.lockedCount, documentResult.lockedCount);
     await evaluate(
       shellClient,
       `(() => {
@@ -1637,7 +1687,9 @@ async function runBehaviorSmoke({
           const button = document.querySelector("[data-command='link']");
           return button instanceof HTMLButtonElement &&
             !button.disabled &&
-            button.getAttribute("aria-pressed") === "true";
+            button.getAttribute("aria-haspopup") === "dialog" &&
+            button.getAttribute("aria-label") === "Edit link" &&
+            !button.hasAttribute("aria-pressed");
         })()`,
       ),
     );
@@ -1890,11 +1942,14 @@ async function runBehaviorSmoke({
           label: document.querySelector("#document-state")?.textContent,
           revision: document.querySelector("#document-revision")?.textContent,
           saveDisabled: document.querySelector("#save-button")?.disabled,
+          saveCommand: document.querySelector("#save-button")?.dataset.command,
+          status: document.querySelector("#status-message")?.textContent,
         }))()`,
       );
-      return value.state === "saved" && value.saveDisabled === true
-        ? value
-        : null;
+      if (value.state !== "saved" || value.saveDisabled !== true) {
+        throw new Error(`Saved shell state: ${JSON.stringify(value)}`);
+      }
+      return value;
     });
     assert.equal(savedShellState.label, "Saved");
     assert.match(savedShellState.revision, /^Revision [A-F0-9]{7}$/);
@@ -2875,7 +2930,8 @@ async function runBehaviorSmoke({
 
     console.log(
       `Packaged smoke passed for ${packageLabel}: ${previewVisibilitySummary}, ` +
-        `single-file mode isolated index.html, ${documentResult.islandCount} editable islands loaded, ` +
+        `single-file mode isolated index.html, ${documentResult.editableCount} editable ` +
+        `and ${documentResult.lockedCount} hidden mapped islands loaded, ` +
         `Find/Replace stayed source-safe, link safety held, formatting saved with a backup, ` +
         `PDF and Markdown round-trip outputs passed, restart persistence held, ` +
         `installed and CSS-created templates persisted, the installed template rendered ` +
