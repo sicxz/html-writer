@@ -34,7 +34,13 @@ export function validateReleaseCandidate({
   assert(/^[^/]+\/[^/]+$/.test(repository), "repository must have owner/name form.");
   assert(isObject(event), "push event payload is missing.");
   assert(event.ref === `refs/tags/${tag}`, "event ref is not the candidate tag.");
-  assert(event.after === commit, "event ref does not match the annotated tag commit.");
+  assert(event.created === true, "event did not create a new release tag.");
+  assert(event.deleted === false, "event deleted the release tag.");
+  assert(event.forced === false, "event force-updated the release tag.");
+  assert(/^0{40,64}$/.test(event.before), "event release tag already existed.");
+  assert(event.after === tagObject, "event ref does not match the annotated tag object.");
+  assert(isObject(event.head_commit), "event annotated tag commit is missing.");
+  assert(event.head_commit.id === commit, "event annotated tag did not peel to the candidate commit.");
   assert(isObject(tagRef), "annotated tag ref response is missing.");
   assert(tagRef.ref === `refs/tags/${tag}`, "annotated tag ref is not the candidate tag.");
   assert(isObject(tagRef.object), "annotated tag ref object is missing.");

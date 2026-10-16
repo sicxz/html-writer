@@ -184,7 +184,7 @@ describe("release dependency preparation", () => {
       lockfileVersion: 3,
       packages: {
         "": { name: "fixture", version: "1.0.0" },
-        "node_modules/electron": { version: "44.3.0" },
+        "node_modules/electron": { version: "44.7.2" },
         "node_modules/node-gyp": { version: "12.4.0" },
         "node_modules/fs-xattr": { version: "0.3.1" },
         "node_modules/macos-alias": { version: "0.2.12" },
@@ -201,12 +201,12 @@ describe("release dependency preparation", () => {
       ),
       writeFile(
         path.join(electronRoot, "package.json"),
-        '{"name":"electron","version":"44.3.0"}\n',
+        '{"name":"electron","version":"44.7.2"}\n',
       ),
       writeFile(
         path.join(electronRoot, "checksums.json"),
         `${JSON.stringify({
-          "electron-v44.3.0-darwin-arm64.zip": "a".repeat(64),
+          "electron-v44.7.2-darwin-arm64.zip": "a".repeat(64),
         })}\n`,
       ),
       writeFile(path.join(electronRoot, "install.js"), ""),

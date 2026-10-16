@@ -23,7 +23,7 @@ async function temporaryDirectory(): Promise<string> {
   return directory;
 }
 
-const electronVersion = "44.3.0";
+const electronVersion = "44.7.2";
 const platform = "darwin";
 const arch = "arm64";
 const archiveName = `electron-v${electronVersion}-${platform}-${arch}.zip`;
@@ -89,7 +89,7 @@ const dist = path.join(packageRoot, "dist");
 const executable = "Electron.app/Contents/MacOS/Electron";
 fs.mkdirSync(path.join(dist, path.dirname(executable)), { recursive: true });
 fs.writeFileSync(path.join(dist, executable), "runtime\n");
-fs.writeFileSync(path.join(dist, "version"), "44.3.0\n");
+fs.writeFileSync(path.join(dist, "version"), "44.7.2\n");
 fs.writeFileSync(path.join(dist, "LICENSE"), "electron runtime license\n");
 fs.writeFileSync(path.join(dist, "LICENSES.chromium.html"), "<html>chromium runtime notices</html>\n");
 fs.writeFileSync(path.join(packageRoot, "path.txt"), executable);

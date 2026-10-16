@@ -208,7 +208,7 @@ async function createNativeInputs(
         workflowRunAttempt: 2,
         runnerOs: target.platform === "darwin" ? "macOS" : "Windows",
         nodeVersion: "v22.23.1",
-        electronVersion: "44.3.0",
+        electronVersion: "44.7.2",
         electronForgeVersion: fixtureElectronForgeVersion,
       },
       createdAt,
@@ -510,7 +510,7 @@ describe("native release receipts", () => {
           workflowRunAttempt: 1,
           runnerOs: "macOS",
           nodeVersion: "v22.23.1",
-          electronVersion: "44.3.0",
+          electronVersion: "44.7.2",
           electronForgeVersion: fixtureElectronForgeVersion,
         },
         createdAt,
@@ -1090,7 +1090,7 @@ describe("release bundle", () => {
       ),
     ).toMatchObject({
       name: "electron",
-      version: "44.3.0",
+      version: "44.7.2",
       scope: "required",
       properties: expect.arrayContaining([
         {
@@ -1122,7 +1122,7 @@ describe("release bundle", () => {
     }
     const inventory = generateDependencyInventory(packageLock);
     expect(inventory).toContain("# Generated dependency inventory");
-    expect(inventory).toContain("| electron | 44.3.0 | build | MIT |");
+    expect(inventory).toContain("| electron | 44.7.2 | build | MIT |");
   });
 
   it("requires the draft to retain the exact canonical asset set", async () => {
@@ -1190,7 +1190,12 @@ describe("release candidate gate", () => {
       repository,
       event: {
         ref: "refs/tags/v0.2.0-beta.1",
-        after: commit,
+        before: "0".repeat(40),
+        after: "b".repeat(40),
+        created: true,
+        deleted: false,
+        forced: false,
+        head_commit: { id: commit },
         repository: { full_name: repository, fork: false },
       },
       tagRef: {
@@ -1241,6 +1246,13 @@ describe("release candidate gate", () => {
       /event ref does not match/i,
     );
 
+    const updatedTag = candidateFixture(manifest);
+    updatedTag.event.before = "c".repeat(40);
+    updatedTag.event.created = false;
+    expect(() => validateReleaseCandidate(updatedTag)).toThrow(
+      /did not create/i,
+    );
+
     const staleMainBeforeLookup = candidateFixture(manifest);
     staleMainBeforeLookup.mainCommitBefore = "c".repeat(40);
     expect(() => validateReleaseCandidate(staleMainBeforeLookup)).toThrow(
@@ -1257,11 +1269,21 @@ describe("release candidate gate", () => {
   it("binds GitHub's annotated tag push commit and tag ref object independently", async () => {
     const manifest = (await loadReleaseManifest()) as ReleaseManifest;
     const githubPush = candidateFixture(manifest);
-    githubPush.event.after = commit;
     expect(validateReleaseCandidate(githubPush)).toMatchObject({ commit });
 
+    const substitutedEventObject = candidateFixture(manifest);
+    substitutedEventObject.event.after = "c".repeat(40);
+    expect(() => validateReleaseCandidate(substitutedEventObject)).toThrow(
+      /event ref does not match/i,
+    );
+
+    const substitutedEventCommit = candidateFixture(manifest);
+    substitutedEventCommit.event.head_commit.id = "c".repeat(40);
+    expect(() => validateReleaseCandidate(substitutedEventCommit)).toThrow(
+      /did not peel/i,
+    );
+
     const substitutedRef = candidateFixture(manifest);
-    substitutedRef.event.after = commit;
     substitutedRef.tagRef.object.sha = "c".repeat(40);
     expect(() => validateReleaseCandidate(substitutedRef)).toThrow(
       /tag ref object does not match/i,
@@ -1337,7 +1359,8 @@ describe("release candidate gate", () => {
     ]);
     annotated.mainCommitBefore = annotated.commit;
     annotated.mainCommitAfter = annotated.commit;
-    annotated.event.after = annotated.commit;
+    annotated.event.after = annotated.tagObject;
+    annotated.event.head_commit.id = annotated.commit;
     annotated.tagRef.object.sha = annotated.tagObject;
     annotated.mainRuns.workflow_runs[0]!.head_sha = annotated.commit;
 
@@ -1367,7 +1390,8 @@ describe("release candidate gate", () => {
     ]);
     lightweight.mainCommitBefore = lightweight.commit;
     lightweight.mainCommitAfter = lightweight.commit;
-    lightweight.event.after = lightweight.commit;
+    lightweight.event.after = lightweight.tagObject;
+    lightweight.event.head_commit.id = lightweight.commit;
     lightweight.mainRuns.workflow_runs[0]!.head_sha = lightweight.commit;
 
     expect(() => validateReleaseCandidate(lightweight)).toThrow(

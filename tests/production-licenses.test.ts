@@ -316,7 +316,7 @@ describe("production dependency licenses", () => {
     });
     expect(byLockPath.get("node_modules/electron")).toMatchObject({
       name: "electron",
-      version: "44.3.0",
+      version: "44.7.2",
       scopeReasons: ["electron-runtime"],
       licenseFiles: [
         expect.objectContaining({
@@ -535,7 +535,7 @@ describe("production dependency licenses", () => {
       ],
       lockPackages: {
         [electronLockPath]: {
-          version: "44.3.0",
+          version: "44.7.2",
           integrity: "sha512-electron",
           dev: true,
           license: "MIT",
@@ -549,7 +549,7 @@ describe("production dependency licenses", () => {
             ["electron-runtime"],
             "sha512-electron",
           ),
-          version: "44.3.0",
+          version: "44.7.2",
         },
       ],
     });

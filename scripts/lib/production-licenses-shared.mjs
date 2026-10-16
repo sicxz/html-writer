@@ -34,7 +34,7 @@ export const explicitRedistributedPackages = new Map([
   ],
   [
     "node_modules/electron",
-    { name: "electron", version: "44.3.0", reason: "electron-runtime" },
+    { name: "electron", version: "44.7.2", reason: "electron-runtime" },
   ],
   [
     "node_modules/style-loader",

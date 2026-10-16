@@ -137,6 +137,7 @@ describe("GitHub Actions policy", () => {
       expect(String(frozenUpload?.with?.name)).toContain(
         "${{ steps.build.outputs.source-integrity-sha256 }}",
       );
+      expect(frozenUpload?.with?.overwrite).toBe(true);
       expect(String(frozenUpload?.with?.path)).toContain(
         "out/release/${{ matrix.target }}/",
       );
@@ -172,6 +173,40 @@ describe("GitHub Actions policy", () => {
       );
       expect(smokeCommands).toContain("--native-tree-sha256");
     }
+  });
+
+  it("makes workflow reruns replace stable artifacts and pins Node in the release mutation job", async () => {
+    const documents = await Promise.all([
+      workflow("ci.yml"),
+      workflow("release.yml"),
+    ]);
+
+    for (const document of documents) {
+      const stableUploads = Object.values(document.jobs).flatMap((job) =>
+        (job.steps ?? []).filter(
+          (step) =>
+            step.uses?.startsWith("actions/upload-artifact@") &&
+            typeof step.with?.name === "string" &&
+            /^(?:ci-native|release-native|release-bundle)-/.test(
+              step.with.name,
+            ),
+        ),
+      );
+      expect(stableUploads.length).toBeGreaterThan(0);
+      for (const upload of stableUploads) {
+        expect(upload.with?.overwrite).toBe(true);
+        expect(String(upload.with?.name)).not.toContain(
+          "${{ github.run_attempt }}",
+        );
+      }
+    }
+
+    const release = documents[1]!;
+    expect(
+      release.jobs["verified-draft"]?.steps?.some((step) =>
+        step.uses?.startsWith("actions/setup-node@"),
+      ),
+    ).toBe(true);
   });
 
   it("holds compiler/native proof in the trusted Forge parent until the build exits", async () => {

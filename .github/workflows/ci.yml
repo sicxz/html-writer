@@ -190,6 +190,7 @@ jobs:
           if-no-files-found: error
           include-hidden-files: true
           compression-level: 0
+          overwrite: true
           retention-days: 7
 
   native-package:
@@ -310,4 +311,5 @@ jobs:
           path: out/native-build/out/release/${{ matrix.target }}/
           if-no-files-found: error
           compression-level: 0
+          overwrite: true
           retention-days: 7

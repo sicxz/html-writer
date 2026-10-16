@@ -16,7 +16,7 @@ describe("native maker configuration", () => {
     expect(sanitizers).toHaveLength(1);
     const sanitized = await sanitizers?.[0]?.(
       structuredClone(packageDocument),
-      "44.3.0",
+      "44.7.2",
       "darwin",
       "arm64",
     );
