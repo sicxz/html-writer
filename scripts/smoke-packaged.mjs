@@ -2493,33 +2493,126 @@ async function runBehaviorSmoke({
     assert.doesNotMatch(exportedMarkdown, /<script|<style|class=/i);
     assert.match(exportedMarkdown, /^---\n[\s\S]*\n---\n/);
 
+    await waitFor(
+      "the Markdown export workflow to settle",
+      async () => {
+        const exportState = await evaluate(
+          shellClient,
+          `(() => {
+            const desk = document.querySelector("#conversion-desk");
+            const progress = document.querySelector("#conversion-progress");
+            const importButton = document.querySelector("#import-markdown-button");
+            const status = document.querySelector("#status-message");
+            return {
+              ready:
+                desk instanceof HTMLElement && desk.hidden &&
+                desk.getAttribute("aria-busy") === "false" &&
+                progress instanceof HTMLElement && progress.hidden &&
+                importButton instanceof HTMLButtonElement && !importButton.disabled,
+              statusMessage: status?.textContent ?? "",
+              statusTone:
+                status instanceof HTMLElement ? status.dataset.tone ?? null : null,
+            };
+          })()`,
+        );
+        if (exportState.statusTone === "error") {
+          throw new FatalSmokeError(
+            `Markdown export failed before import: ${exportState.statusMessage}`,
+          );
+        }
+        return exportState.ready;
+      },
+      40_000,
+    );
+
     await evaluate(
       shellClient,
       `(() => {
         const select = document.querySelector("#template-select");
+        const importButton = document.querySelector("#import-markdown-button");
         if (!(select instanceof HTMLSelectElement)) {
           throw new Error("The template picker is unavailable.");
+        }
+        if (!(importButton instanceof HTMLButtonElement) || importButton.disabled) {
+          throw new Error("Markdown import is not ready after export settled.");
         }
         select.value = ${JSON.stringify(installedTemplateId)};
         if (select.value !== ${JSON.stringify(installedTemplateId)}) {
           throw new Error("The installed packaged-smoke template is unavailable.");
         }
-        document.querySelector("#import-markdown-button").click();
+        importButton.click();
         return true;
       })()`,
     );
-    await waitFor("the Markdown import preview", async () =>
-      evaluate(
-        shellClient,
-        `(() => {
-          const result = document.querySelector("#conversion-result");
-          const preview = document.querySelector("#html-preview");
-          const commit = document.querySelector("#commit-conversion-button");
-          return result instanceof HTMLElement && !result.hidden &&
-            preview instanceof HTMLIFrameElement && !preview.hidden &&
-            commit instanceof HTMLButtonElement && !commit.disabled;
-        })()`,
-      ),
+    await waitFor(
+      "the Markdown import preview",
+      async () => {
+        const importState = await evaluate(
+          shellClient,
+          `(() => {
+            const result = document.querySelector("#conversion-result");
+            const preview = document.querySelector("#html-preview");
+            const commit = document.querySelector("#commit-conversion-button");
+            const desk = document.querySelector("#conversion-desk");
+            const progress = document.querySelector("#conversion-progress");
+            const status = document.querySelector("#status-message");
+            const template = document.querySelector("#template-select");
+            const findingList = document.querySelector("#finding-list");
+            const source = document.querySelector("#conversion-source");
+            const destination = document.querySelector("#conversion-destination");
+            return {
+              ready:
+                result instanceof HTMLElement && !result.hidden &&
+                preview instanceof HTMLIFrameElement && !preview.hidden &&
+                commit instanceof HTMLButtonElement && !commit.disabled,
+              settled:
+                desk instanceof HTMLElement &&
+                desk.getAttribute("aria-busy") === "false" &&
+                progress instanceof HTMLElement && progress.hidden,
+              busy: desk?.getAttribute("aria-busy") ?? null,
+              commitDisabled:
+                commit instanceof HTMLButtonElement ? commit.disabled : null,
+              previewHidden:
+                preview instanceof HTMLIFrameElement ? preview.hidden : null,
+              progressHidden:
+                progress instanceof HTMLElement ? progress.hidden : null,
+              resultHidden:
+                result instanceof HTMLElement ? result.hidden : null,
+              selectedTemplate:
+                template instanceof HTMLSelectElement ? template.value : null,
+              findings:
+                findingList instanceof HTMLElement
+                  ? findingList.innerText.replace(/\\s+/g, " ").trim()
+                  : "",
+              source: source?.textContent?.trim() ?? "",
+              destination: destination?.textContent?.trim() ?? "",
+              statusMessage: status?.textContent ?? "",
+              statusTone:
+                status instanceof HTMLElement ? status.dataset.tone ?? null : null,
+            };
+          })()`,
+        );
+        if (importState.statusTone === "error") {
+          throw new FatalSmokeError(
+            `Markdown import failed before preview: ${importState.statusMessage}`,
+          );
+        }
+        if (
+          importState.settled &&
+          importState.resultHidden === false &&
+          importState.commitDisabled === true
+        ) {
+          throw new FatalSmokeError(
+            `Markdown import reached a blocked preview: ${JSON.stringify(importState)}`,
+          );
+        }
+        if (!importState.ready) {
+          throw new Error(
+            `Markdown import preview is not ready: ${JSON.stringify(importState)}`,
+          );
+        }
+        return true;
+      },
       40_000,
     );
     await evaluate(

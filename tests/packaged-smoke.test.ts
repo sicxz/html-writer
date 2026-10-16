@@ -1106,6 +1106,36 @@ describe("packaged application launch environment", () => {
     expect(smokeSource).not.toContain("cwd: repositoryRoot");
   });
 
+  it("waits for Markdown export UI settlement before clicking Import", async () => {
+    const smokeSource = await readFile(
+      path.join(process.cwd(), "scripts", "smoke-packaged.mjs"),
+      "utf8",
+    );
+    const settlementIndex = smokeSource.indexOf(
+      '"the Markdown export workflow to settle"',
+    );
+    const importClickIndex = smokeSource.indexOf(
+      "importButton.click()",
+    );
+
+    expect(settlementIndex).toBeGreaterThan(-1);
+    expect(importClickIndex).toBeGreaterThan(settlementIndex);
+    const settlementContract = smokeSource.slice(
+      settlementIndex,
+      importClickIndex,
+    );
+    expect(settlementContract).toContain('getAttribute("aria-busy")');
+    expect(settlementContract).toContain("statusTone === \"error\"");
+    expect(settlementContract).toContain("!importButton.disabled");
+    expect(smokeSource).toContain("Markdown import failed before preview");
+    expect(smokeSource).toContain("Markdown import reached a blocked preview");
+    expect(smokeSource).toContain("Markdown import preview is not ready");
+    expect(smokeSource).toContain("selectedTemplate");
+    expect(smokeSource).toContain("findings");
+    expect(smokeSource).toContain("#conversion-source");
+    expect(smokeSource).toContain("#conversion-destination");
+  });
+
   it("allows only required macOS process context with a fixed executable path", () => {
     const sanitized = createPackagedAppLaunchEnvironment(
       {
