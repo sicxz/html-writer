@@ -160,6 +160,8 @@ Open every native receipt and confirm:
 - every package records `nativeWindowVisible: true`, with display visibility either `visible` or, only for a locked macOS runner, `screen-locked`;
 - every exact package says `passed` for smoke and lists the full behavior proof, including the distinct packaged Electron and Chromium runtime notices.
 
+Before publishing, test the downloaded draft artifacts on clean native systems or VMs for macOS arm64, macOS x64, and Windows x64. Exercise every offered package format: both the DMG and ZIP on each Mac architecture, and the fully extracted portable ZIP on Windows. Follow the documented first-launch path without disabling platform protections globally, then open a representative static HTML file, enter Edit, use Find/Replace, change and format text, save, confirm the backup, complete both Markdown conversion directions, and export PDF. Make a final unsaved edit, attempt to close, and verify that Cancel preserves the open document before deliberately discarding the change. Record the operating-system version, architecture, artifact hash, and result in the ignored readiness receipt. If any package is untested, leave the draft unpublished until it passes. If clean-system testing exposes a candidate defect, abandon the draft and fix it on a new commit, prerelease version, and tag; never move or reuse the existing tag.
+
 Review the release title and warnings. Confirm `prerelease=true`, `draft=true`, and that the release is not marked latest. Then publish manually as a prerelease with “Set as latest release” disabled.
 
 ## After manual publication
@@ -170,7 +172,7 @@ Perform an anonymous audit in a logged-out browser:
 2. Download every asset from the public release and verify its exact name, size, checksum, and attestation.
 3. Confirm the tag still resolves to the reviewed `main` commit, `prerelease=true`, and latest is false.
 4. Confirm immutable release enforcement is active and the published release cannot be edited or deleted.
-5. On clean native systems, check the first-launch Gatekeeper and SmartScreen experience without globally disabling protection.
+5. Repeat the clean-system first-launch and core functional flow using the public downloads, without globally disabling Gatekeeper or SmartScreen.
 
 Create the separate owner-maintained publication audit receipt at `docs/releases/v0.2.0-beta.1-publication-audit.md`. Record the tag, commit, release and workflow run IDs, environment approval reviewer and UTC time from the workflow review history, publication actor and UTC time, settings comparison, anonymous audit URLs, asset hashes, attestation results, first-launch results, and any account-tier limitations. This receipt is intentionally separate because those facts do not exist while the candidate bundle is built.
 
