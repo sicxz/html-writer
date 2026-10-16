@@ -11,7 +11,20 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const { linkMock } = vi.hoisted(() => ({
+  linkMock: vi.fn(),
+}));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  linkMock.mockImplementation(actual.link);
+  return {
+    ...actual,
+    link: linkMock,
+  };
+});
 
 import {
   FileConflictError,
@@ -154,6 +167,84 @@ describe("saveWithBackup", () => {
       "late external version",
     );
   });
+
+  it.each([
+    "EXDEV",
+    "ENOTSUP",
+    "EOPNOTSUPP",
+    "ENOSYS",
+    "EPERM",
+    "EACCES",
+  ])(
+    "copies the verified source into an exclusive backup when hard links fail with %s",
+    async (code) => {
+      const root = await fixtureRoot();
+      const target = path.join(root, "document.html");
+      await writeFile(target, "before");
+      const expectedRevision = await fileRevision(target);
+      linkMock.mockRejectedValueOnce(Object.assign(new Error("link unavailable"), { code }));
+
+      await saveWithBackup({
+        workspaceRoot: root,
+        filePath: target,
+        data: "after",
+        expectedRevision,
+      });
+
+      const backupDir = path.join(root, ".html-writer-backups", "document.html");
+      const backups = await readdir(backupDir);
+      expect(backups).toHaveLength(1);
+      const backupPath = path.join(backupDir, backups[0]!);
+      expect(await readFile(backupPath, "utf8")).toBe("before");
+      expect(await readFile(target, "utf8")).toBe("after");
+    },
+  );
+
+  it("still rejects a source conflict when the hard-link fallback is needed", async () => {
+    const root = await fixtureRoot();
+    const target = path.join(root, "document.html");
+    await writeFile(target, "version one");
+    const expectedRevision = await fileRevision(target);
+    linkMock.mockImplementationOnce(async () => {
+      await writeFile(target, "external version");
+      throw Object.assign(new Error("link unavailable"), { code: "EXDEV" });
+    });
+
+    await expect(
+      saveWithBackup({
+        workspaceRoot: root,
+        filePath: target,
+        data: "editor version",
+        expectedRevision,
+      }),
+    ).rejects.toBeInstanceOf(FileConflictError);
+
+    expect(await readFile(target, "utf8")).toBe("external version");
+  });
+
+  it.each(["EEXIST", "EIO"])(
+    "does not copy when hard-link creation fails unexpectedly with %s",
+    async (code) => {
+      const root = await fixtureRoot();
+      const target = path.join(root, "document.html");
+      await writeFile(target, "before");
+      linkMock.mockRejectedValueOnce(
+        Object.assign(new Error("hard-link failure"), { code }),
+      );
+
+      await expect(
+        saveWithBackup({
+          workspaceRoot: root,
+          filePath: target,
+          data: "after",
+        }),
+      ).rejects.toThrow(/could not create a recoverable pre-save backup/i);
+
+      expect(await readFile(target, "utf8")).toBe("before");
+      const backupDir = path.join(root, ".html-writer-backups", "document.html");
+      expect(await readdir(backupDir)).toEqual([]);
+    },
+  );
 
   it("rejects a symbolic-link backup root without writing outside the workspace", async () => {
     const root = await fixtureRoot();
