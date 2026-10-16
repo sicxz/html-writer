@@ -230,6 +230,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) before changing code. The [distribution g
 - [Changelog](CHANGELOG.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Distribution status and store requirements](docs/DISTRIBUTION.md)
+- [Launch copy](docs/launch/launch-copy.md)
 - [Contributing](CONTRIBUTING.md)
 - [Support](SUPPORT.md)
 - [Security policy](SECURITY.md)
