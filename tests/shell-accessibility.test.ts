@@ -272,6 +272,12 @@ describe("formatting toolbar semantics", () => {
       "function updateSelectionState(",
       "async function runSimpleCommand(",
     );
+    expect(selectionUpdate).toContain(
+      'ui.toolbar.querySelectorAll<HTMLButtonElement>(\n    "[data-command]",',
+    );
+    expect(selectionUpdate).not.toContain(
+      'document.querySelectorAll<HTMLButtonElement>("[data-command]")',
+    );
     expect(selectionUpdate).toContain('state.linked ? "Edit link" : "Add link"');
     expect(selectionUpdate).toContain('button.removeAttribute("aria-pressed")');
   });

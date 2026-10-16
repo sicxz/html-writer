@@ -1222,7 +1222,9 @@ function updateSelectionState(state: EditorSelectionState): void {
     "unordered-list": state.unorderedList,
     "ordered-list": state.orderedList,
   };
-  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-command]")) {
+  for (const button of ui.toolbar.querySelectorAll<HTMLButtonElement>(
+    "[data-command]",
+  )) {
     const name = button.dataset.command as EditorCommand["name"];
     const active = name === "link" ? state.linked : states[name] ?? false;
     button.dataset.active = String(active);
