@@ -21,6 +21,8 @@ import { createStoredZip } from "./zip-fixture";
 // @ts-expect-error Repository scripts intentionally have no declaration bundle.
 import * as smokePackageModule from "../scripts/lib/smoke-package.mjs";
 // @ts-expect-error Repository scripts intentionally have no declaration bundle.
+import * as smokePackageLaunchModule from "../scripts/lib/smoke-package-launch.mjs";
+// @ts-expect-error Repository scripts intentionally have no declaration bundle.
 import * as smokeResultModule from "../scripts/lib/smoke-result.mjs";
 // @ts-expect-error Repository scripts intentionally have no declaration bundle.
 import * as releaseManifestModule from "../scripts/lib/release-manifest.mjs";
@@ -51,6 +53,7 @@ const {
   snapshotReleaseArtifact,
   terminateWindowsProcessTree,
 } = smokePackageModule;
+const { removeSmokeTemporaryTree } = smokePackageLaunchModule;
 const { REQUIRED_SMOKE_BEHAVIORS, createSmokeResult, validateSmokeResult } =
   smokeResultModule;
 const { loadReleaseManifestSync } = releaseManifestModule;
@@ -1449,6 +1452,57 @@ describe("macOS DMG lifecycle", () => {
 });
 
 describe("packaged smoke cleanup", () => {
+  it("uses a bounded retry policy for Windows-delayed temporary-file handles", async () => {
+    const remove = vi.fn().mockResolvedValue(undefined);
+    const directory = path.join(
+      os.tmpdir(),
+      "html-writer-zip-smoke-Ab12Cd",
+    );
+
+    await removeSmokeTemporaryTree(directory, remove);
+
+    expect(remove).toHaveBeenCalledWith(directory, {
+      force: true,
+      maxRetries: 10,
+      recursive: true,
+      retryDelay: 100,
+    });
+
+    const finalFailure = new Error("temporary tree stayed locked");
+    await expect(
+      removeSmokeTemporaryTree(
+        directory,
+        vi.fn().mockRejectedValue(finalFailure),
+      ),
+    ).rejects.toBe(finalFailure);
+  });
+
+  it("routes both smoke temporary trees through bounded cleanup", async () => {
+    const smokeSource = await readFile(
+      path.join(process.cwd(), "scripts", "smoke-packaged.mjs"),
+      "utf8",
+    );
+
+    expect(
+      smokeSource.match(
+        /removeSmokeTemporaryTree\((?:temporaryRoot|artifactRoot)\)/g,
+      ),
+    ).toHaveLength(2);
+    expect(smokeSource).not.toMatch(
+      /rm\((?:temporaryRoot|artifactRoot),/u,
+    );
+  });
+
+  it.each([
+    ["a relative path", "html-writer-zip-smoke-Ab12Cd"],
+    ["a broad temporary root", os.tmpdir()],
+    ["an unrelated temporary tree", path.join(os.tmpdir(), "unrelated-Ab12Cd")],
+  ])("refuses to remove %s", async (_label, directory) => {
+    await expect(
+      removeSmokeTemporaryTree(directory, vi.fn()),
+    ).rejects.toThrow(/confined smoke temporary directory/i);
+  });
+
   it("terminates the exact spawned Windows application process tree", async () => {
     const child = Object.assign(new EventEmitter(), {
       exitCode: null as number | null,
@@ -1489,6 +1543,39 @@ describe("packaged smoke cleanup", () => {
     expect(completed).toBe(false);
     child.exitCode = 0;
     child.emit("close", 0, null);
+    await termination;
+    expect(completed).toBe(true);
+  });
+
+  it("waits for taskkill even when the Windows root process closes first", async () => {
+    const child = Object.assign(new EventEmitter(), {
+      exitCode: null as number | null,
+      pid: 4182,
+      signalCode: null as NodeJS.Signals | null,
+    });
+    let finishTaskkill!: (value: { stderr: string; stdout: string }) => void;
+    const executeFile = vi.fn(
+      () =>
+        new Promise<{ stderr: string; stdout: string }>((resolve) => {
+          finishTaskkill = resolve;
+        }),
+    );
+    let completed = false;
+
+    const termination = terminateWindowsProcessTree(
+      child,
+      Promise.resolve(),
+      executeFile,
+      5_000,
+      { SystemRoot: "C:\\Windows" },
+    ).then(() => {
+      completed = true;
+    });
+    await vi.waitFor(() => expect(executeFile).toHaveBeenCalledOnce());
+    await Promise.resolve();
+    expect(completed).toBe(false);
+
+    finishTaskkill({ stderr: "", stdout: "" });
     await termination;
     expect(completed).toBe(true);
   });

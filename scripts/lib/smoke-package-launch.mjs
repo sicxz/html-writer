@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
@@ -18,6 +19,8 @@ const MINIMUM_SUPPORTED_WINDOW_SIZE = Object.freeze({
 });
 const WINDOWS_POWERSHELL_UTF8_BOOTSTRAP =
   "$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)";
+const SMOKE_TEMPORARY_DIRECTORY_NAME =
+  /^html-writer-(?:packaged|zip|dmg)-smoke-[A-Za-z0-9]{6}$/u;
 
 export const COMPILER_PROOF_CAPTURE_ENV =
   "HTML_WRITER_CAPTURE_COMPILER_PROOF";
@@ -529,6 +532,21 @@ export async function runCleanupSteps(steps) {
   if (errors.length > 1) {
     throw new AggregateError(errors, "Multiple cleanup steps failed.");
   }
+}
+
+export async function removeSmokeTemporaryTree(directory, remove = rm) {
+  assert(
+    typeof directory === "string" &&
+      path.isAbsolute(directory) &&
+      SMOKE_TEMPORARY_DIRECTORY_NAME.test(path.basename(directory)),
+    "Cleanup requires a confined smoke temporary directory.",
+  );
+  await remove(directory, {
+    force: true,
+    maxRetries: 10,
+    recursive: true,
+    retryDelay: 100,
+  });
 }
 
 export async function runWithCleanupPreservingFailure(operation, cleanup) {

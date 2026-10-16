@@ -43,6 +43,7 @@ import {
   createSmokeResult,
   writeSmokeResult,
 } from "./lib/smoke-result.mjs";
+import { removeSmokeTemporaryTree } from "./lib/smoke-package-launch.mjs";
 
 const execFileAsync = promisify(execFile);
 const repositoryRoot = path.resolve(
@@ -2963,7 +2964,7 @@ async function runBehaviorSmoke({
         () => {
           shellClient?.close();
         },
-        () => rm(temporaryRoot, { recursive: true, force: true }),
+        () => removeSmokeTemporaryTree(temporaryRoot),
       ]),
   );
 }
@@ -3058,7 +3059,7 @@ async function run() {
           async () => {
             await prepared?.cleanup();
           },
-          () => rm(artifactRoot, { recursive: true, force: true }),
+          () => removeSmokeTemporaryTree(artifactRoot),
         ]),
     );
     assert(prepared && inspections && artifactFacts);
