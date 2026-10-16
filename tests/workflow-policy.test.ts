@@ -16,6 +16,7 @@ interface WorkflowJob {
   environment?: string;
   env?: Record<string, string>;
   permissions?: Record<string, string>;
+  "runs-on"?: string;
   strategy?: {
     matrix?: {
       include?: Array<{ target?: string; arch?: string; runner?: string }>;
@@ -416,6 +417,47 @@ describe("GitHub Actions policy", () => {
       expect(receiptCommands).toContain("--expected-commit");
       expect(receiptCommands).toContain("--source-integrity-sha256");
       expect(receiptCommands).not.toMatch(/(?:^|\s)--commit(?:\s|=)/);
+    }
+  });
+
+  it("configures Electron's real Linux sandbox before Chromium-backed tests", async () => {
+    const workflowJobs = [
+      ["ci.yml", "quality"],
+      ["release.yml", "candidate-gate"],
+    ] as const;
+
+    for (const [fileName, jobName] of workflowJobs) {
+      const document = await workflow(fileName);
+      const steps = document.jobs[jobName]?.steps ?? [];
+      const preparationIndex = steps.findIndex((step) =>
+        step.run?.includes("prepare-release-dependencies.mjs"),
+      );
+      const sandboxIndex = steps.findIndex(
+        (step) => step.name === "Configure the downloaded Electron sandbox helper",
+      );
+      const checkIndex = steps.findIndex((step) =>
+        step.run?.includes("npm run check"),
+      );
+      const sandboxCommand = steps[sandboxIndex]?.run ?? "";
+
+      expect(document.jobs[jobName]?.["runs-on"]).toBe("ubuntu-24.04");
+      expect(preparationIndex, `${fileName} prepares Electron`).toBeGreaterThanOrEqual(0);
+      expect(sandboxIndex, `${fileName} configures Electron sandbox`).toBeGreaterThan(
+        preparationIndex,
+      );
+      expect(checkIndex, `${fileName} runs tests after sandbox setup`).toBeGreaterThan(
+        sandboxIndex,
+      );
+      expect(sandboxCommand).toContain('sandbox="node_modules/electron/dist/chrome-sandbox"');
+      expect(sandboxCommand).toContain('test -f "${sandbox}"');
+      expect(sandboxCommand).toContain('test ! -L "${sandbox}"');
+      expect(sandboxCommand).toContain('sudo chown root:root -- "${sandbox}"');
+      expect(sandboxCommand).toContain('sudo chmod 4755 -- "${sandbox}"');
+      expect(sandboxCommand.match(/test -f "\$\{sandbox\}"/g)).toHaveLength(2);
+      expect(sandboxCommand.match(/test ! -L "\$\{sandbox\}"/g)).toHaveLength(2);
+      expect(sandboxCommand).toContain(
+        'test "$(stat -c \'%u:%g:%a\' -- "${sandbox}")" = "0:0:4755"',
+      );
     }
   });
 

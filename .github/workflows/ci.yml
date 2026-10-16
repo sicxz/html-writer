@@ -70,6 +70,21 @@ jobs:
           --sha256 "${{ steps.source-integrity.outputs.source-integrity-sha256 }}"
           --commit "${{ steps.source-integrity.outputs.source-commit }}"
 
+      - name: Configure the downloaded Electron sandbox helper
+        shell: bash
+        run: |
+          set -euo pipefail
+          sandbox="node_modules/electron/dist/chrome-sandbox"
+          test -f "${sandbox}"
+          test ! -L "${sandbox}"
+          # This job is pinned to an ephemeral GitHub-hosted runner. Do not
+          # copy this privileged setup to a persistent or self-hosted runner.
+          sudo chown root:root -- "${sandbox}"
+          sudo chmod 4755 -- "${sandbox}"
+          test -f "${sandbox}"
+          test ! -L "${sandbox}"
+          test "$(stat -c '%u:%g:%a' -- "${sandbox}")" = "0:0:4755"
+
       - name: Audit production dependencies
         run: npm run audit:production
 
