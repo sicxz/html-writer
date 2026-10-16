@@ -95,6 +95,7 @@ import { preparePlatformStartup } from "./main/startup-platform";
 import { createDialogAdapter } from "./main/dialog-adapter";
 import {
   applyDocumentZoom,
+  loadAndLockVisualZoom,
   type DocumentZoomAction,
 } from "./main/document-zoom";
 import { conflictDiscardDialog } from "./main/conflict-recovery";
@@ -612,7 +613,7 @@ async function loadDocumentView(snapshot: DocumentSessionSnapshot): Promise<void
   blockedAssetCount = 0;
   latestEditorSelection = undefined;
   documentView.setVisible(true);
-  await documentView.webContents.loadURL(snapshot.documentUrl);
+  await loadAndLockVisualZoom(documentView.webContents, snapshot.documentUrl);
   documentView.webContents.send("editor:set-mode", snapshot.mode);
   syncApplicationChrome(snapshot);
 }
@@ -2162,7 +2163,6 @@ async function createMainWindow(): Promise<void> {
   });
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   mainWindow.webContents.setZoomFactor(1);
-  await mainWindow.webContents.setVisualZoomLevelLimits(1, 1);
   mainWindow.webContents.on("will-navigate", (event, url) => {
     if (!isShellNavigation(url)) {
       event.preventDefault();
@@ -2182,7 +2182,6 @@ async function createMainWindow(): Promise<void> {
   documentView.setBackgroundColor("#e7e7ea");
   documentView.setVisible(false);
   documentView.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  await documentView.webContents.setVisualZoomLevelLimits(1, 1);
   documentView.webContents.on("will-navigate", (event) => event.preventDefault());
   documentView.webContents.on("will-attach-webview", (event) => event.preventDefault());
   mainWindow.contentView.addChildView(documentView);
@@ -2231,7 +2230,7 @@ async function createMainWindow(): Promise<void> {
     }
   });
 
-  await mainWindow.loadURL(APP_SHELL_URL);
+  await loadAndLockVisualZoom(mainWindow.webContents, APP_SHELL_URL);
   syncApplicationChrome(undefined);
   mainWindow.show();
 }

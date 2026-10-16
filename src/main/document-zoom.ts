@@ -21,6 +21,22 @@ export interface DocumentZoomTarget {
   setZoomFactor(factor: number): void;
 }
 
+interface VisualZoomNavigationTarget {
+  loadURL(url: string): Promise<void>;
+  setVisualZoomLevelLimits(
+    minimumLevel: number,
+    maximumLevel: number,
+  ): Promise<void>;
+}
+
+export async function loadAndLockVisualZoom(
+  target: VisualZoomNavigationTarget,
+  url: string,
+): Promise<void> {
+  await target.loadURL(url);
+  await target.setVisualZoomLevelLimits(1, 1);
+}
+
 export function nextDocumentZoomFactor(
   current: number,
   direction: DocumentZoomDirection,

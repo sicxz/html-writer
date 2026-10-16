@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   applyDocumentZoom,
   DOCUMENT_ZOOM_FACTORS,
+  loadAndLockVisualZoom,
   nextDocumentZoomFactor,
 } from "../src/main/document-zoom";
 
@@ -71,5 +72,40 @@ describe("document-only zoom", () => {
     expect(documentFactor).toBe(2);
     expect(setDocumentFactor).toHaveBeenCalledTimes(4);
     expect(setShellFactor).not.toHaveBeenCalled();
+  });
+
+  it("loads content before locking visual zoom so first navigation cannot deadlock", async () => {
+    const events: string[] = [];
+    let finishLoading!: () => void;
+    const loading = new Promise<void>((resolve) => {
+      finishLoading = resolve;
+    });
+    const target = {
+      loadURL: vi.fn(async () => {
+        events.push("load:start");
+        await loading;
+        events.push("load:complete");
+      }),
+      setVisualZoomLevelLimits: vi.fn(async () => {
+        events.push("limits");
+      }),
+    };
+
+    const navigation = loadAndLockVisualZoom(
+      target,
+      "html-writer-app://shell/index.html",
+    );
+    await Promise.resolve();
+    expect(events).toEqual(["load:start"]);
+    expect(target.setVisualZoomLevelLimits).not.toHaveBeenCalled();
+
+    finishLoading();
+    await navigation;
+
+    expect(events).toEqual(["load:start", "load:complete", "limits"]);
+    expect(target.loadURL).toHaveBeenCalledWith(
+      "html-writer-app://shell/index.html",
+    );
+    expect(target.setVisualZoomLevelLimits).toHaveBeenCalledWith(1, 1);
   });
 });
