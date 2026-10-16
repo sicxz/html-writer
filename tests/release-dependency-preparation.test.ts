@@ -163,6 +163,117 @@ describe("release dependency preparation", () => {
     );
   });
 
+  it("rebuilds macOS maker addons with the locked node-gyp package", async () => {
+    const root = await mkdtemp(
+      path.join(os.tmpdir(), "html-writer-native-preparation-"),
+    );
+    temporaryDirectories.push(root);
+    const electronRoot = path.join(root, "node_modules", "electron");
+    const nodeGypRoot = path.join(root, "node_modules", "node-gyp");
+    const fsXattrRoot = path.join(root, "node_modules", "fs-xattr");
+    const macosAliasRoot = path.join(root, "node_modules", "macos-alias");
+    await Promise.all([
+      mkdir(path.join(electronRoot, "dist"), { recursive: true }),
+      mkdir(path.join(nodeGypRoot, "bin"), { recursive: true }),
+      mkdir(fsXattrRoot, { recursive: true }),
+      mkdir(macosAliasRoot, { recursive: true }),
+    ]);
+    const packageLock = {
+      name: "fixture",
+      version: "1.0.0",
+      lockfileVersion: 3,
+      packages: {
+        "": { name: "fixture", version: "1.0.0" },
+        "node_modules/electron": { version: "44.3.0" },
+        "node_modules/node-gyp": { version: "12.4.0" },
+        "node_modules/fs-xattr": { version: "0.3.1" },
+        "node_modules/macos-alias": { version: "0.2.12" },
+      },
+    };
+    await Promise.all([
+      writeFile(
+        path.join(root, "package.json"),
+        '{"name":"fixture","version":"1.0.0"}\n',
+      ),
+      writeFile(
+        path.join(root, "package-lock.json"),
+        `${JSON.stringify(packageLock, null, 2)}\n`,
+      ),
+      writeFile(
+        path.join(electronRoot, "package.json"),
+        '{"name":"electron","version":"44.3.0"}\n',
+      ),
+      writeFile(
+        path.join(electronRoot, "checksums.json"),
+        `${JSON.stringify({
+          "electron-v44.3.0-darwin-arm64.zip": "a".repeat(64),
+        })}\n`,
+      ),
+      writeFile(path.join(electronRoot, "install.js"), ""),
+      writeFile(path.join(electronRoot, "path.txt"), "fake-electron\n"),
+      writeFile(path.join(electronRoot, "dist", "fake-electron"), "binary"),
+      writeFile(
+        path.join(nodeGypRoot, "package.json"),
+        '{"name":"node-gyp","version":"12.4.0"}\n',
+      ),
+      writeFile(
+        path.join(nodeGypRoot, "bin", "node-gyp.js"),
+        [
+          'const { mkdirSync, writeFileSync } = require("node:fs");',
+          'const path = require("node:path");',
+          'if (process.argv.length !== 3 || process.argv[2] !== "rebuild") {',
+          '  throw new Error(`Unexpected node-gyp arguments: ${process.argv.slice(2).join(" ")}`);',
+          '}',
+          'const binary = path.basename(process.cwd()) === "fs-xattr" ? "xattr.node" : "volume.node";',
+          'const output = path.join(process.cwd(), "build", "Release");',
+          'mkdirSync(output, { recursive: true });',
+          'writeFileSync(path.join(output, binary), "native-addon");',
+          "",
+        ].join("\n"),
+      ),
+      writeFile(
+        path.join(fsXattrRoot, "package.json"),
+        '{"name":"fs-xattr","version":"0.3.1"}\n',
+      ),
+      writeFile(
+        path.join(macosAliasRoot, "package.json"),
+        '{"name":"macos-alias","version":"0.2.12"}\n',
+      ),
+    ]);
+    await execFileAsync("git", ["init", "--quiet"], { cwd: root });
+    await execFileAsync("git", ["config", "user.email", "test@example.com"], {
+      cwd: root,
+    });
+    await execFileAsync("git", ["config", "user.name", "Test"], {
+      cwd: root,
+    });
+    await execFileAsync("git", ["add", "package.json", "package-lock.json"], {
+      cwd: root,
+    });
+    await execFileAsync(
+      "git",
+      ["commit", "--quiet", "-m", "fixture"],
+      { cwd: root },
+    );
+    const manifest = await captureSourceIntegrityManifest({
+      repositoryRoot: root,
+      commit: "HEAD",
+    });
+    const sha256 = createHash("sha256")
+      .update(serializeSourceIntegrityManifest(manifest))
+      .digest("hex");
+
+    await expect(
+      prepareReleaseDependencies({
+        profile: "native-build",
+        root,
+        platform: "darwin",
+        arch: "arm64",
+        sourceIntegrity: { manifest, sha256, commit: manifest.commit },
+      }),
+    ).resolves.toEqual(["electron", "fs-xattr", "macos-alias"]);
+  });
+
   it("uses its loaded verifier after an allowlisted helper overwrites it", async () => {
     const root = await mkdtemp(
       path.join(os.tmpdir(), "html-writer-dependency-preparation-"),

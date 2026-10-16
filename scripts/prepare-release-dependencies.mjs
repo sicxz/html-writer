@@ -272,18 +272,20 @@ export async function prepareReleaseDependencies({
   );
 
   if (plan.length > 1) {
-    await assertLockedInstalledPackage(
+    const nodeGypPackage = await assertLockedInstalledPackage(
       canonicalRoot,
       packageLock,
-      "@electron/node-gyp",
+      "node-gyp",
     );
     const nodeGyp = path.join(
-      canonicalRoot,
-      "node_modules",
-      "@electron",
-      "node-gyp",
+      nodeGypPackage.packageRoot,
       "bin",
       "node-gyp.js",
+    );
+    await assertRegularFileInside(
+      nodeGypPackage.packageRoot,
+      nodeGyp,
+      "node-gyp executable",
     );
     for (const dependency of plan.slice(1)) {
       await assertLockedInstalledPackage(

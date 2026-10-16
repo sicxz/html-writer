@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "generatedFrom": {
     "lockfile": "package-lock.json",
-    "lockfileSha256": "7fe72634bb79eff0f9fdf029f9a6242ec75b60aaa65422492847d6701162ea8a",
+    "lockfileSha256": "28499a7f314485a3c3c61d3a44b2c6c48fd33327eb51c27615a6252fc2853130",
     "makerProvenance": "config/release-maker-provenance.json",
     "makerProvenanceSha256": "37f6c769d4e9d56cb64fea6ef709f4386d2d89245737246cdceec7f582e4a34c",
     "installedBy": "npm ci",

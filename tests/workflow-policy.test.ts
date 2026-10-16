@@ -189,6 +189,13 @@ describe("GitHub Actions policy", () => {
       .toBe("^8.0.1");
     expect(lockDocument.packages["node_modules/@electron-forge/core"].version)
       .toBe("8.0.1");
+    expect(packageDocument.devDependencies["node-gyp"]).toBe("12.4.0");
+    expect(lockDocument.packages[""].devDependencies["node-gyp"]).toBe(
+      "12.4.0",
+    );
+    expect(lockDocument.packages["node_modules/node-gyp"].version).toBe(
+      "12.4.0",
+    );
     expect(orchestration).toContain("await forgeApi[command]");
     expect(orchestration).toContain(
       "process.on(COMPILER_PROOF_MESSAGE_TYPE, proofListener)",
