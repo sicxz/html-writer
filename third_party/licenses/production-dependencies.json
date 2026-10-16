@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "generatedFrom": {
     "lockfile": "package-lock.json",
-    "lockfileSha256": "8fba4507c0bb97fd67d005175dd645200cfb3f010f5f6e5984268eb555770e55",
+    "lockfileSha256": "7fe72634bb79eff0f9fdf029f9a6242ec75b60aaa65422492847d6701162ea8a",
     "makerProvenance": "config/release-maker-provenance.json",
-    "makerProvenanceSha256": "f4a8e4018503d85db27aa2894c3e447575226aa6ed6381f5e17a32fcfd52cf55",
+    "makerProvenanceSha256": "37f6c769d4e9d56cb64fea6ef709f4386d2d89245737246cdceec7f582e4a34c",
     "installedBy": "npm ci",
     "command": "npm run licenses:prepare"
   },
@@ -60,10 +60,10 @@
         "classification": "format-only",
         "implementation": {
           "className": "MakerDMG",
-          "integrity": "sha512-vh8/mnu3xyMbRcz3S0TV1rB7ZyGhMK60Yz2f2R+Zmj1EbAivLEq5UAvzHdB+kLttr0Dpjp2FIX4TcZ9neD4Y9g==",
+          "integrity": "sha512-/FtNihspOpY+SKzyUClCsSgc+W4BJdHttA+eZh7mMs6DFNjJzO8xgJwOjLuHi1oVahrpRsw8UVRejs1wrk7YBw==",
           "lockPath": "node_modules/@electron-forge/maker-dmg",
           "name": "@electron-forge/maker-dmg",
-          "version": "7.11.2"
+          "version": "8.0.1"
         },
         "reason": "The DMG maker wraps the already licensed application, project artwork, and an Applications link without adding an executable payload."
       },
@@ -76,10 +76,10 @@
         "classification": "format-only",
         "implementation": {
           "className": "MakerZIP",
-          "integrity": "sha512-FWnOm2MORX/nt8psnEtID3Vnt8Blby1NkzjU3KjXBPF9kave71C3lI8KbBbCeKKyTQ/S00i2FiglKdRWQ1WNTw==",
+          "integrity": "sha512-EyMyAMFRZTPKbe6K1HEAgnpAMC7OvR8tQ2iG/5Vd++iG2AVdFJ9usChfW72n172jk9CTfFc7L88IF8lXMYYvIQ==",
           "lockPath": "node_modules/@electron-forge/maker-zip",
           "name": "@electron-forge/maker-zip",
-          "version": "7.11.2"
+          "version": "8.0.1"
         },
         "reason": "The ZIP maker compresses the already licensed packaged application without adding an executable payload."
       }

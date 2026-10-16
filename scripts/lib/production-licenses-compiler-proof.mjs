@@ -20,6 +20,18 @@ import {
 const WEBPACK_COMPILATION_PROOF_SCHEMA_VERSION = 1;
 const WEBPACK_COMPILATION_PROOF_FILE_PATTERN =
   /^html-writer-compilation-proof-[0-9a-f]{64}\.json$/;
+const WEBPACK_JAVASCRIPT_FILE_PATTERN = /\.[cm]?js$/;
+
+function isWebpackJavaScriptFile(filePath) {
+  return WEBPACK_JAVASCRIPT_FILE_PATTERN.test(filePath);
+}
+
+function isWebpackJavaScriptSourceMap(filePath) {
+  return (
+    filePath.endsWith(".map") &&
+    isWebpackJavaScriptFile(filePath.slice(0, -".map".length))
+  );
+}
 
 const nodeBuiltinNames = new Set(
   builtinModules.flatMap((name) => {
@@ -303,7 +315,7 @@ async function loadWebpackCompilationProof({
     assert(
       expected.sha256 === actual.sha256 &&
         expected.sizeBytes === actual.sizeBytes,
-      `${relativePath.endsWith(".js") ? "bundle" : "asset"} ${relativePath} differs from its webpack compilation proof.`,
+      `${isWebpackJavaScriptFile(relativePath) ? "bundle" : "asset"} ${relativePath} differs from its webpack compilation proof.`,
     );
     assets.push(actual);
     bytesByPath.set(relativePath, bytes);
@@ -591,9 +603,9 @@ export async function verifyWebpackBundleLicenseCoverage({
     compilationProof,
     compilationProofFiles,
   });
-  const javaScriptFiles = files.filter((filePath) => filePath.endsWith(".js"));
+  const javaScriptFiles = files.filter(isWebpackJavaScriptFile);
   const sourceMapFiles = new Set(
-    files.filter((filePath) => filePath.endsWith(".js.map")),
+    files.filter(isWebpackJavaScriptSourceMap),
   );
   assert(
     javaScriptFiles.length > 0,

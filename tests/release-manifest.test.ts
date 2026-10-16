@@ -511,12 +511,12 @@ describe("release preflight", () => {
   it("uses only an exact installed Electron Forge version", () => {
     const lockDocument = {
       packages: {
-        "node_modules/@electron-forge/cli": { version: "7.11.2" },
+        "node_modules/@electron-forge/cli": { version: "1.2.3" },
       },
     };
-    expect(getInstalledElectronForgeVersion(lockDocument)).toBe("7.11.2");
+    expect(getInstalledElectronForgeVersion(lockDocument)).toBe("1.2.3");
 
-    for (const version of [undefined, "", "^7.11.2", "7.11", "01.2.3"]) {
+    for (const version of [undefined, "", "^1.2.3", "1.2", "01.2.3"]) {
       lockDocument.packages["node_modules/@electron-forge/cli"].version =
         version as string;
       expect(() => getInstalledElectronForgeVersion(lockDocument)).toThrow(
@@ -558,7 +558,7 @@ describe("release preflight", () => {
   it("passes the repository changelog through full preflight", async () => {
     await expect(runReleasePreflight()).resolves.toMatchObject({
       version: "0.2.0-beta.1",
-      electronForge: "7.11.2",
+      electronForge: "8.0.1",
       changelogLine: expect.any(Number),
     });
   });

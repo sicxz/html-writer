@@ -221,7 +221,7 @@ describe("build audit gate", () => {
     expect(result.unapproved).toEqual([]);
   });
 
-  it("keeps all four checked-in exceptions bound to the current lockfile graph", async () => {
+  it("keeps every checked-in exception bound to the current lockfile graph", async () => {
     const [schema, exceptionPolicy, lockfile] = await Promise.all(
       [
         "../config/build-audit-exceptions.schema.json",
@@ -239,7 +239,7 @@ describe("build audit gate", () => {
 
     expect(validate(exceptionPolicy)).toBe(true);
     expect(validate.errors).toBeNull();
-    expect(exceptionPolicy.exceptions).toHaveLength(4);
+    expect(exceptionPolicy.exceptions).toHaveLength(2);
     for (const exception of exceptionPolicy.exceptions) {
       const result = evaluateBuildAudit(
         auditExecution(
@@ -253,7 +253,7 @@ describe("build audit gate", () => {
           1,
         ),
         exceptionPolicy,
-        { today: "2026-09-13", lockfile },
+        { today: "2026-10-15", lockfile },
       );
 
       expect(result.unapproved).toEqual([]);

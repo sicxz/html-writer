@@ -23,12 +23,12 @@ function runtimeAsset(relativePath: string, contents: string) {
 
 const compilationAssets = [
   {
-    relativePath: "main/index.js",
+    relativePath: "main/index.cjs",
     sha256: "a".repeat(64),
     sizeBytes: 1,
   },
   {
-    relativePath: "main/index.js.map",
+    relativePath: "main/index.cjs.map",
     sha256: "b".repeat(64),
     sizeBytes: 2,
   },
@@ -42,7 +42,7 @@ const compilationAssets = [
 const allowedArchiveEntries = [
   "/.webpack",
   "/.webpack/main",
-  "/.webpack/main/index.js",
+  "/.webpack/main/index.cjs",
   "/.webpack/renderer/main_window/index.html",
   `/.webpack/main/html-writer-compilation-proof-${"a".repeat(64)}.json`,
   "/package.json",
@@ -97,7 +97,7 @@ describe("packaged ASAR compiler-proved runtime inventory", () => {
   });
 
   it.each([
-    "/.webpack/main/index.js.map",
+    "/.webpack/main/index.cjs.map",
     "/bootstrap.js.map",
     "/.webpack/main/rogue.cjs.map",
     "/.WEBPACK/main/rogue.MJS.MAP",
@@ -187,7 +187,7 @@ describe("packaged ASAR compiler-proof byte binding", () => {
         name: "html-writer",
         productName: "HTML Writer",
         version: "0.2.0-beta.1",
-        main: ".webpack/main",
+        main: ".webpack/main/index.cjs",
       })}\n`,
       "utf8",
     );
@@ -206,6 +206,6 @@ describe("packaged ASAR compiler-proof byte binding", () => {
         productName: "HTML Writer",
         version: "0.2.0-beta.1",
       }),
-    ).toThrow(/main.*\.webpack\/main/i);
+    ).toThrow(/main.*\.webpack\/main\/index\.cjs/i);
   });
 });

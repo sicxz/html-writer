@@ -172,7 +172,7 @@ Use the regular [issue chooser](https://github.com/sicxz/html-writer/issues/new/
 
 ## Build from source
 
-Install [Node.js](https://nodejs.org/) 22.12 or later and npm 10.9.8. Build on the operating system and CPU architecture you intend to test.
+Install [Node.js](https://nodejs.org/) 22.17 or later and npm 10.9.8. Build on the operating system and CPU architecture you intend to test.
 
 ~~~sh
 git clone https://github.com/sicxz/html-writer.git

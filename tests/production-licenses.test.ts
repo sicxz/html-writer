@@ -77,7 +77,8 @@ async function writeWebpackFixture({
   sourcesContent = sources.map(() => "export {};"),
   sourceFiles = {},
   includeMap = true,
-  javascript = "console.log('fixture');\n//# sourceMappingURL=index.js.map\n",
+  bundleFileName = "index.js",
+  javascript,
   mappings = "AAAA",
   lockPackages = {},
   manifestPackages = [],
@@ -86,11 +87,15 @@ async function writeWebpackFixture({
   sourcesContent?: string[];
   sourceFiles?: Record<string, string>;
   includeMap?: boolean;
+  bundleFileName?: string;
   javascript?: string;
   mappings?: string;
   lockPackages?: Record<string, Record<string, unknown>>;
   manifestPackages?: Array<Record<string, unknown>>;
 }) {
+  const javascriptContents =
+    javascript ??
+    `console.log('fixture');\n//# sourceMappingURL=${bundleFileName}.map\n`;
   const root = await mkdtemp(path.join(os.tmpdir(), "html-writer-webpack-license-"));
   temporaryDirectories.push(root);
   const bundleRoot = path.join(root, ".webpack", "x64");
@@ -108,27 +113,27 @@ async function writeWebpackFixture({
       packages: { "": { name: "fixture" }, ...lockPackages },
     })}\n`,
   );
-  await writeFile(path.join(mainRoot, "index.js"), javascript);
+  await writeFile(path.join(mainRoot, bundleFileName), javascriptContents);
   const compilationAssets = [
     {
-      relativePath: "index.js",
-      sha256: digest(Buffer.from(javascript, "utf8")),
-      sizeBytes: Buffer.byteLength(javascript),
+      relativePath: bundleFileName,
+      sha256: digest(Buffer.from(javascriptContents, "utf8")),
+      sizeBytes: Buffer.byteLength(javascriptContents),
     },
   ];
   if (includeMap) {
     const sourceMap = `${JSON.stringify({
         version: 3,
-        file: "index.js",
+        file: bundleFileName,
         sourceRoot: "",
         sources,
         sourcesContent,
         names: [],
         mappings,
       })}\n`;
-    await writeFile(path.join(mainRoot, "index.js.map"), sourceMap);
+    await writeFile(path.join(mainRoot, `${bundleFileName}.map`), sourceMap);
     compilationAssets.push({
-      relativePath: "index.js.map",
+      relativePath: `${bundleFileName}.map`,
       sha256: digest(Buffer.from(sourceMap, "utf8")),
       sizeBytes: Buffer.byteLength(sourceMap),
     });
@@ -443,6 +448,42 @@ describe("production dependency licenses", () => {
     await expect(verifyWebpackBundleLicenseCoverage(unknownSource)).rejects.toThrow(
       /unknown webpack source/i,
     );
+  });
+
+  it("audits CommonJS bundles and their adjacent source maps", async () => {
+    const lockPath = "node_modules/webpack";
+    const fixture = await writeWebpackFixture({
+      bundleFileName: "index.cjs",
+      sources: ["webpack://fixture/webpack/startup"],
+      lockPackages: {
+        [lockPath]: {
+          version: "5.109.0",
+          integrity: "sha512-webpack",
+          dev: true,
+          license: "MIT",
+        },
+      },
+      manifestPackages: [
+        {
+          ...minimalLicensePackage(
+            lockPath,
+            "webpack",
+            ["webpack-runtime"],
+            "sha512-webpack",
+          ),
+          version: "5.109.0",
+        },
+      ],
+    });
+
+    await expect(verifyWebpackBundleLicenseCoverage(fixture)).resolves.toMatchObject({
+      bundles: [
+        {
+          relativePath: "main/index.cjs",
+          sourceMap: "main/index.cjs.map",
+        },
+      ],
+    });
   });
 
   it("maps webpack bootstrap and startup code to the exact locked webpack notice", async () => {

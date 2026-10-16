@@ -80,6 +80,7 @@ const execFileAsync = promisify(execFile);
 const commit = "a".repeat(40);
 const repository = "sicxz/html-writer";
 const createdAt = "2026-09-12T18:30:00.000Z";
+const fixtureElectronForgeVersion = "1.2.3";
 const temporaryDirectories: string[] = [];
 
 async function temporaryDirectory() {
@@ -153,7 +154,7 @@ function nativeBuildProof(target: TargetSpecification) {
       schemaVersion: 1,
       assets: [
         {
-          relativePath: "main/index.js",
+          relativePath: "main/index.cjs",
           sha256: "a".repeat(64),
           sizeBytes: 1,
         },
@@ -208,7 +209,7 @@ async function createNativeInputs(
         runnerOs: target.platform === "darwin" ? "macOS" : "Windows",
         nodeVersion: "v22.23.1",
         electronVersion: "44.3.0",
-        electronForgeVersion: "7.11.2",
+        electronForgeVersion: fixtureElectronForgeVersion,
       },
       createdAt,
     });
@@ -510,7 +511,7 @@ describe("native release receipts", () => {
           runnerOs: "macOS",
           nodeVersion: "v22.23.1",
           electronVersion: "44.3.0",
-          electronForgeVersion: "7.11.2",
+          electronForgeVersion: fixtureElectronForgeVersion,
         },
         createdAt,
       }),
@@ -792,7 +793,8 @@ describe("release bundle", () => {
       {
         label: "Forge dependency range",
         mutate: (value: typeof nativeReceipt) => {
-          value.build.electronForgeVersion = "^7.11.2";
+          value.build.electronForgeVersion =
+            `^${fixtureElectronForgeVersion}`;
         },
       },
       {
@@ -1076,7 +1078,11 @@ describe("release bundle", () => {
       specVersion: "1.6",
       metadata: { component: { name: "html-writer", version: "0.2.0-beta.1" } },
     });
-    expect(first.components.length).toBeGreaterThan(800);
+    expect(first.components).toHaveLength(
+      Object.keys(
+        packageLock.packages as Record<string, unknown>,
+      ).filter(Boolean).length,
+    );
     expect(first.dependencies).toHaveLength(first.components.length + 1);
     expect(
       first.components.find(

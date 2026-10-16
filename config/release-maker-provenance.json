@@ -10,10 +10,10 @@
       "classification": "format-only",
       "implementation": {
         "className": "MakerDMG",
-        "integrity": "sha512-vh8/mnu3xyMbRcz3S0TV1rB7ZyGhMK60Yz2f2R+Zmj1EbAivLEq5UAvzHdB+kLttr0Dpjp2FIX4TcZ9neD4Y9g==",
+        "integrity": "sha512-/FtNihspOpY+SKzyUClCsSgc+W4BJdHttA+eZh7mMs6DFNjJzO8xgJwOjLuHi1oVahrpRsw8UVRejs1wrk7YBw==",
         "lockPath": "node_modules/@electron-forge/maker-dmg",
         "name": "@electron-forge/maker-dmg",
-        "version": "7.11.2"
+        "version": "8.0.1"
       },
       "reason": "The DMG maker wraps the already licensed application, project artwork, and an Applications link without adding an executable payload."
     },
@@ -26,10 +26,10 @@
       "classification": "format-only",
       "implementation": {
         "className": "MakerZIP",
-        "integrity": "sha512-FWnOm2MORX/nt8psnEtID3Vnt8Blby1NkzjU3KjXBPF9kave71C3lI8KbBbCeKKyTQ/S00i2FiglKdRWQ1WNTw==",
+        "integrity": "sha512-EyMyAMFRZTPKbe6K1HEAgnpAMC7OvR8tQ2iG/5Vd++iG2AVdFJ9usChfW72n172jk9CTfFc7L88IF8lXMYYvIQ==",
         "lockPath": "node_modules/@electron-forge/maker-zip",
         "name": "@electron-forge/maker-zip",
-        "version": "7.11.2"
+        "version": "8.0.1"
       },
       "reason": "The ZIP maker compresses the already licensed packaged application without adding an executable payload."
     }

@@ -183,12 +183,12 @@ describe("GitHub Actions policy", () => {
     ]);
     expect(orchestration).toContain('await import("@electron-forge/core")');
     expect(packageDocument.devDependencies["@electron-forge/core"]).toBe(
-      "^7.11.2",
+      "^8.0.1",
     );
     expect(lockDocument.packages[""].devDependencies["@electron-forge/core"])
-      .toBe("^7.11.2");
+      .toBe("^8.0.1");
     expect(lockDocument.packages["node_modules/@electron-forge/core"].version)
-      .toBe("7.11.2");
+      .toBe("8.0.1");
     expect(orchestration).toContain("await forgeApi[command]");
     expect(orchestration).toContain(
       "process.on(COMPILER_PROOF_MESSAGE_TYPE, proofListener)",

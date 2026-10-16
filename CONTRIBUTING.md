@@ -23,7 +23,7 @@ Only submit work that you have the right to contribute under those terms.
 
 ## Development setup
 
-You need Node.js 22.12 or newer and the npm version declared in `package.json`.
+You need Node.js 22.17 or newer and the npm version declared in `package.json`.
 Clone the repository and install exactly what the lockfile specifies:
 
 ```sh

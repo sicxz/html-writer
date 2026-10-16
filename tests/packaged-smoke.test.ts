@@ -1231,22 +1231,22 @@ describe("packaged application launch environment", () => {
 describe("compiler proof handoff", () => {
   it("keeps source maps as proof evidence but intentionally omits them from ASAR", () => {
     const compilationAssets = [
-      { relativePath: "main/index.js", sha256: "a".repeat(64), sizeBytes: 1 },
+      { relativePath: "main/index.cjs", sha256: "a".repeat(64), sizeBytes: 1 },
       {
-        relativePath: "main/index.js.map",
+        relativePath: "main/index.cjs.map",
         sha256: "b".repeat(64),
         sizeBytes: 2,
       },
     ];
     expect(
       assertPackagedWebpackArchiveAssets(
-        ["/.webpack/main/index.js"],
+        ["/.webpack/main/index.cjs"],
         compilationAssets,
       ),
     ).toEqual([compilationAssets[0]]);
     expect(() =>
       assertPackagedWebpackArchiveAssets(
-        ["/.webpack/main/index.js", "/.webpack/main/index.js.map"],
+        ["/.webpack/main/index.cjs", "/.webpack/main/index.cjs.map"],
         compilationAssets,
       ),
     ).toThrow(/must omit compiler source maps/i);
@@ -1263,7 +1263,7 @@ describe("compiler proof handoff", () => {
       schemaVersion: 1,
       assets: [
         {
-          relativePath: "main/index.js",
+          relativePath: "main/index.cjs",
           sha256: "a".repeat(64),
           sizeBytes: 42,
         },

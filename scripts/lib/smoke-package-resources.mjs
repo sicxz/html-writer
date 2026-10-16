@@ -324,8 +324,8 @@ export function assertPackagedPackageMetadata(
   );
   assert.equal(
     packagedMetadata.main,
-    ".webpack/main",
-    "The packaged metadata main must remain .webpack/main.",
+    ".webpack/main/index.cjs",
+    "The packaged metadata main must remain .webpack/main/index.cjs.",
   );
   assert(
     packagedBytes.equals(reviewedBytes),
@@ -345,11 +345,11 @@ export async function assertAsarContents(
     return !metadata.files;
   });
   for (const entry of [
-    "/.webpack/main/index.js",
-    "/.webpack/main/conversionWorker.js",
+    "/.webpack/main/index.cjs",
+    "/.webpack/main/conversionWorker.cjs",
     "/.webpack/renderer/main_window/index.html",
-    "/.webpack/renderer/main_window/preload.js",
-    "/.webpack/renderer/document_view/preload.js",
+    "/.webpack/renderer/main_window/preload.cjs",
+    "/.webpack/renderer/document_view/preload.cjs",
     "/package.json",
   ]) {
     assert(entries.has(entry), `The package is missing ${entry}.`);

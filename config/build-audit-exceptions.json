@@ -3,77 +3,46 @@
   "schemaVersion": 2,
   "exceptions": [
     {
-      "advisory": "GHSA-jmr9-qjv8-65gv",
-      "package": "extract-zip",
+      "advisory": "GHSA-vfj7-8cjw-p6xm",
+      "package": "braces",
       "dependencyPath": [
         {
-          "name": "@electron-forge/shared-types",
-          "version": "7.11.2",
-          "selector": "^7.11.2",
+          "name": "@electron-forge/plugin-webpack",
+          "version": "8.0.1",
+          "selector": "^8.0.1",
           "relationship": "devDependency"
         },
         {
-          "name": "@electron/packager",
-          "version": "18.4.4",
-          "selector": "^18.3.5",
+          "name": "webpack-dev-server",
+          "version": "5.2.6",
+          "selector": "^5.2.4",
           "relationship": "dependency"
         },
         {
-          "name": "extract-zip",
-          "version": "2.0.1",
-          "selector": "^2.0.0",
+          "name": "chokidar",
+          "version": "3.6.0",
+          "selector": "^3.6.0",
+          "relationship": "dependency"
+        },
+        {
+          "name": "braces",
+          "version": "3.0.3",
+          "selector": "~3.0.2",
           "relationship": "dependency"
         }
       ],
-      "lockfileNode": "node_modules/extract-zip",
+      "lockfileNode": "node_modules/braces",
       "lockfileFlags": {
         "dev": true,
         "optional": false,
         "devOptional": false,
         "peer": false
       },
-      "lockfileGraphSha256": "1e4ce9f8c51506158c4449f33a5a624e7ceca8bc66cba002b55d1dcf3661dd93",
-      "reachability": "Used only while packaging a pinned Electron distribution; HTML Writer never passes user archives to this dependency.",
-      "compensatingControl": "The Electron version and npm graph are locked, Electron downloads are checksum-verified, and every native package is inspected and behavior-smoked before release.",
+      "lockfileGraphSha256": "5b372768ed69b716f3fce4c07c59b09bb4abac1d0dee88018b0e47a44ba352c6",
+      "reachability": "braces is present only in the development-only Webpack dev-server graph. HTML Writer supplies no user-controlled glob or brace patterns: Forge watches a fixed generated renderer directory, watchFiles is empty, and no proxy context is configured.",
+      "compensatingControl": "The dependency graph is lockfile-bound, CI and release installs disable lifecycle scripts, and every native release is built from reviewed source, inspected, and behavior-smoked before publication.",
       "owner": "Travis Masingale",
-      "upstream": "https://github.com/electron/node-extract-zip/issues/123",
-      "expiresOn": "2026-12-31"
-    },
-    {
-      "advisory": "GHSA-7pqw-9j4j-h8q3",
-      "package": "extract-zip",
-      "dependencyPath": [
-        {
-          "name": "@electron-forge/shared-types",
-          "version": "7.11.2",
-          "selector": "^7.11.2",
-          "relationship": "devDependency"
-        },
-        {
-          "name": "@electron/packager",
-          "version": "18.4.4",
-          "selector": "^18.3.5",
-          "relationship": "dependency"
-        },
-        {
-          "name": "extract-zip",
-          "version": "2.0.1",
-          "selector": "^2.0.0",
-          "relationship": "dependency"
-        }
-      ],
-      "lockfileNode": "node_modules/extract-zip",
-      "lockfileFlags": {
-        "dev": true,
-        "optional": false,
-        "devOptional": false,
-        "peer": false
-      },
-      "lockfileGraphSha256": "1e4ce9f8c51506158c4449f33a5a624e7ceca8bc66cba002b55d1dcf3661dd93",
-      "reachability": "Used only while packaging a pinned Electron distribution; HTML Writer never passes user archives to this dependency.",
-      "compensatingControl": "The Electron version and npm graph are locked, Electron downloads are checksum-verified, and every native package is inspected and behavior-smoked before release.",
-      "owner": "Travis Masingale",
-      "upstream": "https://github.com/electron/node-extract-zip/issues/123",
+      "upstream": "https://github.com/micromatch/braces/issues/70",
       "expiresOn": "2026-12-31"
     },
     {
@@ -82,8 +51,8 @@
       "dependencyPath": [
         {
           "name": "@electron-forge/maker-dmg",
-          "version": "7.11.2",
-          "selector": "^7.11.2",
+          "version": "8.0.1",
+          "selector": "^8.0.1",
           "relationship": "devDependency"
         },
         {
@@ -112,50 +81,7 @@
         "devOptional": false,
         "peer": false
       },
-      "lockfileGraphSha256": "84fbfb365856b53ce8e7980fa521e6d3e5f6e040c223e4770fbee14a43457516",
-      "reachability": "The DMG maker reads only reviewed, checked-in PNG and ICNS brand assets; it does not inspect user-selected files.",
-      "compensatingControl": "Brand assets are integrity-checked before packaging, DMG generation runs on an ephemeral native runner, and final artifacts are inspected before publication.",
-      "owner": "Travis Masingale",
-      "upstream": "https://github.com/image-size/image-size/issues",
-      "expiresOn": "2026-12-31"
-    },
-    {
-      "advisory": "GHSA-5p2g-fcmc-qvqq",
-      "package": "image-size",
-      "dependencyPath": [
-        {
-          "name": "@electron-forge/maker-dmg",
-          "version": "7.11.2",
-          "selector": "^7.11.2",
-          "relationship": "devDependency"
-        },
-        {
-          "name": "electron-installer-dmg",
-          "version": "5.0.1",
-          "selector": "^5.0.1",
-          "relationship": "optionalDependency"
-        },
-        {
-          "name": "appdmg",
-          "version": "0.6.6",
-          "selector": "^0.6.4",
-          "relationship": "optionalDependency"
-        },
-        {
-          "name": "image-size",
-          "version": "0.7.5",
-          "selector": "^0.7.4",
-          "relationship": "dependency"
-        }
-      ],
-      "lockfileNode": "node_modules/image-size",
-      "lockfileFlags": {
-        "dev": true,
-        "optional": true,
-        "devOptional": false,
-        "peer": false
-      },
-      "lockfileGraphSha256": "84fbfb365856b53ce8e7980fa521e6d3e5f6e040c223e4770fbee14a43457516",
+      "lockfileGraphSha256": "5c8fe59e791a11095b2e5a7ae76f805a0bbf80e21a55cde072cb0c8c31c71c37",
       "reachability": "The DMG maker reads only reviewed, checked-in PNG and ICNS brand assets; it does not inspect user-selected files.",
       "compensatingControl": "Brand assets are integrity-checked before packaging, DMG generation runs on an ephemeral native runner, and final artifacts are inspected before publication.",
       "owner": "Travis Masingale",

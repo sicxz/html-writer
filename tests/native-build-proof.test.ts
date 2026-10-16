@@ -251,7 +251,7 @@ describe("external compiler/native proof carrier", () => {
       schemaVersion: 1,
       assets: [
         {
-          relativePath: "main/index.js",
+          relativePath: "main/index.cjs",
           sizeBytes: 2,
           sha256: "a".repeat(64),
         },
