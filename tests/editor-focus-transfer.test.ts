@@ -64,6 +64,13 @@ const { app, BrowserWindow, WebContentsView, ipcMain, protocol } = require("elec
 const path = require("node:path");
 const preload = path.join(${JSON.stringify(harnessDirectory)}, "editor-preload.js");
 const pause = (milliseconds = 50) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+const waitFor = async (predicate, description, timeoutMilliseconds = 2000) => {
+  const deadline = Date.now() + timeoutMilliseconds;
+  while (!predicate()) {
+    if (Date.now() >= deadline) throw new Error("Timed out waiting for " + description);
+    await pause(10);
+  }
+};
 protocol.registerSchemesAsPrivileged([{
   scheme: "html-writer",
   privileges: { standard: true, secure: true, supportFetchAPI: true },
@@ -84,6 +91,9 @@ app.whenReady().then(async () => {
   documentView.setBounds({ x: 0, y: 0, width: 640, height: 480 });
   shell.contentView.addChildView(documentView);
   const transfers = [];
+  let shellFocusEvents = 0;
+  let shellFocusBaseline = 0;
+  shell.webContents.on("focus", () => { shellFocusEvents += 1; });
   let ready;
   const readyPromise = new Promise((resolve) => { ready = resolve; });
   ipcMain.on("editor:ready", (event) => {
@@ -92,6 +102,10 @@ app.whenReady().then(async () => {
   ipcMain.on("editor:focus-boundary", async (event, direction) => {
     if (event.sender.id !== documentView.webContents.id) return;
     shell.webContents.focus();
+    await waitFor(
+      () => shellFocusEvents > shellFocusBaseline,
+      "the shell WebContents focus event",
+    );
     const target = direction === "backward" ? "entry" : "exit";
     await shell.webContents.executeJavaScript(
       'document.getElementById(' + JSON.stringify(target) + ').focus()',
@@ -99,7 +113,7 @@ app.whenReady().then(async () => {
     );
     transfers.push({
       direction,
-      shellFocused: shell.webContents.isFocused(),
+      shellFocusEventDelta: shellFocusEvents - shellFocusBaseline,
       documentFocused: documentView.webContents.isFocused(),
       active: await shell.webContents.executeJavaScript('document.activeElement.id', true),
     });
@@ -111,13 +125,17 @@ app.whenReady().then(async () => {
   shell.focus();
 
   const sendTab = async (shift = false) => {
-    shell.focus();
+    const transferCount = transfers.length;
     documentView.webContents.focus();
     await pause();
+    shellFocusBaseline = shellFocusEvents;
     const modifiers = shift ? ["shift"] : [];
     documentView.webContents.sendInputEvent({ type: "rawKeyDown", keyCode: "Tab", modifiers });
     documentView.webContents.sendInputEvent({ type: "keyUp", keyCode: "Tab", modifiers });
-    await pause(100);
+    await waitFor(
+      () => transfers.length === transferCount + 1,
+      "the focus-boundary transfer",
+    );
   };
 
   documentView.webContents.send("editor:set-mode", "preview");
@@ -212,9 +230,9 @@ describe("document and shell focus transfer", () => {
     });
 
     expect(result).toEqual([
-      { direction: "forward", shellFocused: true, documentFocused: false, active: "exit" },
-      { direction: "forward", shellFocused: true, documentFocused: false, active: "exit" },
-      { direction: "backward", shellFocused: true, documentFocused: false, active: "entry" },
+      { direction: "forward", shellFocusEventDelta: 1, documentFocused: false, active: "exit" },
+      { direction: "forward", shellFocusEventDelta: 1, documentFocused: false, active: "exit" },
+      { direction: "backward", shellFocusEventDelta: 1, documentFocused: false, active: "entry" },
     ]);
   }, 20_000);
 });
