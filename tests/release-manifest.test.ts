@@ -327,6 +327,58 @@ describe("release artifact finalizer", () => {
     expect((await stat(archive)).size).toBeGreaterThan(localPayload.length);
   });
 
+  it("accepts Windows-maker separators only after applying ZIP-slip checks", async () => {
+    const root = await makeTemporaryDirectory();
+    const validArchive = path.join(root, "windows-separators.zip");
+    const validEntries = [
+      "locales\\",
+      "locales\\af.pak",
+      "resources\\app.asar",
+    ];
+    await writeFile(
+      validArchive,
+      createStoredZip(validEntries.map((centralName) => ({ centralName }))),
+    );
+
+    await expect(
+      verifyReleaseZip(validArchive, { platform: "win32" }),
+    ).resolves.toEqual(validEntries);
+
+    const collisionArchive = path.join(root, "windows-separator-collision.zip");
+    await writeFile(
+      collisionArchive,
+      createStoredZip([
+        { centralName: "resources/app.asar" },
+        { centralName: "resources\\app.asar" },
+      ]),
+    );
+    await expect(
+      verifyReleaseZip(collisionArchive, { platform: "win32" }),
+    ).rejects.toThrow(/duplicate archive entry/i);
+
+    for (const [index, centralName] of [
+      "..\\outside.txt",
+      "safe\\..\\outside.txt",
+      "C:\\Windows\\System32\\file",
+      "C:relative.txt",
+      "\\\\server\\share\\file",
+      "\\rooted.txt",
+      "safe\\\\repeated.txt",
+      ".\\dot.txt",
+      "safe\\.\\dot.txt",
+      "safe/dir\\mixed.txt",
+      "safe\\bad\0name.txt",
+      "safe\\CON.txt",
+      "safe\\file.txt:stream",
+    ].entries()) {
+      const archive = path.join(root, `unsafe-windows-separator-${index}.zip`);
+      await writeFile(archive, createStoredZip([{ centralName }]));
+      await expect(
+        verifyReleaseZip(archive, { platform: "win32" }),
+      ).rejects.toThrow(/unsafe/i);
+    }
+  });
+
   it("rejects duplicate ZIP central-directory entry names", async () => {
     const root = await makeTemporaryDirectory();
     const archive = path.join(root, "duplicate-entry.zip");

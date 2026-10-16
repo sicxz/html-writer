@@ -390,6 +390,16 @@ function normalizeWindowsArchiveEntryPath(entryPath) {
     .join("/");
 }
 
+function normalizeArchiveEntrySeparators(entry, platform) {
+  if (platform !== "win32" || !entry.includes("\\")) {
+    return entry;
+  }
+  if (entry.includes("/")) {
+    throw new Error(`Release ZIP contains an unsafe Windows ZIP path: ${entry}`);
+  }
+  return entry.replaceAll("\\", "/");
+}
+
 export async function verifyReleaseZip(zipPath, target = {}) {
   const { centralDirectory, centralDirectoryOffset, entryCount } =
     await readZipCentralDirectory(zipPath);
@@ -400,7 +410,13 @@ export async function verifyReleaseZip(zipPath, target = {}) {
   const entries = records.map(({ name }) => name);
   const seenEntries = new Set();
   for (const entry of entries) {
-    const entryPath = entry.endsWith("/") ? entry.slice(0, -1) : entry;
+    const portableEntry = normalizeArchiveEntrySeparators(
+      entry,
+      target.platform,
+    );
+    const entryPath = portableEntry.endsWith("/")
+      ? portableEntry.slice(0, -1)
+      : portableEntry;
     if (!isSafeRelativePath(entryPath)) {
       throw new Error(`Release ZIP contains an unsafe ZIP path: ${entry}`);
     }
