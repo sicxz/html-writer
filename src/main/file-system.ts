@@ -1,7 +1,6 @@
-import { constants } from "node:fs";
 import {
   chmod,
-  copyFile,
+  link,
   lstat,
   mkdir,
   open,
@@ -214,17 +213,198 @@ async function safeBackupDirectory(
   return directory;
 }
 
-async function createBackup(
+interface FileObjectIdentity {
+  dev: number | bigint;
+  ino: number | bigint;
+}
+
+function fileObjectIdentity(metadata: Awaited<ReturnType<typeof stat>>): FileObjectIdentity {
+  return {
+    dev: metadata.dev,
+    ino: metadata.ino,
+  };
+}
+
+function fileObjectsMatch(
+  left: FileObjectIdentity,
+  right: FileObjectIdentity,
+): boolean {
+  return left.dev === right.dev && left.ino === right.ino;
+}
+
+function metadataMatchesExpectedObject(
+  metadata: Awaited<ReturnType<typeof lstat>>,
+  expectedRevision: FileRevision,
+  expectedIdentity: FileObjectIdentity,
+): boolean {
+  return (
+    metadata.isFile() &&
+    metadata.mtimeMs === expectedRevision.mtimeMs &&
+    metadata.size === expectedRevision.size &&
+    fileObjectsMatch(fileObjectIdentity(metadata), expectedIdentity)
+  );
+}
+
+async function createRecoveryBackup(
   workspaceRoot: string,
   filePath: string,
   mode: number,
-): Promise<string> {
+): Promise<RecoveryBackup> {
   const directory = await safeBackupDirectory(workspaceRoot, filePath, true);
   const extension = path.extname(filePath) || ".html";
   const backupPath = path.join(directory, `${backupTimestamp()}${extension}`);
-  await copyFile(filePath, backupPath, constants.COPYFILE_EXCL);
-  await chmod(backupPath, mode);
-  return backupPath;
+  let kind: RecoveryBackup["kind"] = "hard-link";
+  try {
+    // Keep another name for the exact file object that will be displaced by
+    // the atomic rename. Unlike a byte copy, this also retains writes from an
+    // external process that already has the old object open when publication
+    // occurs.
+    try {
+      await link(filePath, backupPath);
+    } catch (error) {
+      if (!supportsRecoveryCopyFallback(error)) {
+        throw error;
+      }
+      await copyRecoveryBackup(filePath, backupPath, mode);
+      kind = "copy";
+    }
+    await syncDirectory(directory);
+  } catch (error) {
+    throw new Error(
+      "HTML Writer could not create a recoverable pre-save backup on this filesystem. The document was not replaced.",
+      { cause: error },
+    );
+  }
+  return { path: backupPath, kind };
+}
+
+const RECOVERY_COPY_LINK_ERRORS = new Set([
+  "EACCES",
+  "ENOSYS",
+  "ENOTSUP",
+  "EOPNOTSUPP",
+  "EPERM",
+  "EXDEV",
+]);
+
+function supportsRecoveryCopyFallback(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null | undefined)?.code;
+  return typeof code === "string" && RECOVERY_COPY_LINK_ERRORS.has(code);
+}
+
+async function copyRecoveryBackup(
+  filePath: string,
+  backupPath: string,
+  mode: number,
+): Promise<void> {
+  let backupHandle;
+  let created = false;
+  try {
+    // Reserve the final path exclusively before copying. This retains the
+    // hard-link path's no-overwrite guarantee even on filesystems that do not
+    // support links.
+    backupHandle = await open(backupPath, "wx", mode);
+    created = true;
+    await backupHandle.writeFile(await readFile(filePath));
+    await backupHandle.sync();
+    await backupHandle.close();
+    backupHandle = undefined;
+  } catch (error) {
+    await backupHandle?.close().catch(() => undefined);
+    if (created) {
+      await unlink(backupPath).catch(() => undefined);
+    }
+    throw error;
+  }
+}
+
+interface RecoveryBackup {
+  path: string;
+  kind: "hard-link" | "copy";
+}
+
+function copiedBackupObjectMatches(
+  metadata: Awaited<ReturnType<typeof lstat>>,
+  revision: FileRevision,
+  identity: FileObjectIdentity,
+): boolean {
+  return (
+    metadata.isFile() &&
+    metadata.mtimeMs === revision.mtimeMs &&
+    metadata.size === revision.size &&
+    fileObjectsMatch(fileObjectIdentity(metadata), identity)
+  );
+}
+
+async function assertPublicationObject(
+  filePath: string,
+  backup: RecoveryBackup,
+  expectedRevision: FileRevision,
+  expectedIdentity: FileObjectIdentity,
+): Promise<void> {
+  const [publicationBefore, backupBefore] = await Promise.all([
+    lstat(filePath),
+    lstat(backup.path),
+  ]);
+  const backupBeforeMatches =
+    backup.kind === "hard-link"
+      ? metadataMatchesExpectedObject(
+          backupBefore,
+          expectedRevision,
+          expectedIdentity,
+        )
+      : backupBefore.isFile() && backupBefore.size === expectedRevision.size;
+
+  if (
+    !metadataMatchesExpectedObject(
+      publicationBefore,
+      expectedRevision,
+      expectedIdentity,
+    ) ||
+    !backupBeforeMatches
+  ) {
+    throw new FileConflictError(
+      "The file changed outside HTML Writer while the save was being prepared.",
+    );
+  }
+
+  const backupIdentity = fileObjectIdentity(backupBefore);
+  const [publicationRevision, backupRevision] = await Promise.all([
+    fileRevision(filePath),
+    backup.kind === "copy" ? fileRevision(backup.path) : Promise.resolve(undefined),
+  ]);
+  const [publicationAfter, backupAfter] = await Promise.all([
+    lstat(filePath),
+    lstat(backup.path),
+  ]);
+  const backupAfterMatches =
+    backup.kind === "hard-link"
+      ? metadataMatchesExpectedObject(
+          backupAfter,
+          expectedRevision,
+          expectedIdentity,
+        )
+      : backupRevision !== undefined &&
+        backupRevision.hash === expectedRevision.hash &&
+        backupRevision.size === expectedRevision.size &&
+        copiedBackupObjectMatches(
+          backupAfter,
+          backupRevision,
+          backupIdentity,
+        );
+  if (
+    !revisionsMatch(publicationRevision, expectedRevision) ||
+    !metadataMatchesExpectedObject(
+      publicationAfter,
+      expectedRevision,
+      expectedIdentity,
+    ) ||
+    !backupAfterMatches
+  ) {
+    throw new FileConflictError(
+      "The file changed outside HTML Writer while the save was being prepared.",
+    );
+  }
 }
 
 async function pruneBackups(
@@ -274,16 +454,28 @@ export async function saveWithBackup({
 
   const metadata = await stat(containedPath);
   const mode = metadata.mode & 0o777;
+  const currentIdentity = fileObjectIdentity(metadata);
   const temporaryPath = await stageAtomicFile(containedPath, data, mode);
   try {
-    await createBackup(workspaceRealRoot, containedPath, mode);
     await beforePublish?.();
-    const publicationRevision = await fileRevision(containedPath);
-    if (!revisionsMatch(publicationRevision, currentRevision)) {
-      throw new FileConflictError(
-        "The file changed outside HTML Writer while the save was being prepared.",
-      );
-    }
+    const backup = await createRecoveryBackup(
+      workspaceRealRoot,
+      containedPath,
+      mode,
+    );
+    await assertPublicationObject(
+      containedPath,
+      backup,
+      currentRevision,
+      currentIdentity,
+    );
+    // This is the last portable compare before the single atomic rename. A
+    // hard-link backup keeps the verified file object reachable if a process
+    // with an existing handle writes late; the fallback keeps the exact
+    // verified pre-save bytes. Node does not expose a portable conditional
+    // rename or a lock respected by uncooperative external tools, so a separate
+    // pathname swap in the final syscall window cannot be made impossible
+    // here; it will be ordered on one side of the atomic rename.
     await publishStagedFile(temporaryPath, containedPath);
   } catch (error) {
     await unlink(temporaryPath).catch(() => undefined);

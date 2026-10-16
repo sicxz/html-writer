@@ -14,7 +14,7 @@ const mainConfig: Configuration = {
     extensions: ['.js', '.ts', '.json'],
   },
   output: {
-    filename: '[name].js',
+    filename: '[name].cjs',
   },
   devtool: 'source-map',
 };

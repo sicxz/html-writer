@@ -1124,7 +1124,7 @@ function metadataYaml(metadata: PortableMetadata): string {
   return lines.join("\n");
 }
 
-function stringifyMarkdown(root: MdNode): string {
+export function stringifyMarkdown(root: MdNode): string {
   const processor = unified()
     .use(remarkFrontmatter, ["yaml"])
     .use(remarkGfm)

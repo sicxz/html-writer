@@ -20,14 +20,24 @@
   --line-strong: rgb(0 0 0 / 20%);
   --shadow-soft: 0 1px 2px rgb(0 0 0 / 7%);
   --shadow-card: 0 18px 55px rgb(0 0 0 / 12%);
-  --accent: #0a84ff;
-  --accent-hover: #0077ed;
-  --accent-pressed: #006edb;
+  --accent: #0068c9;
+  --accent-hover: #005fb8;
+  --accent-pressed: #004c96;
   --accent-soft: rgb(10 132 255 / 14%);
-  --focus: rgb(10 132 255 / 42%);
-  --success: #248a3d;
+  --focus: #0068c9;
+  --primary-start: #0068c9;
+  --primary-end: #0057aa;
+  --primary-hover-start: #005fb8;
+  --primary-hover-end: #004c96;
+  --primary-active: #00478c;
+  --primary-text: #ffffff;
+  --placeholder: #68686d;
+  --info-label: #005fae;
+  --success: #197a32;
   --warning: #9a5b00;
+  --warning-surface: #fff7e0;
   --danger: #d70015;
+  --danger-surface: #fff1f2;
   --header-height: 56px;
   --toolbar-height: 40px;
   --status-height: 28px;
@@ -70,6 +80,11 @@ select {
 button {
   color: inherit;
   user-select: none;
+}
+
+input::placeholder {
+  color: var(--placeholder);
+  opacity: 1;
 }
 
 button:focus-visible,
@@ -119,6 +134,15 @@ svg {
 
 .traffic-light-space {
   width: 72px;
+}
+
+body[data-platform="windows"] .app-header {
+  grid-template-columns: 126px minmax(150px, 1fr) auto;
+  padding-left: 10px;
+}
+
+body[data-platform="windows"] .traffic-light-space {
+  display: none;
 }
 
 .wordmark {
@@ -223,18 +247,28 @@ svg {
 
 .button-primary,
 .button-save.is-emphasized {
-  border-color: var(--accent-hover);
-  background: linear-gradient(#168cff, var(--accent-hover));
+  border-color: var(--primary-end);
+  background: linear-gradient(var(--primary-start), var(--primary-end));
   box-shadow:
     0 1px 2px rgb(0 86 179 / 24%),
     0 1px 0 rgb(255 255 255 / 24%) inset;
-  color: #fff;
+  color: var(--primary-text);
 }
 
 .button-primary:hover:not(:disabled),
 .button-save.is-emphasized:hover:not(:disabled) {
-  border-color: var(--accent-pressed);
-  background: linear-gradient(#0f83f4, var(--accent-pressed));
+  border-color: var(--primary-hover-end);
+  background: linear-gradient(
+    var(--primary-hover-start),
+    var(--primary-hover-end)
+  );
+}
+
+.button-primary:active:not(:disabled),
+.button-save.is-emphasized:active:not(:disabled) {
+  border-color: var(--primary-active);
+  background: var(--primary-active);
+  box-shadow: none;
 }
 
 .button-quiet {
@@ -342,6 +376,10 @@ svg {
     0 1px 3px rgb(0 0 0 / 15%),
     0 0 0 0.5px var(--line-soft);
   color: var(--ink);
+}
+
+.segmented-control[aria-busy="true"] button {
+  cursor: progress;
 }
 
 .mode-helper {
@@ -621,7 +659,7 @@ body[data-document="none"] #save-button {
   display: grid;
   min-width: 0;
   min-height: 0;
-  grid-template-rows: auto auto minmax(0, 1fr) var(--status-height);
+  grid-template-rows: auto auto auto auto minmax(0, 1fr) var(--status-height);
   background: var(--canvas);
 }
 
@@ -638,9 +676,122 @@ body[data-document="none"] #save-button {
   background: rgb(249 249 251 / 98%);
 }
 
-.find-panel {
+.workspace-warning-banner {
   display: grid;
   grid-row: 2;
+  max-height: 124px;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 10px 16px;
+  padding: 9px 12px;
+  overflow: auto;
+  border-bottom: 1px solid var(--warning);
+  background: var(--warning-surface);
+  color: var(--ink);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.workspace-warning-heading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--warning);
+  white-space: nowrap;
+}
+
+.workspace-warning-heading svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.6;
+}
+
+.workspace-warning-heading strong {
+  font-size: 11px;
+  font-weight: 700;
+}
+
+#workspace-warning-count {
+  color: var(--ink-secondary);
+  font-size: 10px;
+  font-weight: 550;
+}
+
+#workspace-warning-list {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#workspace-warning-list li {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) minmax(72px, auto);
+  align-items: baseline;
+  gap: 10px;
+}
+
+#workspace-warning-list code {
+  max-width: 240px;
+  overflow: hidden;
+  color: var(--ink-secondary);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.document-conflict-banner {
+  display: flex;
+  grid-row: 3;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--danger);
+  background: var(--danger-surface);
+  color: var(--ink);
+}
+
+.document-conflict-copy {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.document-conflict-copy strong {
+  color: var(--danger);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.document-conflict-copy span {
+  color: var(--ink-secondary);
+}
+
+.document-conflict-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.find-panel {
+  display: grid;
+  grid-row: 4;
   gap: 6px;
   padding: 7px 10px;
   border-bottom: 1px solid var(--line);
@@ -678,8 +829,8 @@ body[data-document="none"] #save-button {
 }
 
 .find-field:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  border-color: var(--focus);
+  box-shadow: 0 0 0 2px var(--focus);
 }
 
 .find-field svg,
@@ -711,7 +862,7 @@ body[data-document="none"] #save-button {
 }
 
 .find-field input::placeholder {
-  color: var(--ink-tertiary);
+  color: var(--placeholder);
 }
 
 .replace-field-label {
@@ -853,7 +1004,7 @@ body[data-document="none"] #save-button {
 .editor-and-desk {
   position: relative;
   display: flex;
-  grid-row: 3;
+  grid-row: 5;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -1247,7 +1398,7 @@ body[data-document="none"] #save-button {
 }
 
 .finding-severity[data-severity="info"] {
-  color: var(--accent);
+  color: var(--info-label);
 }
 
 .finding-severity[data-severity="warning"] {
@@ -1332,14 +1483,14 @@ body[data-document="none"] #save-button {
 
 .status-bar {
   display: grid;
-  grid-row: 4;
+  grid-row: 6;
   min-width: 0;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 16px;
   padding: 0 11px;
   border-top: 1px solid var(--line-soft);
-  background: rgb(248 248 250 / 98%);
+  background: var(--chrome);
   color: var(--ink-secondary);
   font-size: 10px;
 }
@@ -1484,6 +1635,14 @@ body[data-document="none"] #save-button {
     grid-column: 3;
   }
 
+  body[data-platform="windows"] .app-header {
+    grid-template-columns: 126px minmax(0, 1fr);
+  }
+
+  body[data-platform="windows"] .header-actions {
+    grid-column: 2;
+  }
+
   .conversion-desk {
     position: absolute;
     z-index: 10;
@@ -1518,12 +1677,31 @@ body[data-document="none"] #save-button {
     grid-template-columns: 72px 28px minmax(0, 1fr);
   }
 
+  body[data-platform="windows"] .app-header {
+    grid-template-columns: 28px minmax(0, 1fr);
+  }
+
   .header-actions {
     gap: 5px;
   }
 
   .mode-helper {
     width: 86px;
+  }
+
+  .workspace-warning-banner {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .document-conflict-banner {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .document-conflict-actions {
+    justify-content: flex-start;
   }
 
   .empty-state {
@@ -1565,15 +1743,23 @@ body[data-document="none"] #save-button {
     --surface-muted: #2c2c2e;
     --surface-hover: #3a3a3c;
     --surface-pressed: #48484a;
+    --accent: #64b5ff;
+    --accent-hover: #8ac7ff;
+    --accent-pressed: #a8d5ff;
     --line: rgb(255 255 255 / 14%);
     --line-soft: rgb(255 255 255 / 9%);
     --line-strong: rgb(255 255 255 / 22%);
     --shadow-soft: 0 1px 2px rgb(0 0 0 / 30%);
     --shadow-card: 0 20px 60px rgb(0 0 0 / 38%);
     --accent-soft: rgb(10 132 255 / 22%);
+    --focus: #70bdff;
+    --placeholder: #b2b2b7;
+    --info-label: #64b5ff;
     --success: #30d158;
     --warning: #ffd60a;
+    --warning-surface: #342d19;
     --danger: #ff453a;
+    --danger-surface: #3a1d20;
   }
 
   .app-header,
@@ -1609,8 +1795,21 @@ body[data-document="none"] #save-button {
 
   .button-primary,
   .button-save.is-emphasized {
-    background: linear-gradient(#168cff, var(--accent-hover));
-    color: #fff;
+    background: linear-gradient(var(--primary-start), var(--primary-end));
+    color: var(--primary-text);
+  }
+
+  .button-primary:hover:not(:disabled),
+  .button-save.is-emphasized:hover:not(:disabled) {
+    background: linear-gradient(
+      var(--primary-hover-start),
+      var(--primary-hover-end)
+    );
+  }
+
+  .button-primary:active:not(:disabled),
+  .button-save.is-emphasized:active:not(:disabled) {
+    background: var(--primary-active);
   }
 
   .document-button,

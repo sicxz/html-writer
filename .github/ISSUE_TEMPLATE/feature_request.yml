@@ -1,0 +1,46 @@
+name: Feature request
+description: Propose a focused improvement to HTML Writer.
+title: "Feature: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Explain the editing problem first. HTML Writer protects source fidelity and treats opened documents as untrusted, so proposals must preserve those boundaries.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and did not find this request.
+          required: true
+        - label: This request contains no private document content or credentials.
+          required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Editing problem
+      description: What task is difficult today, and who encounters it?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Desired outcome
+      description: Describe observable behavior rather than an implementation.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Synthetic example
+      description: Show a small invented input and expected result if useful.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: How do you handle this today?
+  - type: textarea
+    id: safety
+    attributes:
+      label: Safety and source-preservation considerations
+      description: Note any effect on scripts, paths, IPC, source bytes, backups, or conversion confirmation.

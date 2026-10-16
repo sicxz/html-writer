@@ -4,7 +4,9 @@ import type {
   ConversionOutcome,
   ConversionPreview,
   DestinationChoice,
+  DiscardAndReloadOutcome,
   DocumentOpenResult,
+  EditorFocusBoundary,
   HtmlWriterApi,
   MarkdownImportChoice,
   PdfOutcome,
@@ -14,6 +16,7 @@ import type {
   TemplateManifest,
   WorkspaceSnapshot,
 } from "./shared/contracts";
+import { desktopPlatformFromNode } from "./shared/desktop-platform";
 
 const INVOKE_CHANNELS = {
   getRecentWorkspaces: "workspace:get-recent",
@@ -24,6 +27,7 @@ const INVOKE_CHANNELS = {
   openDocument: "document:open",
   saveDocument: "document:save",
   saveDocumentAs: "document:save-as",
+  discardAndReloadDocument: "document:discard-and-reload",
   exportPdf: "document:export-pdf",
   setDocumentMode: "document:set-mode",
   focusEditor: "editor:focus",
@@ -47,9 +51,11 @@ const SEND_CHANNELS = {
 
 const EVENT_CHANNELS = {
   workspaceChanged: "workspace:changed",
+  documentOpened: "document:opened",
   documentStateChanged: "document:state-changed",
   editorSelectionChanged: "editor:selection-changed",
   editorFindChanged: "editor:find-changed",
+  editorFocusBoundary: "editor:focus-boundary",
   editorShortcut: "editor:shortcut",
   conversionProgress: "conversion:progress",
 } as const;
@@ -61,6 +67,9 @@ type EventChannel = (typeof EVENT_CHANNELS)[keyof typeof EVENT_CHANNELS];
 type WorkspaceChangedPayload = Parameters<
   Parameters<HtmlWriterApi["onWorkspaceChanged"]>[0]
 >[0];
+type DocumentOpenedPayload = Parameters<
+  Parameters<HtmlWriterApi["onDocumentOpened"]>[0]
+>[0];
 type DocumentStateChangedPayload = Parameters<
   Parameters<HtmlWriterApi["onDocumentStateChanged"]>[0]
 >[0];
@@ -70,6 +79,7 @@ type EditorSelectionChangedPayload = Parameters<
 type EditorFindChangedPayload = Parameters<
   Parameters<HtmlWriterApi["onEditorFindChanged"]>[0]
 >[0];
+type EditorFocusBoundaryPayload = EditorFocusBoundary;
 type EditorShortcutPayload = Parameters<
   Parameters<HtmlWriterApi["onEditorShortcut"]>[0]
 >[0];
@@ -100,6 +110,7 @@ function subscribe<TPayload>(
 }
 
 const htmlWriterApi: HtmlWriterApi = {
+  platform: desktopPlatformFromNode(process.platform),
   getRecentWorkspaces: () =>
     invoke<RecentWorkspace[]>(INVOKE_CHANNELS.getRecentWorkspaces),
   chooseHtmlFile: () =>
@@ -114,6 +125,8 @@ const htmlWriterApi: HtmlWriterApi = {
     invoke<DocumentOpenResult | null>(INVOKE_CHANNELS.openDocument, documentId),
   saveDocument: () => invoke<SaveOutcome>(INVOKE_CHANNELS.saveDocument),
   saveDocumentAs: () => invoke<SaveOutcome>(INVOKE_CHANNELS.saveDocumentAs),
+  discardAndReloadDocument: () =>
+    invoke<DiscardAndReloadOutcome>(INVOKE_CHANNELS.discardAndReloadDocument),
   exportPdf: () => invoke<PdfOutcome>(INVOKE_CHANNELS.exportPdf),
   setDocumentMode: (mode) =>
     invoke<void>(INVOKE_CHANNELS.setDocumentMode, mode),
@@ -180,6 +193,8 @@ const htmlWriterApi: HtmlWriterApi = {
     ),
   onWorkspaceChanged: (listener) =>
     subscribe<WorkspaceChangedPayload>(EVENT_CHANNELS.workspaceChanged, listener),
+  onDocumentOpened: (listener) =>
+    subscribe<DocumentOpenedPayload>(EVENT_CHANNELS.documentOpened, listener),
   onDocumentStateChanged: (listener) =>
     subscribe<DocumentStateChangedPayload>(
       EVENT_CHANNELS.documentStateChanged,
@@ -195,6 +210,11 @@ const htmlWriterApi: HtmlWriterApi = {
       EVENT_CHANNELS.editorFindChanged,
       listener,
     ),
+  onEditorFocusBoundary: (listener) =>
+    subscribe<EditorFocusBoundaryPayload>(
+      EVENT_CHANNELS.editorFocusBoundary,
+      listener,
+    ),
   onEditorShortcut: (listener) =>
     subscribe<EditorShortcutPayload>(EVENT_CHANNELS.editorShortcut, listener),
   onConversionProgress: (listener) =>
@@ -205,3 +225,18 @@ const htmlWriterApi: HtmlWriterApi = {
 };
 
 contextBridge.exposeInMainWorld("htmlWriter", Object.freeze(htmlWriterApi));
+
+const smokeWindowCapability =
+  process.env.HTML_WRITER_SMOKE_DIALOG_CAPABILITY;
+if (smokeWindowCapability) {
+  contextBridge.exposeInMainWorld(
+    "htmlWriterSmoke",
+    Object.freeze({
+      getWindowState: () =>
+        ipcRenderer.invoke(
+          "smoke:get-window-state",
+          smokeWindowCapability,
+        ),
+    }),
+  );
+}

@@ -1,0 +1,92 @@
+{
+  "$schema": "./build-audit-exceptions.schema.json",
+  "schemaVersion": 2,
+  "exceptions": [
+    {
+      "advisory": "GHSA-vfj7-8cjw-p6xm",
+      "package": "braces",
+      "dependencyPath": [
+        {
+          "name": "@electron-forge/plugin-webpack",
+          "version": "8.0.1",
+          "selector": "^8.0.1",
+          "relationship": "devDependency"
+        },
+        {
+          "name": "webpack-dev-server",
+          "version": "5.2.6",
+          "selector": "^5.2.4",
+          "relationship": "dependency"
+        },
+        {
+          "name": "chokidar",
+          "version": "3.6.0",
+          "selector": "^3.6.0",
+          "relationship": "dependency"
+        },
+        {
+          "name": "braces",
+          "version": "3.0.3",
+          "selector": "~3.0.2",
+          "relationship": "dependency"
+        }
+      ],
+      "lockfileNode": "node_modules/braces",
+      "lockfileFlags": {
+        "dev": true,
+        "optional": false,
+        "devOptional": false,
+        "peer": false
+      },
+      "lockfileGraphSha256": "5b372768ed69b716f3fce4c07c59b09bb4abac1d0dee88018b0e47a44ba352c6",
+      "reachability": "braces is present only in the development-only Webpack dev-server graph. HTML Writer supplies no user-controlled glob or brace patterns: Forge watches a fixed generated renderer directory, watchFiles is empty, and no proxy context is configured.",
+      "compensatingControl": "The dependency graph is lockfile-bound, CI and release installs disable lifecycle scripts, and every native release is built from reviewed source, inspected, and behavior-smoked before publication.",
+      "owner": "Travis Masingale",
+      "upstream": "https://github.com/micromatch/braces/issues/70",
+      "expiresOn": "2026-12-31"
+    },
+    {
+      "advisory": "GHSA-w3rx-r6r6-pgpr",
+      "package": "image-size",
+      "dependencyPath": [
+        {
+          "name": "@electron-forge/maker-dmg",
+          "version": "8.0.1",
+          "selector": "^8.0.1",
+          "relationship": "devDependency"
+        },
+        {
+          "name": "electron-installer-dmg",
+          "version": "5.0.1",
+          "selector": "^5.0.1",
+          "relationship": "optionalDependency"
+        },
+        {
+          "name": "appdmg",
+          "version": "0.6.6",
+          "selector": "^0.6.4",
+          "relationship": "optionalDependency"
+        },
+        {
+          "name": "image-size",
+          "version": "0.7.5",
+          "selector": "^0.7.4",
+          "relationship": "dependency"
+        }
+      ],
+      "lockfileNode": "node_modules/image-size",
+      "lockfileFlags": {
+        "dev": true,
+        "optional": true,
+        "devOptional": false,
+        "peer": false
+      },
+      "lockfileGraphSha256": "5c8fe59e791a11095b2e5a7ae76f805a0bbf80e21a55cde072cb0c8c31c71c37",
+      "reachability": "The DMG maker reads only reviewed, checked-in PNG and ICNS brand assets; it does not inspect user-selected files.",
+      "compensatingControl": "Brand assets are integrity-checked before packaging, DMG generation runs on an ephemeral native runner, and final artifacts are inspected before publication.",
+      "owner": "Travis Masingale",
+      "upstream": "https://github.com/image-size/image-size/issues",
+      "expiresOn": "2026-12-31"
+    }
+  ]
+}

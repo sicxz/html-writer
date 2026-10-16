@@ -6,6 +6,7 @@ export type AnalysisId = string;
 export type ConversionId = string;
 export type TemplateId = string;
 
+export type DesktopPlatform = "macos" | "windows" | "other";
 export type WorkspaceKind = "folder" | "file";
 export type DocumentMode = "preview" | "edit";
 export type DocumentState =
@@ -72,6 +73,12 @@ export interface SaveOutcome {
   document?: DocumentSummary;
 }
 
+export interface DiscardAndReloadOutcome {
+  status: "reloaded" | "missing" | "cancelled" | "not-in-conflict" | "failed";
+  document?: DocumentOpenResult;
+  message?: string;
+}
+
 export interface PdfOutcome {
   status: "exported" | "cancelled" | "failed";
   displayPath?: string;
@@ -114,6 +121,16 @@ export type EditorFindCommand =
     }
   | { name: "clear-find" };
 
+export type EditorShortcut =
+  | "save"
+  | "toggle-mode"
+  | "link"
+  | "find"
+  | "find-next"
+  | "find-previous"
+  | "replace";
+export type EditorFocusBoundary = "backward" | "forward";
+
 export interface EditorFindState {
   query: string;
   matchCase: boolean;
@@ -122,6 +139,7 @@ export interface EditorFindState {
   truncated: boolean;
   scopeAvailable: boolean;
   replaceAllowed: boolean;
+  editingUnavailable: boolean;
   replacements?: number;
   sequence: number;
 }
@@ -139,6 +157,8 @@ export interface EditorSelectionState {
   underline: boolean;
   linked: boolean;
   linkHref?: string;
+  canToggleOrderedList: boolean;
+  canToggleUnorderedList: boolean;
   orderedList: boolean;
   unorderedList: boolean;
   canUndo: boolean;
@@ -255,6 +275,7 @@ export interface CreateTemplateFromCssRequest {
 }
 
 export interface HtmlWriterApi {
+  readonly platform: DesktopPlatform;
   getRecentWorkspaces(): Promise<RecentWorkspace[]>;
   chooseHtmlFile(): Promise<WorkspaceSnapshot | null>;
   chooseWorkspace(): Promise<WorkspaceSnapshot | null>;
@@ -263,6 +284,7 @@ export interface HtmlWriterApi {
   openDocument(documentId: DocumentId): Promise<DocumentOpenResult | null>;
   saveDocument(): Promise<SaveOutcome>;
   saveDocumentAs(): Promise<SaveOutcome>;
+  discardAndReloadDocument(): Promise<DiscardAndReloadOutcome>;
   exportPdf(): Promise<PdfOutcome>;
   setDocumentMode(mode: DocumentMode): Promise<void>;
   setEditorBounds(bounds: EditorViewBounds): void;
@@ -293,6 +315,7 @@ export interface HtmlWriterApi {
     request?: CreateTemplateFromCssRequest,
   ): Promise<TemplateManifest | null>;
   onWorkspaceChanged(listener: (workspace: WorkspaceSnapshot) => void): () => void;
+  onDocumentOpened(listener: (document: DocumentOpenResult) => void): () => void;
   onDocumentStateChanged(
     listener: (payload: {
       documentId: DocumentId;
@@ -302,17 +325,11 @@ export interface HtmlWriterApi {
   ): () => void;
   onEditorSelectionChanged(listener: (state: EditorSelectionState) => void): () => void;
   onEditorFindChanged(listener: (state: EditorFindState) => void): () => void;
+  onEditorFocusBoundary(
+    listener: (direction: EditorFocusBoundary) => void,
+  ): () => void;
   onEditorShortcut(
-    listener: (
-      shortcut:
-        | "save"
-        | "toggle-mode"
-        | "link"
-        | "find"
-        | "find-next"
-        | "find-previous"
-        | "replace",
-    ) => void,
+    listener: (shortcut: EditorShortcut) => void,
   ): () => void;
   onConversionProgress(
     listener: (payload: { analysisId: AnalysisId; progress: number; message: string }) => void,

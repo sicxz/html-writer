@@ -21,6 +21,15 @@ import {
   FIND_REPLACEMENT_MAX_LENGTH,
 } from "./shared/find-replace";
 import { isSafeLinkHref } from "./shared/security";
+import { formatShortcutLabel } from "./shared/desktop-platform";
+import {
+  derivePrimarySaveAction,
+  dispatchPrimarySaveAction,
+  savedCopyStatusAfterRecentRefresh,
+  shouldAcceptDocumentOpenEvent,
+  shouldFallbackToPreview,
+  shouldPresentDocumentOpenEvent,
+} from "./shared/document-actions";
 
 function element<T extends Element>(selector: string): T {
   const match = document.querySelector<T>(selector);
@@ -49,10 +58,17 @@ const ui = {
   documentPath: element<HTMLElement>("#document-path"),
   documentRevision: element<HTMLElement>("#document-revision"),
   documentState: element<HTMLElement>("#document-state"),
+  modeControl: element<HTMLElement>("#mode-control"),
   editMode: element<HTMLButtonElement>("#edit-mode-button"),
   previewMode: element<HTMLButtonElement>("#preview-mode-button"),
   modeHelper: element<HTMLElement>("#mode-helper"),
   toolbar: element<HTMLElement>("#formatting-toolbar"),
+  workspaceWarningBanner: element<HTMLElement>("#workspace-warning-banner"),
+  workspaceWarningCount: element<HTMLElement>("#workspace-warning-count"),
+  workspaceWarningList: element<HTMLUListElement>("#workspace-warning-list"),
+  documentConflictBanner: element<HTMLElement>("#document-conflict-banner"),
+  saveConflictCopy: element<HTMLButtonElement>("#save-conflict-copy-button"),
+  discardConflict: element<HTMLButtonElement>("#discard-conflict-button"),
   findButton: element<HTMLButtonElement>("#find-button"),
   findPanel: element<HTMLElement>("#find-panel"),
   findInput: element<HTMLInputElement>("#find-input"),
@@ -121,6 +137,23 @@ const ui = {
   applyTemplate: element<HTMLButtonElement>("#apply-template-button"),
 };
 
+const desktopPlatform = window.htmlWriter.platform;
+document.body.dataset.platform = desktopPlatform;
+for (const control of document.querySelectorAll<HTMLElement>(
+  "[data-shortcut-key]",
+)) {
+  const key = control.dataset.shortcutKey;
+  if (!key) {
+    continue;
+  }
+  const shortcut = formatShortcutLabel(desktopPlatform, {
+    key,
+    shift: control.dataset.shortcutShift === "true",
+    alt: control.dataset.shortcutAlt === "true",
+  });
+  control.title = control.title + " (" + shortcut + ")";
+}
+
 ui.findInput.maxLength = FIND_QUERY_MAX_LENGTH;
 ui.replaceInput.maxLength = FIND_REPLACEMENT_MAX_LENGTH;
 
@@ -135,8 +168,17 @@ let conversion: ConversionPreview | null = null;
 let pendingAnalysisId: string | null = null;
 let conversionAnalysisGeneration = 0;
 let boundsFrame: number | null = null;
-let findInputFrame: number | null = null;
+const FIND_INPUT_DEBOUNCE_MS = 150;
+let findInputTimer: number | null = null;
 let dialogReturnFocus: HTMLElement | null = null;
+let findReturnFocus: HTMLElement | null = null;
+let conversionReturnFocus: HTMLElement | null = null;
+let conversionBusyReturnFocus: HTMLElement | null = null;
+let modeChangePending = false;
+let conflictActionPending = false;
+let editSurfaceFallbackPending = false;
+let editSurfaceProbeAfterSequence: number | null = null;
+let editingSurfaceUnavailable = false;
 let exportAnalysis:
   | {
       documentId: string;
@@ -151,6 +193,41 @@ function setStatus(message: string, tone: StatusTone = "info"): void {
   ui.status.title = message;
   ui.status.dataset.tone = tone;
   ui.status.setAttribute("aria-live", tone === "error" ? "assertive" : "polite");
+}
+
+function activeShellElement(): HTMLElement | null {
+  return document.activeElement instanceof HTMLElement
+    ? document.activeElement
+    : null;
+}
+
+function canReceiveShellFocus(
+  target: HTMLElement | null | undefined,
+): target is HTMLElement {
+  return Boolean(
+    target?.isConnected &&
+      !target.closest("[hidden]") &&
+      !target.matches(":disabled") &&
+      target.getAttribute("aria-disabled") !== "true" &&
+      target.getClientRects().length > 0,
+  );
+}
+
+function restoreShellFocus(
+  preferred: HTMLElement | null,
+  fallback?: HTMLElement | null,
+): void {
+  queueMicrotask(() => {
+    for (const target of [preferred, fallback]) {
+      if (canReceiveShellFocus(target)) {
+        target.focus();
+        return;
+      }
+    }
+    if (currentDocument) {
+      void window.htmlWriter.focusEditor();
+    }
+  });
 }
 
 function stateLabel(state: DocumentState): string {
@@ -205,7 +282,7 @@ function showFindState(state: EditorFindState): void {
   findState = state;
   ui.matchCase.setAttribute("aria-pressed", String(state.matchCase));
   if (!state.scopeAvailable) {
-    ui.findResult.textContent = "No mapped text";
+    ui.findResult.textContent = "No searchable text";
   } else if (!state.query) {
     ui.findResult.textContent = "Type to find";
   } else if (state.matchCount === 0) {
@@ -257,27 +334,32 @@ async function runFind(
 }
 
 function cancelScheduledFind(): void {
-  if (findInputFrame !== null) {
-    cancelAnimationFrame(findInputFrame);
-    findInputFrame = null;
+  if (findInputTimer !== null) {
+    window.clearTimeout(findInputTimer);
+    findInputTimer = null;
   }
 }
 
 function scheduleFind(): void {
-  if (findInputFrame !== null) {
-    return;
-  }
-  findInputFrame = requestAnimationFrame(() => {
-    findInputFrame = null;
+  cancelScheduledFind();
+  findInputTimer = window.setTimeout(() => {
+    findInputTimer = null;
     void runFind("find");
-  });
+  }, FIND_INPUT_DEBOUNCE_MS);
 }
 
 function setFindPanel(
   open: boolean,
   focus: "find" | "replace" = "find",
 ): void {
+  const focusedBeforeChange = activeShellElement();
   const wasOpen = !ui.findPanel.hidden;
+  const focusWasInside = Boolean(
+    focusedBeforeChange && ui.findPanel.contains(focusedBeforeChange),
+  );
+  if (open && !wasOpen) {
+    findReturnFocus = focusedBeforeChange;
+  }
   ui.findPanel.hidden = !open;
   ui.findButton.setAttribute("aria-expanded", String(open));
   if (open && !ui.conversionDesk.hidden) {
@@ -298,11 +380,13 @@ function setFindPanel(
       input.select();
     });
   } else if (wasOpen) {
+    cancelScheduledFind();
     void window.htmlWriter.runEditorFindCommand({ name: "clear-find" });
     findState = null;
-    if (document.activeElement?.closest("#find-panel")) {
-      queueMicrotask(() => void window.htmlWriter.focusEditor());
+    if (focusWasInside) {
+      restoreShellFocus(findReturnFocus, ui.findButton);
     }
+    findReturnFocus = null;
   }
 }
 
@@ -320,6 +404,35 @@ function resetFindPresentation(): void {
   updateFindControls();
 }
 
+function applyPrimarySaveAction(state: DocumentState): void {
+  const action = derivePrimarySaveAction(currentDocument !== null, state);
+  ui.save.dataset.command = action.command;
+  ui.save.textContent = action.label;
+  ui.save.title = `${action.title} (${formatShortcutLabel(desktopPlatform, {
+    key: "S",
+  })})`;
+  ui.save.disabled = action.disabled || conflictActionPending;
+  ui.save.classList.toggle(
+    "is-emphasized",
+    action.emphasized && !conflictActionPending,
+  );
+}
+
+function updateConflictPresentation(state: DocumentState): void {
+  const conflicted = currentDocument !== null && state === "conflict";
+  ui.documentConflictBanner.hidden = !conflicted;
+  ui.saveConflictCopy.disabled = !conflicted || conflictActionPending;
+  ui.discardConflict.disabled = !conflicted || conflictActionPending;
+  queueBoundsUpdate();
+}
+
+function setConflictActionsBusy(busy: boolean): void {
+  conflictActionPending = busy;
+  const state = currentDocument?.document.state ?? "saved";
+  applyPrimarySaveAction(state);
+  updateConflictPresentation(state);
+}
+
 function updateDocumentState(state: DocumentState, message?: string): void {
   ui.documentState.dataset.state = state;
   ui.documentState.textContent = stateLabel(state);
@@ -331,12 +444,11 @@ function updateDocumentState(state: DocumentState, message?: string): void {
         : state === "saving"
           ? "Saving changes…"
           : message ?? stateLabel(state);
-  const editable = currentDocument !== null && state !== "read-only" && state !== "missing";
-  ui.save.disabled = !editable || state === "saved" || state === "saving";
-  ui.save.classList.toggle("is-emphasized", editable && state === "dirty");
   if (currentDocument) {
     currentDocument.document.state = state;
   }
+  applyPrimarySaveAction(state);
+  updateConflictPresentation(state);
   updateFindControls();
   if (workspace?.selectedDocumentId) {
     const summary = workspace.documents.find(
@@ -448,11 +560,47 @@ function renderDocuments(snapshot: WorkspaceSnapshot): void {
   }
 }
 
+function renderWorkspaceWarnings(
+  warnings: WorkspaceSnapshot["warnings"],
+): number {
+  const uniqueWarnings = [
+    ...new Map(
+      warnings.map((warning) => [
+        JSON.stringify([warning.path ?? "", warning.message]),
+        warning,
+      ] as const),
+    ).values(),
+  ];
+  ui.workspaceWarningList.replaceChildren();
+  for (const warning of uniqueWarnings) {
+    const item = document.createElement("li");
+    const message = document.createElement("span");
+    message.textContent = warning.message;
+    item.append(message);
+    if (warning.path) {
+      const warningPath = document.createElement("code");
+      warningPath.textContent = warning.path;
+      warningPath.title = warning.path;
+      item.append(warningPath);
+    }
+    ui.workspaceWarningList.append(item);
+  }
+  const warningCount = uniqueWarnings.length;
+  ui.workspaceWarningCount.textContent = `${warningCount} warning${
+    warningCount === 1 ? "" : "s"
+  }`;
+  ui.workspaceWarningBanner.hidden = warningCount === 0;
+  queueBoundsUpdate();
+  return warningCount;
+}
+
 function clearDocumentPresentation(): void {
   invalidateConversionForContext();
   resetFindPresentation();
   currentDocument = null;
   currentMode = "preview";
+  editSurfaceProbeAfterSequence = null;
+  editingSurfaceUnavailable = false;
   selection = null;
   document.body.dataset.document = "none";
   ui.editorSurface.dataset.empty = "true";
@@ -467,8 +615,9 @@ function clearDocumentPresentation(): void {
   ui.documentState.dataset.state = "idle";
   ui.documentState.textContent = "No document";
   ui.documentState.title = "Open a document to begin.";
-  ui.save.disabled = true;
-  ui.save.classList.remove("is-emphasized");
+  conflictActionPending = false;
+  applyPrimarySaveAction("saved");
+  updateConflictPresentation("saved");
   ui.pdf.disabled = true;
   ui.editMode.disabled = true;
   ui.previewMode.disabled = true;
@@ -507,6 +656,7 @@ function applyWorkspace(snapshot: WorkspaceSnapshot, announce = true): void {
     snapshot.kind === "file" ? "Reload file" : "Refresh workspace",
   );
   renderDocuments(snapshot);
+  const warningCount = renderWorkspaceWarnings(snapshot.warnings);
   if (snapshot.documents.length === 0) {
     ui.emptyTitle.textContent =
       snapshot.kind === "file" ? "HTML file unavailable" : "No HTML files found";
@@ -520,10 +670,10 @@ function applyWorkspace(snapshot: WorkspaceSnapshot, announce = true): void {
   if (!announce) {
     return;
   }
-  if (snapshot.warnings.length > 0) {
+  if (warningCount > 0) {
     setStatus(
-      `${snapshot.documents.length} document${snapshot.documents.length === 1 ? "" : "s"} · ${snapshot.warnings.length} warning${
-        snapshot.warnings.length === 1 ? "" : "s"
+      `${snapshot.documents.length} document${snapshot.documents.length === 1 ? "" : "s"} · ${warningCount} warning${
+        warningCount === 1 ? "" : "s"
       }.`,
       "warning",
     );
@@ -622,17 +772,148 @@ async function chooseHtmlFile(): Promise<void> {
 
 function setModePresentation(mode: DocumentMode): void {
   currentMode = mode;
+  if (currentDocument) {
+    currentDocument.mode = mode;
+  }
   ui.editMode.setAttribute("aria-pressed", String(mode === "edit"));
   ui.previewMode.setAttribute("aria-pressed", String(mode === "preview"));
   ui.toolbar.hidden = mode !== "edit";
   ui.documentKind.textContent = mode === "edit" ? "HTML document, editing" : "HTML document, preview";
-  ui.modeHelper.textContent =
-    mode === "edit" ? "Edit · text only" : "Preview · read only";
-  ui.modeHelper.title =
-    mode === "edit"
+  ui.modeHelper.textContent = editingSurfaceUnavailable
+    ? "Preview · editing unavailable"
+    : mode === "edit"
+      ? "Edit · text only"
+      : "Preview · read only";
+  ui.modeHelper.title = editingSurfaceUnavailable
+    ? "This page does not expose any safely editable text, so HTML Writer kept it in Preview."
+    : mode === "edit"
       ? "Only safely mapped text and links can be changed."
       : "The document is read-only. Scripts, forms, and navigation remain disabled.";
   updateFindControls();
+}
+
+function beginEditSurfaceProbe(): void {
+  if (!currentDocument || currentMode !== "edit") {
+    editSurfaceProbeAfterSequence = null;
+    return;
+  }
+  editSurfaceProbeAfterSequence = findState?.sequence ?? 0;
+  void window.htmlWriter.runEditorFindCommand(findCommand("find")).catch(() => {
+    editSurfaceProbeAfterSequence = null;
+  });
+}
+
+async function enforceEditingSurfaceAvailability(): Promise<void> {
+  if (!currentDocument || modeChangePending || editSurfaceFallbackPending) {
+    return;
+  }
+  const freshProbe = Boolean(
+    findState &&
+      editSurfaceProbeAfterSequence !== null &&
+      findState.sequence > editSurfaceProbeAfterSequence,
+  );
+  if (!freshProbe) {
+    return;
+  }
+  const unavailable = shouldFallbackToPreview(
+    currentMode,
+    currentDocument.document.state,
+    findState,
+    editSurfaceProbeAfterSequence,
+  );
+  editSurfaceProbeAfterSequence = null;
+  if (!unavailable) {
+    return;
+  }
+
+  editSurfaceFallbackPending = true;
+  editingSurfaceUnavailable = true;
+  setModeControlsBusy(true);
+  try {
+    await window.htmlWriter.setDocumentMode("preview");
+    setModePresentation("preview");
+    setStatus(
+      "This page has no safely editable text. Preview remains active.",
+      "warning",
+    );
+    queueBoundsUpdate();
+  } catch (error) {
+    ui.modeHelper.textContent = "Edit · editing unavailable";
+    ui.modeHelper.title =
+      "This page does not expose any safely editable text, and HTML Writer could not return it to Preview.";
+    setStatus(
+      `Editing is unavailable, and Preview could not be restored: ${(error as Error).message}`,
+      "error",
+    );
+  } finally {
+    editSurfaceFallbackPending = false;
+    setModeControlsBusy(false);
+  }
+}
+
+function presentOpenedDocument(
+  opened: DocumentOpenResult,
+  statusOverride?: { message: string; tone: StatusTone },
+): void {
+  editingSurfaceUnavailable = false;
+  editSurfaceProbeAfterSequence = null;
+  currentDocument = opened;
+  document.body.dataset.document = "open";
+  currentMode = opened.mode;
+  workspace = workspace
+    ? {
+        ...workspace,
+        selectedDocumentId: opened.document.id,
+        documents: workspace.documents.map((document) => ({
+          ...document,
+          selected: document.id === opened.document.id,
+        })),
+      }
+    : workspace;
+  if (workspace) {
+    renderDocuments(workspace);
+  }
+  ui.editorSurface.dataset.empty = "false";
+  ui.emptyState.hidden = true;
+  ui.headerDocument.textContent = opened.document.name;
+  ui.documentPath.textContent = opened.document.relativePath;
+  const revision = opened.revision.hash.slice(0, 7).toUpperCase();
+  ui.documentRevision.textContent = `Revision ${revision}`;
+  ui.documentRevision.title = `Source revision ${revision}`;
+  ui.editMode.disabled = opened.document.state === "read-only";
+  ui.previewMode.disabled = false;
+  ui.pdf.disabled = false;
+  ui.findButton.disabled = opened.document.state === "missing";
+  ui.conversionToggle.disabled = false;
+  setModePresentation(opened.mode);
+  updateDocumentState(opened.document.state);
+  const safetyDetails: string[] = [];
+  if (opened.scriptCount > 0) {
+    safetyDetails.push(
+      `${opened.scriptCount} page script${opened.scriptCount === 1 ? "" : "s"} preserved but disabled`,
+    );
+  } else {
+    safetyDetails.push("Scripts, forms, frames, and navigation stay locked");
+  }
+  if (opened.blockedAssetCount > 0) {
+    safetyDetails.push(
+      `${opened.blockedAssetCount} unsafe asset request${
+        opened.blockedAssetCount === 1 ? "" : "s"
+      } blocked`,
+    );
+  }
+  ui.safety.textContent = `${safetyDetails.join(" · ")}.`;
+  setStatus(
+    statusOverride?.message ??
+      (opened.readOnlyReason
+        ? `Opened read-only: ${opened.readOnlyReason}`
+        : `Opened ${opened.document.name}.`),
+    statusOverride?.tone ?? (opened.readOnlyReason ? "warning" : "success"),
+  );
+  queueBoundsUpdate();
+  if (opened.mode === "edit" && opened.document.state !== "read-only") {
+    beginEditSurfaceProbe();
+  }
 }
 
 async function openDocument(documentId: string): Promise<void> {
@@ -646,65 +927,16 @@ async function openDocument(documentId: string): Promise<void> {
       setStatus("Document switch cancelled.");
       return;
     }
-    currentDocument = opened;
-    document.body.dataset.document = "open";
-    currentMode = opened.mode;
-    workspace = workspace
-      ? {
-          ...workspace,
-          selectedDocumentId: opened.document.id,
-          documents: workspace.documents.map((document) => ({
-            ...document,
-            selected: document.id === opened.document.id,
-          })),
-        }
-      : workspace;
-    if (workspace) {
-      renderDocuments(workspace);
+    if (!shouldPresentDocumentOpenEvent(currentDocument, opened)) {
+      return;
     }
-    ui.editorSurface.dataset.empty = "false";
-    ui.emptyState.hidden = true;
-    ui.headerDocument.textContent = opened.document.name;
-    ui.documentPath.textContent = opened.document.relativePath;
-    const revision = opened.revision.hash.slice(0, 7).toUpperCase();
-    ui.documentRevision.textContent = `Revision ${revision}`;
-    ui.documentRevision.title = `Source revision ${revision}`;
-    ui.editMode.disabled = opened.document.state === "read-only";
-    ui.previewMode.disabled = false;
-    ui.pdf.disabled = false;
-    ui.findButton.disabled = opened.document.state === "missing";
-    ui.conversionToggle.disabled = false;
-    setModePresentation(opened.mode);
-    updateDocumentState(opened.document.state);
-    const safetyDetails: string[] = [];
-    if (opened.scriptCount > 0) {
-      safetyDetails.push(
-        `${opened.scriptCount} page script${opened.scriptCount === 1 ? "" : "s"} preserved but disabled`,
-      );
-    } else {
-      safetyDetails.push("Scripts, forms, frames, and navigation stay locked");
-    }
-    if (opened.blockedAssetCount > 0) {
-      safetyDetails.push(
-        `${opened.blockedAssetCount} unsafe asset request${
-          opened.blockedAssetCount === 1 ? "" : "s"
-        } blocked`,
-      );
-    }
-    ui.safety.textContent = `${safetyDetails.join(" · ")}.`;
-    setStatus(
-      opened.readOnlyReason
-        ? `Opened read-only: ${opened.readOnlyReason}`
-        : `Opened ${opened.document.name}.`,
-      opened.readOnlyReason ? "warning" : "success",
-    );
-    queueBoundsUpdate();
+    presentOpenedDocument(opened);
   } catch (error) {
     setStatus(`Could not open document: ${(error as Error).message}`, "error");
   }
 }
 
-async function saveDocument(): Promise<void> {
+async function saveDocumentInPlace(): Promise<void> {
   if (!currentDocument) {
     return;
   }
@@ -751,6 +983,121 @@ async function saveDocument(): Promise<void> {
   }
 }
 
+async function saveDocumentCopy(
+  returnFocus: HTMLElement | null = activeShellElement(),
+): Promise<void> {
+  if (!currentDocument || conflictActionPending) {
+    return;
+  }
+  setConflictActionsBusy(true);
+  setStatus("Choose where to save the copy…");
+  let shouldRestoreFocus = false;
+  try {
+    const outcome = await window.htmlWriter.saveDocumentAs();
+    if (outcome.status === "saved") {
+      if (
+        outcome.document &&
+        currentDocument?.document.id !== outcome.document.id
+      ) {
+        await openDocument(outcome.document.id);
+      }
+      const savedStatus = await savedCopyStatusAfterRecentRefresh(
+        outcome.document?.name ?? "the HTML copy",
+        loadRecentWorkspaces,
+      );
+      setStatus(savedStatus.message, savedStatus.tone);
+      return;
+    }
+    shouldRestoreFocus = true;
+    if (currentDocument) {
+      updateDocumentState(currentDocument.document.state);
+    }
+    setStatus(
+      outcome.message ??
+        (outcome.status === "cancelled"
+          ? "Save a Copy cancelled. Your edits are unchanged."
+          : "The document copy could not be saved."),
+      outcome.status === "cancelled" ? "info" : "error",
+    );
+  } catch (error) {
+    shouldRestoreFocus = true;
+    if (currentDocument) {
+      updateDocumentState(currentDocument.document.state);
+    }
+    setStatus(`Save a Copy failed: ${(error as Error).message}`, "error");
+  } finally {
+    setConflictActionsBusy(false);
+    if (shouldRestoreFocus) {
+      restoreShellFocus(returnFocus, ui.saveConflictCopy);
+    }
+  }
+}
+
+async function discardAndReloadDocument(
+  returnFocus: HTMLElement | null = activeShellElement(),
+): Promise<void> {
+  if (!currentDocument || conflictActionPending) {
+    return;
+  }
+  setConflictActionsBusy(true);
+  setStatus("Waiting for reload confirmation…");
+  let shouldRestoreFocus = false;
+  try {
+    const outcome = await window.htmlWriter.discardAndReloadDocument();
+    if (outcome.status === "reloaded" && outcome.document) {
+      presentOpenedDocument(outcome.document, {
+        message:
+          outcome.message ??
+          "Discarded your edits and reloaded the version on disk.",
+        tone: "success",
+      });
+      await window.htmlWriter.focusEditor();
+      return;
+    }
+    if (outcome.status === "missing") {
+      if (currentDocument) {
+        updateDocumentState("missing");
+      }
+      setStatus(
+        outcome.message ?? "The source file is no longer available.",
+        "error",
+      );
+      return;
+    }
+
+    shouldRestoreFocus = true;
+    if (currentDocument) {
+      updateDocumentState(currentDocument.document.state);
+    }
+    setStatus(
+      outcome.message ??
+        (outcome.status === "cancelled"
+          ? "Reload cancelled. Your unsaved edits are unchanged."
+          : "The document could not be reloaded."),
+      outcome.status === "failed" ? "error" : "info",
+    );
+  } catch (error) {
+    shouldRestoreFocus = true;
+    if (currentDocument) {
+      updateDocumentState(currentDocument.document.state);
+    }
+    setStatus(`Reload failed: ${(error as Error).message}`, "error");
+  } finally {
+    setConflictActionsBusy(false);
+    if (shouldRestoreFocus) {
+      restoreShellFocus(returnFocus, ui.discardConflict);
+    }
+  }
+}
+
+async function runPrimarySaveAction(): Promise<void> {
+  const state = currentDocument?.document.state ?? "saved";
+  await dispatchPrimarySaveAction(currentDocument !== null, state, {
+    save: saveDocumentInPlace,
+    saveCopy: saveDocumentCopy,
+  });
+}
+
 async function exportPdf(): Promise<void> {
   if (!currentDocument) {
     return;
@@ -773,13 +1120,26 @@ async function exportPdf(): Promise<void> {
   }
 }
 
+function setModeControlsBusy(busy: boolean): void {
+  modeChangePending = busy;
+  ui.modeControl.setAttribute("aria-busy", String(busy));
+  for (const button of [ui.editMode, ui.previewMode]) {
+    if (busy) {
+      button.setAttribute("aria-disabled", "true");
+    } else {
+      button.removeAttribute("aria-disabled");
+    }
+  }
+}
+
 async function changeMode(mode: DocumentMode): Promise<void> {
-  if (!currentDocument || currentMode === mode) {
+  if (!currentDocument || currentMode === mode || modeChangePending) {
     return;
   }
   const previousMode = currentMode;
-  ui.editMode.disabled = true;
-  ui.previewMode.disabled = true;
+  editingSurfaceUnavailable = false;
+  editSurfaceProbeAfterSequence = null;
+  setModeControlsBusy(true);
   setStatus(mode === "edit" ? "Entering Edit…" : "Preparing clean Preview…");
   try {
     await window.htmlWriter.setDocumentMode(mode);
@@ -790,6 +1150,9 @@ async function changeMode(mode: DocumentMode): Promise<void> {
         : "Preview mode · read-only with scripts and controls disabled.",
     );
     queueBoundsUpdate();
+    if (mode === "edit") {
+      beginEditSurfaceProbe();
+    }
   } catch (error) {
     setModePresentation(previousMode);
     setStatus(
@@ -799,8 +1162,8 @@ async function changeMode(mode: DocumentMode): Promise<void> {
       "error",
     );
   } finally {
-    ui.previewMode.disabled = false;
-    ui.editMode.disabled = currentDocument.document.state === "read-only";
+    setModeControlsBusy(false);
+    void enforceEditingSurfaceAvailability();
   }
 }
 
@@ -858,15 +1221,22 @@ function updateSelectionState(state: EditorSelectionState): void {
     bold: state.bold,
     italic: state.italic,
     underline: state.underline,
-    link: state.linked,
     "unordered-list": state.unorderedList,
     "ordered-list": state.orderedList,
   };
-  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-command]")) {
+  for (const button of ui.toolbar.querySelectorAll<HTMLButtonElement>(
+    "[data-command]",
+  )) {
     const name = button.dataset.command as EditorCommand["name"];
-    const active = states[name] ?? false;
+    const active = name === "link" ? state.linked : states[name] ?? false;
     button.dataset.active = String(active);
-    if (Object.hasOwn(states, name)) {
+    if (name === "link") {
+      const label = state.linked ? "Edit link" : "Add link";
+      button.removeAttribute("aria-pressed");
+      button.setAttribute("aria-haspopup", "dialog");
+      button.setAttribute("aria-label", label);
+      button.title = `${label} (${formatShortcutLabel(desktopPlatform, { key: "K" })})`;
+    } else if (Object.hasOwn(states, name)) {
       button.setAttribute("aria-pressed", String(active));
     }
     button.disabled =
@@ -874,6 +1244,10 @@ function updateSelectionState(state: EditorSelectionState): void {
         ? !state.canUndo
         : name === "redo"
           ? !state.canRedo
+          : name === "unordered-list"
+            ? !state.active || !state.canToggleUnorderedList
+            : name === "ordered-list"
+              ? !state.active || !state.canToggleOrderedList
           : !state.active;
   }
   ui.formatBlock.disabled = !state.active || state.block === "other";
@@ -903,18 +1277,32 @@ async function runSimpleCommand(name: EditorCommand["name"]): Promise<void> {
 }
 
 function setConversionDesk(open: boolean): void {
+  const focusedBeforeChange = activeShellElement();
   const wasOpen = !ui.conversionDesk.hidden;
+  const focusWasInside = Boolean(
+    focusedBeforeChange && ui.conversionDesk.contains(focusedBeforeChange),
+  );
+  if (open && !wasOpen) {
+    conversionReturnFocus = focusedBeforeChange;
+  }
   ui.conversionDesk.hidden = !open;
   ui.conversionToggle.setAttribute("aria-expanded", String(open));
   queueBoundsUpdate();
   if (open && !wasOpen) {
     queueMicrotask(() => {
-      ui.conversionDesk
-        .querySelector<HTMLElement>(".desk-header h2")
-        ?.focus();
+      if (!ui.conversionProgress.hidden && !ui.cancelAnalysis.disabled) {
+        ui.cancelAnalysis.focus();
+      } else {
+        ui.conversionDesk
+          .querySelector<HTMLElement>(".desk-header h2")
+          ?.focus();
+      }
     });
-  } else if (!open && wasOpen && document.activeElement?.closest("#conversion-desk")) {
-    queueMicrotask(() => ui.conversionToggle.focus());
+  } else if (!open && wasOpen) {
+    if (focusWasInside) {
+      restoreShellFocus(conversionReturnFocus, ui.conversionToggle);
+    }
+    conversionReturnFocus = null;
   }
 }
 
@@ -929,17 +1317,40 @@ async function loadTemplates(): Promise<void> {
   }
 }
 
+interface ConversionBusyOptions {
+  cancellable?: boolean;
+  focusProgress?: boolean;
+  restoreProgressFocus?: boolean;
+}
+
 function setConversionBusy(
   busy: boolean,
   message = "Analyzing…",
-  cancellable = true,
+  options: ConversionBusyOptions = {},
 ): void {
+  const {
+    cancellable = true,
+    focusProgress = false,
+    restoreProgressFocus = true,
+  } = options;
+  const focusedBeforeChange = activeShellElement();
+  const focusWasInProgress = Boolean(
+    focusedBeforeChange && ui.conversionProgress.contains(focusedBeforeChange),
+  );
   ui.conversionProgress.hidden = !busy;
   ui.conversionProgressLabel.textContent = message;
   ui.conversionDesk.setAttribute("aria-busy", String(busy));
   ui.conversionProgressTrack.toggleAttribute("data-indeterminate", busy);
   ui.conversionProgressBar.style.removeProperty("width");
   ui.conversionProgressTrack.removeAttribute("aria-valuenow");
+  ui.cancelConversion.disabled = busy && !cancellable;
+  ui.cancelAnalysis.disabled = busy && !cancellable;
+  ui.cancelAnalysis.hidden = !busy || !cancellable;
+  ui.closeConversion.disabled = busy && !cancellable;
+  if (busy && cancellable && focusProgress) {
+    conversionBusyReturnFocus = focusedBeforeChange;
+    ui.cancelAnalysis.focus();
+  }
   ui.exportMarkdown.disabled = busy;
   ui.deskImportMarkdown.disabled = busy;
   ui.importMarkdown.disabled = busy;
@@ -948,12 +1359,11 @@ function setConversionBusy(
   ui.templateSelect.disabled = busy;
   ui.contentRootSelect.disabled = busy;
   ui.frontMatter.disabled = busy;
-  ui.cancelConversion.disabled = busy && !cancellable;
-  ui.cancelAnalysis.disabled = busy && !cancellable;
-  ui.cancelAnalysis.hidden = !busy || !cancellable;
-  ui.closeConversion.disabled = busy && !cancellable;
   if (busy) {
     ui.commitConversion.disabled = true;
+  } else if (focusWasInProgress && restoreProgressFocus) {
+    restoreShellFocus(conversionBusyReturnFocus, ui.exportMarkdown);
+    conversionBusyReturnFocus = null;
   }
 }
 
@@ -970,9 +1380,10 @@ function beginConversionAnalysis(
       .cancelConversion(previousConversionId)
       .catch(() => undefined);
   }
+  setStatus(message);
+  setConversionBusy(true, message, { focusProgress: true });
   ui.conversionResult.hidden = true;
   ui.conversionStart.hidden = false;
-  setConversionBusy(true, message);
   return { generation, analysisId };
 }
 
@@ -990,6 +1401,9 @@ async function acceptConversionAnalysis(
     return false;
   }
   renderConversionPreview(preview);
+  conversionBusyReturnFocus = null;
+  setStatus("Analysis complete.", "success");
+  restoreShellFocus(ui.previewTab, ui.closeConversion);
   return true;
 }
 
@@ -1096,7 +1510,7 @@ function renderConversionPreview(preview: ConversionPreview): void {
         ? "Create Markdown"
         : "Create HTML";
   showConversionTab("preview");
-  setConversionBusy(false);
+  setConversionBusy(false, "Analyzing…", { restoreProgressFocus: false });
 }
 
 function showConversionTab(tab: "preview" | "findings"): void {
@@ -1204,7 +1618,7 @@ function resetConversionPresentation(): void {
   ui.conversionStart.hidden = false;
   ui.htmlPreview.removeAttribute("srcdoc");
   ui.markdownPreview.textContent = "";
-  setConversionBusy(false);
+  setConversionBusy(false, "Analyzing…", { restoreProgressFocus: false });
   setConversionDesk(false);
 }
 
@@ -1224,7 +1638,7 @@ async function commitConversion(): Promise<void> {
     return;
   }
   const requestedConversionId = conversion.id;
-  setConversionBusy(true, "Writing staged files…", false);
+  setConversionBusy(true, "Writing staged files…", { cancellable: false });
   try {
     const outcome = await window.htmlWriter.commitConversion(
       requestedConversionId,
@@ -1236,8 +1650,9 @@ async function commitConversion(): Promise<void> {
     }
     if (outcome.status === "committed") {
       setStatus(
-        `Created ${outcome.files?.join(", ") ?? "conversion output"}.`,
-        "success",
+        outcome.message ??
+          `Created ${outcome.files?.join(", ") ?? "conversion output"}.`,
+        outcome.message ? "warning" : "success",
       );
       conversion = null;
       ui.conversionResult.hidden = true;
@@ -1367,7 +1782,13 @@ ui.refresh.addEventListener("click", async () => {
     ui.refresh.disabled = workspace === null;
   }
 });
-ui.save.addEventListener("click", () => void saveDocument());
+ui.save.addEventListener("click", () => void runPrimarySaveAction());
+ui.saveConflictCopy.addEventListener("click", () =>
+  void saveDocumentCopy(ui.saveConflictCopy),
+);
+ui.discardConflict.addEventListener("click", () =>
+  void discardAndReloadDocument(ui.discardConflict),
+);
 ui.pdf.addEventListener("click", () => void exportPdf());
 ui.editMode.addEventListener("click", () => void changeMode("edit"));
 ui.previewMode.addEventListener("click", () => void changeMode("preview"));
@@ -1625,18 +2046,16 @@ for (const dialog of [ui.linkDialog, ui.templateDialog]) {
     queueBoundsUpdate();
     const returnTarget = dialogReturnFocus;
     dialogReturnFocus = null;
-    queueMicrotask(() => {
-      if (returnTarget?.isConnected && !returnTarget.hidden) {
-        returnTarget.focus();
-      } else if (currentDocument) {
-        void window.htmlWriter.focusEditor();
-      }
-    });
+    restoreShellFocus(returnTarget);
   });
 }
 
 window.addEventListener("keydown", (event) => {
-  if (!event.metaKey) {
+  const primaryKey =
+    desktopPlatform === "macos"
+      ? event.metaKey && !event.ctrlKey
+      : event.ctrlKey && !event.metaKey;
+  if (!primaryKey) {
     return;
   }
   const key = event.key.toLowerCase();
@@ -1659,7 +2078,7 @@ window.addEventListener("keydown", (event) => {
     return;
   } else if (key === "s") {
     event.preventDefault();
-    void saveDocument();
+    void runPrimarySaveAction();
   } else if (key === "e" && !event.shiftKey) {
     event.preventDefault();
     void changeMode(currentMode === "edit" ? "preview" : "edit");
@@ -1676,6 +2095,19 @@ window.addEventListener("resize", queueBoundsUpdate);
 window.htmlWriter.onWorkspaceChanged((snapshot) => {
   void presentWorkspace(snapshot, false);
 });
+window.htmlWriter.onDocumentOpened((opened) => {
+  if (!shouldAcceptDocumentOpenEvent(workspace, currentDocument, opened)) {
+    return;
+  }
+  if (currentDocument?.document.id !== opened.document.id) {
+    resetFindPresentation();
+  }
+  presentOpenedDocument(opened, {
+    message: `Saved and opened ${opened.document.name}.`,
+    tone: "success",
+  });
+  void window.htmlWriter.focusEditor();
+});
 window.htmlWriter.onDocumentStateChanged(({ documentId, state, message }) => {
   if (currentDocument?.document.id === documentId) {
     updateDocumentState(state, message);
@@ -1684,6 +2116,7 @@ window.htmlWriter.onDocumentStateChanged(({ documentId, state, message }) => {
 window.htmlWriter.onEditorSelectionChanged(updateSelectionState);
 window.htmlWriter.onEditorFindChanged((state) => {
   showFindState(state);
+  void enforceEditingSurfaceAvailability();
   if (
     !ui.findPanel.hidden &&
     state.query === "" &&
@@ -1692,9 +2125,15 @@ window.htmlWriter.onEditorFindChanged((state) => {
     void runFind("find");
   }
 });
+window.htmlWriter.onEditorFocusBoundary((direction) => {
+  const entryControl = direction === "backward" ? ui.previewMode : ui.editMode;
+  const fallbackControl =
+    direction === "backward" ? ui.editMode : ui.previewMode;
+  restoreShellFocus(entryControl, fallbackControl);
+});
 window.htmlWriter.onEditorShortcut((shortcut) => {
   if (shortcut === "save") {
-    void saveDocument();
+    void runPrimarySaveAction();
   } else if (shortcut === "toggle-mode") {
     void changeMode(currentMode === "edit" ? "preview" : "edit");
   } else if (shortcut === "link") {

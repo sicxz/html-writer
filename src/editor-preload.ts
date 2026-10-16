@@ -20,6 +20,10 @@ import { isSafeLinkHref } from "./shared/security";
 const ISLAND_SELECTOR = "[data-hw-island]";
 const FIND_HIGHLIGHT = "html-writer-find";
 const ACTIVE_FIND_HIGHLIGHT = "html-writer-find-active";
+const PASSIVE_MEDIA_SELECTOR = "img, picture, source, track, video, audio";
+const INSTRUMENTED_PASSIVE_MEDIA_SELECTOR = PASSIVE_MEDIA_SELECTOR.split(", ")
+  .map((tagName) => `${tagName}[data-hw-source-node]`)
+  .join(", ");
 const BLOCK_TAGS = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6"]);
 const FIND_BOUNDARY_TAGS = new Set([
   "ADDRESS",
@@ -45,24 +49,107 @@ const FIND_BOUNDARY_TAGS = new Set([
   "UL",
   ...BLOCK_TAGS,
 ]);
-const FIND_LOCKED_TAGS = new Set([
+const FIND_OMITTED_TAGS = new Set([
   "AUDIO",
-  "BUTTON",
   "CANVAS",
   "EMBED",
-  "FORM",
   "IFRAME",
   "IMG",
   "INPUT",
-  "MATH",
+  "NOSCRIPT",
   "OBJECT",
   "PICTURE",
   "SELECT",
   "SOURCE",
-  "SVG",
+  "SCRIPT",
+  "STYLE",
+  "TEMPLATE",
   "TEXTAREA",
+  "TRACK",
   "VIDEO",
 ]);
+const ACTIVE_AFFORDANCE_SELECTOR = [
+  "a[href]",
+  "area[href]",
+  "button",
+  "input",
+  "select",
+  "textarea",
+  "summary",
+  "iframe",
+  "frame",
+  "object",
+  "embed",
+  "audio[controls]",
+  "video[controls]",
+  "[contenteditable]:not([contenteditable='false'])",
+  "[tabindex]",
+  "[draggable='true']",
+  "[role='button']",
+  "[role='link']",
+  "[role='checkbox']",
+  "[role='combobox']",
+  "[role='gridcell']",
+  "[role='menuitem']",
+  "[role='menuitemcheckbox']",
+  "[role='menuitemradio']",
+  "[role='option']",
+  "[role='radio']",
+  "[role='scrollbar']",
+  "[role='searchbox']",
+  "[role='slider']",
+  "[role='spinbutton']",
+  "[role='switch']",
+  "[role='tab']",
+  "[role='textbox']",
+  "[role='treeitem']",
+  "[onclick]",
+  "[ondblclick]",
+  "[onkeydown]",
+  "[onkeyup]",
+  "[onpointerdown]",
+  "[onpointerup]",
+].join(",");
+const CLICK_AFFORDANCE_SELECTOR = [
+  ACTIVE_AFFORDANCE_SELECTOR,
+  "form",
+  "label",
+].join(",");
+const LOCKED_EDITING_DESCENDANT_SELECTOR = [
+  "button",
+  "input",
+  "select",
+  "textarea",
+  "iframe",
+  "frame",
+  "object",
+  "embed",
+  "picture",
+  "img",
+  "source",
+  "track",
+  "audio",
+  "video",
+  "canvas",
+  "svg",
+  "math",
+].join(",");
+const EDITING_STYLE_OVERRIDES = [
+  ["pointer-events", "auto"],
+  ["user-select", "text"],
+  ["-webkit-user-select", "text"],
+  ["-webkit-user-modify", "read-write"],
+  ["caret-color", "#0a84ff"],
+  ["cursor", "text"],
+] as const;
+const ISLAND_RUNTIME_ATTRIBUTES = [
+  "contenteditable",
+  "spellcheck",
+  "data-hw-editing",
+  "tabindex",
+  "aria-disabled",
+  "style",
+] as const;
 const PASTE_TAGS = new Set([
   "strong",
   "b",
@@ -113,6 +200,14 @@ const DROP_WITH_CONTENT = new Set([
   "picture",
   "source",
 ]);
+const EDITOR_HISTORY_LIMIT = 100;
+const LINK_TEXT_SELECTION_EVENTS = new Set([
+  "pointerdown",
+  "pointerup",
+  "mousedown",
+  "mouseup",
+  "dblclick",
+]);
 
 let mode: DocumentMode = "preview";
 let suspended = false;
@@ -123,10 +218,37 @@ let findMatchCase = false;
 let findMatches: FindMatch[] = [];
 let activeFindIndex = -1;
 let findTruncated = false;
+let findScopeAvailable = false;
 let findSequence = 0;
 let replacingBatch = false;
+let replayingEditorHistory = false;
+let appHistoryOwnsCommands = false;
+let compositionHistory: CompositionHistoryTransaction | null = null;
+let compositionFinalizeTimer: number | null = null;
 const baseline = new Map<string, string>();
 const dirtyIslandIds = new Set<string>();
+const editableIslandIds = new Set<string>();
+const editorHistory: EditorHistoryEntry[] = [];
+let editorHistoryCursor = 0;
+const historyKnownHtml = new Map<string, string>();
+const historyKnownContributions = new Map<
+  string,
+  HistoryFingerprintContribution
+>();
+const historyIslandIndexById = new Map<string, number>();
+let historyKnownFingerprint = "";
+let historyKnownLength = 0;
+let historyKnownFirstHash = 0;
+let historyKnownSecondHash = 0;
+const originalIslandTags = new Map<string, string>();
+const islandRuntimeBaselines = new Map<
+  string,
+  Map<(typeof ISLAND_RUNTIME_ATTRIBUTES)[number], string | null>
+>();
+const runtimeAttributeSnapshots = new WeakMap<
+  Element,
+  Map<string, string | null>
+>();
 const islandAnchors = new Map<
   string,
   { parent: Node; nextSibling: Node | null }
@@ -141,6 +263,7 @@ interface TextPiece {
 interface TextRun {
   text: string;
   pieces: TextPiece[];
+  islandId: string | null;
 }
 
 interface FindRecomputeOptions {
@@ -150,8 +273,34 @@ interface FindRecomputeOptions {
 }
 
 interface FindMatch {
-  islandId: string;
+  islandId?: string;
   range: Range;
+}
+
+interface EditorHistoryEntry {
+  kind: "native" | "structural";
+  islandId: string;
+  beforeHtml: string;
+  afterHtml: string;
+  beforeFingerprint: string;
+  afterFingerprint: string;
+}
+
+interface HistoryCommandResult {
+  changed: boolean;
+  islandId?: string;
+}
+
+interface IslandSelectionBookmark {
+  start: number;
+  end: number;
+}
+
+interface CompositionHistoryTransaction {
+  islandId: string;
+  beforeHtml: string;
+  beforeFingerprint: string;
+  ended: boolean;
 }
 const editorSessionId = (() => {
   if (location.protocol !== "html-writer:" || location.host !== "document") {
@@ -188,33 +337,245 @@ function currentIsland(): HTMLElement | null {
   return anchor && anchor === focus ? anchor : null;
 }
 
-function normalizedOuterHtml(element: HTMLElement): string {
+function rememberRuntimeAttribute(element: Element, name: string): void {
+  let snapshots = runtimeAttributeSnapshots.get(element);
+  if (!snapshots) {
+    snapshots = new Map<string, string | null>();
+    runtimeAttributeSnapshots.set(element, snapshots);
+  }
+  if (!snapshots.has(name)) {
+    snapshots.set(name, element.getAttribute(name));
+  }
+}
+
+function setRuntimeAttribute(
+  element: Element,
+  name: string,
+  value: string,
+): void {
+  rememberRuntimeAttribute(element, name);
+  element.setAttribute(name, value);
+}
+
+function removeRuntimeAttribute(element: Element, name: string): void {
+  rememberRuntimeAttribute(element, name);
+  element.removeAttribute(name);
+}
+
+function restoreRuntimeAttribute(element: Element, name: string): void {
+  const snapshot = runtimeAttributeSnapshots.get(element)?.get(name);
+  if (snapshot === undefined) {
+    return;
+  }
+  if (snapshot === null) {
+    element.removeAttribute(name);
+  } else {
+    element.setAttribute(name, snapshot);
+  }
+}
+
+function captureIslandRuntimeBaseline(
+  islandId: string,
+  island: HTMLElement,
+): void {
+  islandRuntimeBaselines.set(
+    islandId,
+    new Map(
+      ISLAND_RUNTIME_ATTRIBUTES.map((name) => [
+        name,
+        island.getAttribute(name),
+      ]),
+    ),
+  );
+}
+
+function restoreIslandRuntimeBaseline(element: HTMLElement): boolean {
+  const islandId = element.dataset.hwIsland;
+  const snapshots = islandId
+    ? islandRuntimeBaselines.get(islandId)
+    : undefined;
+  if (!snapshots) {
+    return false;
+  }
+  for (const [name, value] of snapshots) {
+    if (value === null) {
+      element.removeAttribute(name);
+    } else {
+      element.setAttribute(name, value);
+    }
+  }
+  return true;
+}
+
+function setRuntimeStyle(
+  element: HTMLElement,
+  property: string,
+  value: string,
+): void {
+  rememberRuntimeAttribute(element, "style");
+  element.style.setProperty(property, value, "important");
+}
+
+function restoreRuntimeAttributesOnClone(
+  source: HTMLElement,
+  clone: HTMLElement,
+): void {
+  const sourceElements = [source, ...source.querySelectorAll<HTMLElement>("*")];
+  const cloneElements = [clone, ...clone.querySelectorAll<HTMLElement>("*")];
+  for (let index = 0; index < sourceElements.length; index += 1) {
+    const snapshots = runtimeAttributeSnapshots.get(sourceElements[index]!);
+    const cloneElement = cloneElements[index];
+    if (!snapshots || !cloneElement) {
+      continue;
+    }
+    for (const [name, value] of snapshots) {
+      if (value === null) {
+        cloneElement.removeAttribute(name);
+      } else {
+        cloneElement.setAttribute(name, value);
+      }
+    }
+  }
+  restoreIslandRuntimeBaseline(clone);
+}
+
+function cleanIslandClone(element: HTMLElement): HTMLElement {
   const clone = element.cloneNode(true) as HTMLElement;
-  clone.removeAttribute("contenteditable");
-  clone.removeAttribute("spellcheck");
-  clone.removeAttribute("data-hw-editing");
-  for (const descendant of clone.querySelectorAll<HTMLElement>("[contenteditable]")) {
-    descendant.removeAttribute("contenteditable");
-    descendant.removeAttribute("spellcheck");
-    descendant.removeAttribute("data-hw-editing");
+  restoreRuntimeAttributesOnClone(element, clone);
+  return clone;
+}
+
+function copyCleanIslandAttributes(
+  source: HTMLElement,
+  destination: HTMLElement,
+): void {
+  const cleanSource = cleanIslandClone(source);
+  for (const attribute of [...cleanSource.attributes]) {
+    destination.setAttribute(attribute.name, attribute.value);
+  }
+}
+
+function normalizedOuterHtml(element: HTMLElement): string {
+  const clone = cleanIslandClone(element);
+  for (const media of clone.querySelectorAll<HTMLElement>(
+    INSTRUMENTED_PASSIVE_MEDIA_SELECTOR,
+  )) {
+    media.removeAttribute("contenteditable");
   }
   return clone.outerHTML;
 }
 
+interface HistoryStateSnapshot {
+  fingerprint: string;
+  htmlByIsland: Map<string, string>;
+  contributionsByIsland: Map<string, HistoryFingerprintContribution>;
+  length: number;
+  firstHash: number;
+  secondHash: number;
+}
+
+interface HistoryFingerprintContribution {
+  length: number;
+  firstHash: number;
+  secondHash: number;
+}
+
+function historyFingerprintContribution(
+  islandId: string,
+  html: string,
+  islandIndex: number,
+): HistoryFingerprintContribution {
+  let firstHash = 0x811c9dc5;
+  let secondHash = 0x9e3779b9;
+  let length = 0;
+  const append = (value: string): void => {
+    length += value.length;
+    for (let index = 0; index < value.length; index += 1) {
+      const code = value.charCodeAt(index);
+      firstHash = Math.imul(firstHash ^ code, 0x01000193) >>> 0;
+      secondHash =
+        (Math.imul(secondHash ^ code, 33) + (code << (index % 5))) >>> 0;
+    }
+  };
+  append(String(islandIndex));
+  append("\u0000");
+  append(islandId);
+  append("\u0000");
+  append(html);
+  append("\u0001");
+  return { length, firstHash, secondHash };
+}
+
+function historyFingerprint(
+  islandCount: number,
+  length: number,
+  firstHash: number,
+  secondHash: number,
+): string {
+  return `${islandCount}:${length}:${firstHash.toString(16)}:${secondHash.toString(16)}`;
+}
+
+function captureHistoryState(): HistoryStateSnapshot {
+  let length = 0;
+  let firstHash = 0;
+  let secondHash = 0;
+  const htmlByIsland = new Map<string, string>();
+  const contributionsByIsland = new Map<
+    string,
+    HistoryFingerprintContribution
+  >();
+
+  let islandIndex = 0;
+  for (const islandId of baseline.keys()) {
+    const island = document.querySelector<HTMLElement>(
+      `[data-hw-island="${CSS.escape(islandId)}"]`,
+    );
+    const html = island ? normalizedOuterHtml(island) : "";
+    const contribution = historyFingerprintContribution(
+      islandId,
+      html,
+      islandIndex,
+    );
+    htmlByIsland.set(islandId, html);
+    contributionsByIsland.set(islandId, contribution);
+    length += contribution.length;
+    firstHash = (firstHash ^ contribution.firstHash) >>> 0;
+    secondHash = (secondHash + contribution.secondHash) >>> 0;
+    islandIndex += 1;
+  }
+  return {
+    fingerprint: historyFingerprint(
+      islandIndex,
+      length,
+      firstHash,
+      secondHash,
+    ),
+    htmlByIsland,
+    contributionsByIsland,
+    length,
+    firstHash,
+    secondHash,
+  };
+}
+
+function structuralDocumentFingerprint(): string {
+  return captureHistoryState().fingerprint;
+}
+
 function isHiddenForFind(
-  element: HTMLElement,
+  element: Element,
   includeAncestors = false,
 ): boolean {
-  let current: HTMLElement | null = element;
+  let current: Element | null = element;
   while (current) {
     const style = getComputedStyle(current);
     if (
-      current.hidden ||
-      current.inert ||
-      current.getAttribute("aria-hidden") === "true" ||
+      (current instanceof HTMLElement && current.hidden) ||
       style.display === "none" ||
       style.visibility === "hidden" ||
-      style.visibility === "collapse"
+      style.visibility === "collapse" ||
+      style.contentVisibility === "hidden" ||
+      Number.parseFloat(style.opacity) === 0
     ) {
       return true;
     }
@@ -226,60 +587,112 @@ function isHiddenForFind(
   return false;
 }
 
-function collectTextRuns(island: HTMLElement): TextRun[] {
-  if (isHiddenForFind(island, true)) {
-    return [];
+function visitTextRuns(
+  root: HTMLElement,
+  visitor: (run: TextRun) => boolean,
+): void {
+  if (isHiddenForFind(root, true)) {
+    return;
   }
-  const runs: TextRun[] = [];
   let text = "";
   let pieces: TextPiece[] = [];
+  let runIslandId: string | null = null;
 
-  const flush = (): void => {
+  const flush = (): boolean => {
+    let shouldContinue = true;
     if (text.length > 0 && pieces.length > 0) {
-      runs.push({ text, pieces });
+      shouldContinue = visitor({ text, pieces, islandId: runIslandId });
     }
     text = "";
     pieces = [];
+    runIslandId = null;
+    return shouldContinue;
   };
 
-  const visit = (node: Node): void => {
+  const visit = (
+    node: Node,
+    inheritedIslandId: string | null,
+    inheritedEditingLock = false,
+  ): boolean => {
     if (node instanceof Text) {
       const value = node.data;
       if (value.length > 0) {
+        if (
+          pieces.length > 0 &&
+          runIslandId !== inheritedIslandId &&
+          !flush()
+        ) {
+          return false;
+        }
+        runIslandId = inheritedIslandId;
         const start = text.length;
         text += value;
         pieces.push({ node, start, end: text.length });
       }
-      return;
+      return true;
     }
-    if (!(node instanceof HTMLElement)) {
-      return;
+    if (!(node instanceof Element)) {
+      return true;
     }
-    const isRoot = node === island;
-    const locked =
-      !isRoot &&
-      (node.contentEditable === "false" ||
-        isHiddenForFind(node) ||
-        FIND_LOCKED_TAGS.has(node.tagName));
-    if (locked || node.tagName === "BR") {
-      flush();
-      return;
+    if (isHiddenForFind(node) || FIND_OMITTED_TAGS.has(node.tagName)) {
+      return flush();
     }
+    if (node.tagName === "BR") {
+      return flush();
+    }
+    const isRoot = node === root;
     const boundary = !isRoot && FIND_BOUNDARY_TAGS.has(node.tagName);
-    if (boundary) {
-      flush();
+    if (boundary && !flush()) {
+      return false;
     }
-    for (const child of node.childNodes) {
-      visit(child);
+    const editingLocked =
+      inheritedEditingLock ||
+      (!isRoot &&
+        node instanceof HTMLElement &&
+        node.getAttribute("contenteditable")?.toLowerCase() === "false");
+    const ownIslandId = editingLocked
+      ? null
+      : node instanceof HTMLElement &&
+          node.dataset.hwIsland &&
+          baseline.has(node.dataset.hwIsland)
+        ? node.dataset.hwIsland
+        : inheritedIslandId;
+    if (node.tagName === "DETAILS" && !node.hasAttribute("open")) {
+      let summary: Element | null = node.firstElementChild;
+      while (summary && summary.tagName !== "SUMMARY") {
+        summary = summary.nextElementSibling;
+      }
+      if (summary && !visit(summary, ownIslandId, editingLocked)) {
+        return false;
+      }
+    } else {
+      for (let child = node.firstChild; child; child = child.nextSibling) {
+        if (!visit(child, ownIslandId, editingLocked)) {
+          return false;
+        }
+      }
     }
-    if (boundary) {
-      flush();
-    }
+    return !boundary || flush();
   };
 
-  visit(island);
-  flush();
-  return runs;
+  if (visit(root, null)) {
+    flush();
+  }
+}
+
+function visitDocumentTextRuns(visitor: (run: TextRun) => boolean): void {
+  if (document.body) {
+    visitTextRuns(document.body, visitor);
+  }
+}
+
+function hasFindableText(): boolean {
+  let found = false;
+  visitDocumentTextRuns((run) => {
+    found = /\S/u.test(run.text);
+    return !found;
+  });
+  return found;
 }
 
 function rangeForOffsets(run: TextRun, start: number, end: number): Range | null {
@@ -366,8 +779,11 @@ function emitFindState(replacements?: number): void {
     matchCount: findMatches.length,
     activeMatch: activeFindIndex >= 0 ? activeFindIndex + 1 : 0,
     truncated: findTruncated,
-    scopeAvailable: baseline.size > 0,
-    replaceAllowed: mode === "edit" && !suspended && baseline.size > 0,
+    scopeAvailable: findScopeAvailable,
+    replaceAllowed:
+      mode === "edit" && !suspended && editableIslandIds.size > 0,
+    editingUnavailable:
+      mode === "edit" && !suspended && editableIslandIds.size === 0,
     ...(replacements === undefined ? {} : { replacements }),
     sequence: findSequence,
   };
@@ -383,32 +799,29 @@ function recomputeFind(
   findMatchCase = matchCase;
   findMatches = [];
   findTruncated = false;
+  findScopeAvailable = hasFindableText();
 
   if (query.length > 0) {
     const matchText = createLiteralMatcher(query, matchCase);
-    outer: for (const island of document.querySelectorAll<HTMLElement>(
-      ISLAND_SELECTOR,
-    )) {
-      const islandId = island.dataset.hwIsland;
-      if (!islandId || !baseline.has(islandId)) {
-        continue;
-      }
-      for (const run of collectTextRuns(island)) {
-        for (const match of matchText(
-          run.text,
-          FIND_MATCH_LIMIT - findMatches.length,
-        )) {
-          const range = rangeForOffsets(run, match.start, match.end);
-          if (range) {
-            findMatches.push({ islandId, range });
-          }
-          if (findMatches.length >= FIND_MATCH_LIMIT) {
-            findTruncated = true;
-            break outer;
-          }
+    visitDocumentTextRuns((run) => {
+      for (const match of matchText(
+        run.text,
+        FIND_MATCH_LIMIT - findMatches.length,
+      )) {
+        const range = rangeForOffsets(run, match.start, match.end);
+        if (range) {
+          findMatches.push({
+            range,
+            ...(run.islandId ? { islandId: run.islandId } : {}),
+          });
+        }
+        if (findMatches.length >= FIND_MATCH_LIMIT) {
+          findTruncated = true;
+          return false;
         }
       }
-    }
+      return true;
+    });
   }
 
   const startAtOrAfterIndex = options.startAtOrAfter
@@ -511,7 +924,13 @@ function restoreAcceptedPatches(patches: readonly EditorPatch[]): void {
   }
   savedRange = null;
   activeIslandId = null;
+  editorHistory.length = 0;
+  editorHistoryCursor = 0;
+  appHistoryOwnsCommands = false;
+  clearCompositionFinalizeTimer();
+  compositionHistory = null;
   updateEditingState();
+  synchronizeKnownHistoryState();
   notifySelection();
   if (findQuery) {
     recomputeFind(findQuery, findMatchCase, {
@@ -550,6 +969,44 @@ function queryEnabled(command: string): boolean {
   }
 }
 
+function singleDirectListItem(island: HTMLElement): HTMLLIElement | null {
+  if (island.tagName !== "UL" && island.tagName !== "OL") {
+    return null;
+  }
+  const significantNodes = [...island.childNodes].filter(
+    (node) => !(node instanceof Text && node.data.trim().length === 0),
+  );
+  return significantNodes.length === 1 &&
+    significantNodes[0] instanceof HTMLLIElement
+    ? significantNodes[0]
+    : null;
+}
+
+function canRunListCommand(
+  island: HTMLElement | null,
+  listTag: "ul" | "ol",
+): boolean {
+  if (!island) {
+    return false;
+  }
+  if (BLOCK_TAGS.has(island.tagName)) {
+    return true;
+  }
+  if (island.tagName !== "UL" && island.tagName !== "OL") {
+    return false;
+  }
+  if (island.tagName.toLowerCase() !== listTag) {
+    return true;
+  }
+  const islandId = island.dataset.hwIsland;
+  const originalTag = islandId ? originalIslandTags.get(islandId) : undefined;
+  return Boolean(
+    originalTag &&
+      BLOCK_TAGS.has(originalTag) &&
+      singleDirectListItem(island),
+  );
+}
+
 function selectionState(): EditorSelectionState {
   const island = currentIsland();
   const link = document
@@ -567,7 +1024,11 @@ function selectionState(): EditorSelectionState {
       ? blockTag
       : "other";
   return {
-    active: mode === "edit" && !suspended && island !== null,
+    active:
+      mode === "edit" &&
+      !suspended &&
+      Boolean(island?.dataset.hwIsland) &&
+      editableIslandIds.has(island?.dataset.hwIsland ?? ""),
     islandId: island?.dataset.hwIsland,
     block,
     bold: queryState("bold"),
@@ -577,10 +1038,17 @@ function selectionState(): EditorSelectionState {
     ...(link?.getAttribute("href")
       ? { linkHref: link.getAttribute("href") ?? undefined }
       : {}),
-    orderedList: queryState("insertOrderedList"),
-    unorderedList: queryState("insertUnorderedList"),
-    canUndo: queryEnabled("undo"),
-    canRedo: queryEnabled("redo"),
+    canToggleOrderedList: canRunListCommand(island, "ol"),
+    canToggleUnorderedList: canRunListCommand(island, "ul"),
+    orderedList: island?.tagName === "OL" || queryState("insertOrderedList"),
+    unorderedList:
+      island?.tagName === "UL" || queryState("insertUnorderedList"),
+    canUndo: appHistoryOwnsCommands
+      ? editorHistoryCursor > 0
+      : queryEnabled("undo"),
+    canRedo: appHistoryOwnsCommands
+      ? editorHistoryCursor < editorHistory.length
+      : queryEnabled("redo"),
   };
 }
 
@@ -594,6 +1062,136 @@ function notifySelection(): void {
   ipcRenderer.send("editor:selection-state", selectionState());
 }
 
+function lockedAffordanceForTarget(
+  target: EventTarget | null,
+  selector = ACTIVE_AFFORDANCE_SELECTOR,
+): Element | null {
+  if (!(target instanceof Element)) {
+    return null;
+  }
+  const affordance = target.closest(selector);
+  if (!affordance) {
+    return null;
+  }
+  const editableIsland = target.closest<HTMLElement>(ISLAND_SELECTOR);
+  return affordance === editableIsland &&
+    editableIslandIds.has(editableIsland?.dataset.hwIsland ?? "")
+    ? null
+    : affordance;
+}
+
+function allowsLinkedTextSelection(event: Event, affordance: Element): boolean {
+  if (
+    mode !== "edit" ||
+    suspended ||
+    !LINK_TEXT_SELECTION_EVENTS.has(event.type) ||
+    !(event instanceof MouseEvent) ||
+    event.button !== 0 ||
+    !(affordance instanceof HTMLAnchorElement) ||
+    !affordance.hasAttribute("href")
+  ) {
+    return false;
+  }
+  const island = affordance.closest<HTMLElement>(ISLAND_SELECTOR);
+  const islandId = island?.dataset.hwIsland;
+  return Boolean(
+    island &&
+      islandId &&
+      editableIslandIds.has(islandId),
+  );
+}
+
+function blockLockedActivation(event: Event): void {
+  const affordance = lockedAffordanceForTarget(
+    event.target,
+    CLICK_AFFORDANCE_SELECTOR,
+  );
+  if (affordance && !allowsLinkedTextSelection(event, affordance)) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+}
+
+function enforceSafeDocumentFocus(event?: Event): void {
+  if (!document.body) {
+    return;
+  }
+  const activeElement =
+    event?.target instanceof HTMLElement
+      ? event.target
+      : document.activeElement;
+  if (
+    activeElement instanceof HTMLElement &&
+    lockedAffordanceForTarget(activeElement)
+  ) {
+    activeElement.blur();
+  }
+}
+
+function restoreEditingSurface(island: HTMLElement): void {
+  const islandId = island.dataset.hwIsland;
+  if (islandId) {
+    editableIslandIds.delete(islandId);
+  }
+  if (!restoreIslandRuntimeBaseline(island)) {
+    for (const attribute of ISLAND_RUNTIME_ATTRIBUTES) {
+      restoreRuntimeAttribute(island, attribute);
+    }
+  }
+  for (const descendant of island.querySelectorAll("*")) {
+    restoreRuntimeAttribute(descendant, "style");
+  }
+}
+
+function establishEditableSurface(island: HTMLElement): boolean {
+  const islandId = island.dataset.hwIsland;
+  if (!islandId || !baseline.has(islandId) || isHiddenForFind(island, true)) {
+    return false;
+  }
+  setRuntimeAttribute(island, "contenteditable", "true");
+  setRuntimeAttribute(island, "spellcheck", "true");
+  setRuntimeAttribute(island, "data-hw-editing", "true");
+  setRuntimeAttribute(island, "tabindex", "0");
+  removeRuntimeAttribute(island, "aria-disabled");
+  const editingElements = [island];
+  for (const descendant of island.querySelectorAll<HTMLElement>("*")) {
+    if (!descendant.closest(LOCKED_EDITING_DESCENDANT_SELECTOR)) {
+      editingElements.push(descendant);
+    }
+  }
+  for (const element of editingElements) {
+    const neutralizedAffordance =
+      element !== island && element.matches(ACTIVE_AFFORDANCE_SELECTOR);
+    for (const [property, value] of EDITING_STYLE_OVERRIDES) {
+      if (property !== "pointer-events" || !neutralizedAffordance) {
+        setRuntimeStyle(element, property, value);
+      }
+    }
+  }
+
+  const style = getComputedStyle(island);
+  const descendantsAreEditable = editingElements.slice(1).every((element) => {
+    const descendantStyle = getComputedStyle(element);
+    return (
+      descendantStyle.userSelect !== "none" &&
+      descendantStyle.getPropertyValue("-webkit-user-modify") !== "read-only"
+    );
+  });
+  const editable =
+    island.isContentEditable &&
+    !isHiddenForFind(island, true) &&
+    style.pointerEvents !== "none" &&
+    style.userSelect !== "none" &&
+    style.getPropertyValue("-webkit-user-modify") !== "read-only" &&
+    descendantsAreEditable;
+  if (!editable) {
+    restoreEditingSurface(island);
+    return false;
+  }
+  editableIslandIds.add(islandId);
+  return true;
+}
+
 function setMode(nextMode: DocumentMode): void {
   mode = nextMode;
   document.documentElement.dataset.hwMode = nextMode;
@@ -603,16 +1201,30 @@ function setMode(nextMode: DocumentMode): void {
 }
 
 function updateEditingState(): void {
-  const editable = mode === "edit" && !suspended;
+  const wantsEditing = mode === "edit" && !suspended;
   document.documentElement.dataset.hwSuspended = String(suspended);
-  for (const island of document.querySelectorAll<HTMLElement>(ISLAND_SELECTOR)) {
-    island.contentEditable = String(editable);
-    island.spellcheck = editable;
-    if (editable) {
-      island.dataset.hwEditing = "true";
-    } else {
-      delete island.dataset.hwEditing;
+  const islands = [
+    ...document.querySelectorAll<HTMLElement>(ISLAND_SELECTOR),
+  ];
+  for (const island of islands) {
+    restoreEditingSurface(island);
+  }
+  for (const media of document.querySelectorAll(
+    INSTRUMENTED_PASSIVE_MEDIA_SELECTOR,
+  )) {
+    removeRuntimeAttribute(media, "contenteditable");
+  }
+  enforceSafeDocumentFocus();
+
+  if (wantsEditing) {
+    for (const island of islands) {
+      establishEditableSurface(island);
     }
+  }
+  if (wantsEditing && baseline.size > 0 && editableIslandIds.size === 0) {
+    document.documentElement.dataset.hwEditingUnavailable = "true";
+  } else {
+    delete document.documentElement.dataset.hwEditingUnavailable;
   }
 }
 
@@ -622,16 +1234,112 @@ function restoreSelection(): HTMLElement | null {
         `[data-hw-island="${CSS.escape(activeIslandId)}"]`,
       )
     : null;
-  if (!island || mode !== "edit" || suspended) {
+  if (
+    !island ||
+    mode !== "edit" ||
+    suspended ||
+    !editableIslandIds.has(island.dataset.hwIsland ?? "")
+  ) {
     return null;
   }
+  const rangeToRestore =
+    savedRange && document.contains(savedRange.commonAncestorContainer)
+      ? savedRange.cloneRange()
+      : null;
   island.focus({ preventScroll: true });
-  if (savedRange && document.contains(savedRange.commonAncestorContainer)) {
+  if (rangeToRestore) {
     const selection = document.getSelection();
     selection?.removeAllRanges();
-    selection?.addRange(savedRange);
+    selection?.addRange(rangeToRestore);
+    savedRange = rangeToRestore.cloneRange();
   }
   return island;
+}
+
+function placeCaretAtEnd(element: HTMLElement): Range {
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  let lastText: Text | null = null;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node instanceof Text) {
+      lastText = node;
+    }
+  }
+  const range = document.createRange();
+  if (lastText) {
+    range.setStart(lastText, lastText.data.length);
+  } else {
+    range.selectNodeContents(element);
+    range.collapse(false);
+  }
+  range.collapse(true);
+  const selection = document.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+  savedRange = range.cloneRange();
+  return range;
+}
+
+function captureIslandSelection(
+  island: HTMLElement,
+): IslandSelectionBookmark | null {
+  const selection = document.getSelection();
+  if (
+    !selection ||
+    selection.rangeCount === 0 ||
+    islandForNode(selection.anchorNode) !== island ||
+    islandForNode(selection.focusNode) !== island
+  ) {
+    return null;
+  }
+  const selected = selection.getRangeAt(0);
+  const prefix = document.createRange();
+  prefix.selectNodeContents(island);
+  prefix.setEnd(selected.startContainer, selected.startOffset);
+  const throughSelection = document.createRange();
+  throughSelection.selectNodeContents(island);
+  throughSelection.setEnd(selected.endContainer, selected.endOffset);
+  return {
+    start: prefix.toString().length,
+    end: throughSelection.toString().length,
+  };
+}
+
+function restoreIslandSelection(
+  island: HTMLElement,
+  bookmark: IslandSelectionBookmark,
+): boolean {
+  const walker = document.createTreeWalker(island, NodeFilter.SHOW_TEXT);
+  const textNodes: Text[] = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node instanceof Text) {
+      textNodes.push(node);
+    }
+  }
+  if (textNodes.length === 0) {
+    return false;
+  }
+  const totalLength = textNodes.reduce((total, node) => total + node.data.length, 0);
+  const pointForOffset = (rawOffset: number): { node: Text; offset: number } => {
+    let remaining = Math.max(0, Math.min(rawOffset, totalLength));
+    for (const node of textNodes) {
+      if (remaining <= node.data.length) {
+        return { node, offset: remaining };
+      }
+      remaining -= node.data.length;
+    }
+    const node = textNodes.at(-1)!;
+    return { node, offset: node.data.length };
+  };
+  const start = pointForOffset(bookmark.start);
+  const end = pointForOffset(Math.max(bookmark.start, bookmark.end));
+  const range = document.createRange();
+  range.setStart(start.node, start.offset);
+  range.setEnd(end.node, end.offset);
+  const selection = document.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+  savedRange = range.cloneRange();
+  return true;
 }
 
 function preserveMarkerAfterCommand(islandId: string): HTMLElement | null {
@@ -651,41 +1359,372 @@ function preserveMarkerAfterCommand(islandId: string): HTMLElement | null {
       candidate.tagName === "OL"
     ) {
       candidate.dataset.hwIsland = islandId;
-      candidate.contentEditable = "true";
-      candidate.spellcheck = true;
-      candidate.dataset.hwEditing = "true";
-      return candidate;
+      return establishEditableSurface(candidate) ? candidate : null;
     }
     candidate = candidate.parentElement;
   }
   return null;
 }
 
+function synchronizeKnownHistoryState(
+  snapshot = captureHistoryState(),
+): void {
+  historyKnownHtml.clear();
+  for (const [islandId, html] of snapshot.htmlByIsland) {
+    historyKnownHtml.set(islandId, html);
+  }
+  historyKnownContributions.clear();
+  for (const [islandId, contribution] of snapshot.contributionsByIsland) {
+    historyKnownContributions.set(islandId, contribution);
+  }
+  historyKnownFingerprint = snapshot.fingerprint;
+  historyKnownLength = snapshot.length;
+  historyKnownFirstHash = snapshot.firstHash;
+  historyKnownSecondHash = snapshot.secondHash;
+}
+
+function updateKnownHistoryIsland(
+  islandId: string,
+  html: string,
+): string | null {
+  const islandIndex = historyIslandIndexById.get(islandId);
+  const previous = historyKnownContributions.get(islandId);
+  if (islandIndex === undefined || !previous) {
+    return null;
+  }
+  const next = historyFingerprintContribution(islandId, html, islandIndex);
+  historyKnownLength += next.length - previous.length;
+  historyKnownFirstHash =
+    (historyKnownFirstHash ^ previous.firstHash ^ next.firstHash) >>> 0;
+  historyKnownSecondHash =
+    (historyKnownSecondHash - previous.secondHash + next.secondHash) >>> 0;
+  historyKnownHtml.set(islandId, html);
+  historyKnownContributions.set(islandId, next);
+  historyKnownFingerprint = historyFingerprint(
+    baseline.size,
+    historyKnownLength,
+    historyKnownFirstHash,
+    historyKnownSecondHash,
+  );
+  return historyKnownFingerprint;
+}
+
+function recordEditorHistory(
+  kind: EditorHistoryEntry["kind"],
+  islandId: string,
+  beforeHtml: string,
+  beforeFingerprint: string,
+  afterIsland: HTMLElement,
+): void {
+  const mayUpdateIncrementally =
+    kind === "native" &&
+    historyKnownFingerprint === beforeFingerprint &&
+    historyKnownHtml.get(islandId) === beforeHtml &&
+    historyKnownContributions.has(islandId) &&
+    historyIslandIndexById.has(islandId);
+  const snapshot = mayUpdateIncrementally ? null : captureHistoryState();
+  const afterHtml = snapshot
+    ? snapshot.htmlByIsland.get(islandId) ?? normalizedOuterHtml(afterIsland)
+    : normalizedOuterHtml(afterIsland);
+  if (afterHtml === beforeHtml) {
+    if (snapshot) {
+      synchronizeKnownHistoryState(snapshot);
+    }
+    return;
+  }
+  const afterFingerprint = snapshot
+    ? snapshot.fingerprint
+    : updateKnownHistoryIsland(islandId, afterHtml);
+  if (!afterFingerprint) {
+    synchronizeKnownHistoryState();
+    return;
+  }
+  if (editorHistoryCursor < editorHistory.length) {
+    editorHistory.splice(editorHistoryCursor);
+  }
+  editorHistory.push({
+    kind,
+    islandId,
+    beforeHtml,
+    afterHtml,
+    beforeFingerprint,
+    afterFingerprint,
+  });
+  editorHistoryCursor = editorHistory.length;
+  if (kind === "structural") {
+    appHistoryOwnsCommands = true;
+  }
+  if (editorHistory.length > EDITOR_HISTORY_LIMIT) {
+    const excess = editorHistory.length - EDITOR_HISTORY_LIMIT;
+    editorHistory.splice(0, excess);
+    editorHistoryCursor -= excess;
+  }
+  if (snapshot) {
+    synchronizeKnownHistoryState(snapshot);
+  }
+}
+
+function clearCompositionFinalizeTimer(): void {
+  if (compositionFinalizeTimer !== null) {
+    window.clearTimeout(compositionFinalizeTimer);
+    compositionFinalizeTimer = null;
+  }
+}
+
+function finalizeCompositionHistory(): void {
+  clearCompositionFinalizeTimer();
+  const transaction = compositionHistory;
+  compositionHistory = null;
+  if (!transaction) {
+    return;
+  }
+  const island = document.querySelector<HTMLElement>(
+    `[data-hw-island="${CSS.escape(transaction.islandId)}"]`,
+  );
+  if (!island) {
+    synchronizeKnownHistoryState();
+    return;
+  }
+  recordEditorHistory(
+    "native",
+    transaction.islandId,
+    transaction.beforeHtml,
+    transaction.beforeFingerprint,
+    island,
+  );
+  sendPatches(transaction.islandId);
+  if (findQuery) {
+    recomputeFind(findQuery, findMatchCase, {
+      preferredIndex: activeFindIndex,
+    });
+  }
+  notifySelection();
+}
+
+function scheduleCompositionHistoryFinalization(): void {
+  clearCompositionFinalizeTimer();
+  compositionFinalizeTimer = window.setTimeout(
+    finalizeCompositionHistory,
+    0,
+  );
+}
+
+function settleCompositionBeforeMutation(): boolean {
+  if (!compositionHistory) {
+    return true;
+  }
+  if (!compositionHistory.ended) {
+    return false;
+  }
+  finalizeCompositionHistory();
+  return true;
+}
+
+function beginCompositionHistory(target: EventTarget | null): void {
+  if (mode !== "edit" || suspended) {
+    return;
+  }
+  if (compositionHistory) {
+    finalizeCompositionHistory();
+  }
+  const island =
+    (target instanceof Node ? islandForNode(target) : null) ??
+    currentIsland() ??
+    (activeIslandId
+      ? document.querySelector<HTMLElement>(
+          `[data-hw-island="${CSS.escape(activeIslandId)}"]`,
+        )
+      : null);
+  const islandId = island?.dataset.hwIsland;
+  if (!island || !islandId || !editableIslandIds.has(islandId)) {
+    return;
+  }
+  compositionHistory = {
+    islandId,
+    beforeHtml:
+      historyKnownHtml.get(islandId) ??
+      baseline.get(islandId) ??
+      normalizedOuterHtml(island),
+    beforeFingerprint:
+      historyKnownFingerprint || structuralDocumentFingerprint(),
+    ended: false,
+  };
+}
+
+function editorHistoryEntryAtBoundary(
+  entry: EditorHistoryEntry,
+  direction: "undo" | "redo",
+): boolean {
+  const island = document.querySelector<HTMLElement>(
+    `[data-hw-island="${CSS.escape(entry.islandId)}"]`,
+  );
+  const expectedHtml =
+    direction === "undo" ? entry.afterHtml : entry.beforeHtml;
+  const expectedFingerprint =
+    direction === "undo"
+      ? entry.afterFingerprint
+      : entry.beforeFingerprint;
+  return (
+    Boolean(island) &&
+    normalizedOuterHtml(island!) === expectedHtml &&
+    structuralDocumentFingerprint() === expectedFingerprint
+  );
+}
+
+function restoreEditorHistorySnapshot(
+  islandId: string,
+  html: string,
+): boolean {
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const replacement = template.content.firstElementChild;
+  if (
+    !(replacement instanceof HTMLElement) ||
+    template.content.children.length !== 1 ||
+    replacement.dataset.hwIsland !== islandId
+  ) {
+    return false;
+  }
+  const current = document.querySelector<HTMLElement>(
+    `[data-hw-island="${CSS.escape(islandId)}"]`,
+  );
+  if (!current) {
+    return false;
+  }
+
+  editableIslandIds.delete(islandId);
+  current.replaceWith(replacement);
+  savedRange = null;
+  activeIslandId = islandId;
+  updateEditingState();
+
+  const restored = document.querySelector<HTMLElement>(
+    `[data-hw-island="${CSS.escape(islandId)}"]`,
+  );
+  if (!restored) {
+    return false;
+  }
+  if (editableIslandIds.has(islandId)) {
+    restored.focus({ preventScroll: true });
+    placeCaretAtEnd(restored);
+  }
+  if (findQuery) {
+    recomputeFind(findQuery, findMatchCase, {
+      preferredIndex: activeFindIndex,
+    });
+  } else {
+    findScopeAvailable = hasFindableText();
+    emitFindState();
+  }
+  return true;
+}
+
+function replayEditorHistory(
+  direction: "undo" | "redo",
+): HistoryCommandResult | null {
+  const entry =
+    direction === "undo"
+      ? editorHistory[editorHistoryCursor - 1]
+      : editorHistory[editorHistoryCursor];
+  if (!entry || !editorHistoryEntryAtBoundary(entry, direction)) {
+    return null;
+  }
+
+  replayingEditorHistory = true;
+  let changed = false;
+  try {
+    changed = restoreEditorHistorySnapshot(
+      entry.islandId,
+      direction === "undo" ? entry.beforeHtml : entry.afterHtml,
+    );
+  } finally {
+    replayingEditorHistory = false;
+  }
+  if (changed) {
+    editorHistoryCursor += direction === "undo" ? -1 : 1;
+    synchronizeKnownHistoryState();
+  }
+  return { changed, islandId: entry.islandId };
+}
+
+function reconcileNativeHistory(direction: "undo" | "redo"): void {
+  const fingerprint = structuralDocumentFingerprint();
+  if (direction === "undo") {
+    for (let index = editorHistoryCursor - 1; index >= 0; index -= 1) {
+      if (editorHistory[index]!.beforeFingerprint === fingerprint) {
+        editorHistoryCursor = index;
+        synchronizeKnownHistoryState();
+        return;
+      }
+    }
+  } else {
+    for (let index = editorHistoryCursor; index < editorHistory.length; index += 1) {
+      if (editorHistory[index]!.afterFingerprint === fingerprint) {
+        editorHistoryCursor = index + 1;
+        synchronizeKnownHistoryState();
+        return;
+      }
+    }
+  }
+  synchronizeKnownHistoryState();
+}
+
+function executeHistoryCommand(
+  direction: "undo" | "redo",
+): HistoryCommandResult {
+  if (mode !== "edit" || suspended) {
+    return { changed: false };
+  }
+  if (appHistoryOwnsCommands) {
+    return replayEditorHistory(direction) ?? { changed: false };
+  }
+
+  const island = restoreSelection();
+  const islandId = island?.dataset.hwIsland ?? activeIslandId ?? undefined;
+  if (!islandId) {
+    return { changed: false };
+  }
+  return {
+    changed: document.execCommand(direction),
+    islandId,
+  };
+}
+
 function convertIslandToList(
   island: HTMLElement,
   islandId: string,
   listTag: "ul" | "ol",
+  selectionBookmark: IslandSelectionBookmark | null,
 ): boolean {
+  if (!canRunListCommand(island, listTag)) {
+    return false;
+  }
   if (island.tagName === "UL" || island.tagName === "OL") {
     if (island.tagName.toLowerCase() === listTag) {
-      return false;
+      return replaceIslandBlock(
+        island,
+        islandId,
+        "p",
+        selectionBookmark,
+      );
     }
     const list = document.createElement(listTag);
-    for (const attribute of [...island.attributes]) {
-      list.setAttribute(attribute.name, attribute.value);
-    }
+    copyCleanIslandAttributes(island, list);
     while (island.firstChild) {
       list.append(island.firstChild);
     }
     island.replaceWith(list);
-    list.contentEditable = "true";
-    list.spellcheck = true;
-    list.dataset.hwEditing = "true";
+    if (!establishEditableSurface(list)) {
+      while (list.firstChild) {
+        island.append(list.firstChild);
+      }
+      list.replaceWith(island);
+      return false;
+    }
     activeIslandId = islandId;
-    if (savedRange && document.contains(savedRange.commonAncestorContainer)) {
-      const selection = document.getSelection();
-      selection?.removeAllRanges();
-      selection?.addRange(savedRange);
+    list.focus({ preventScroll: true });
+    if (!selectionBookmark || !restoreIslandSelection(list, selectionBookmark)) {
+      placeCaretAtEnd(list);
     }
     return true;
   }
@@ -694,39 +1733,106 @@ function convertIslandToList(
   }
 
   const list = document.createElement(listTag);
-  list.dataset.hwIsland = islandId;
+  copyCleanIslandAttributes(island, list);
   const item = document.createElement("li");
   while (island.firstChild) {
     item.append(island.firstChild);
   }
   list.append(item);
   island.replaceWith(list);
-  list.contentEditable = "true";
-  list.spellcheck = true;
-  list.dataset.hwEditing = "true";
+  if (!establishEditableSurface(list)) {
+    while (item.firstChild) {
+      island.append(item.firstChild);
+    }
+    list.replaceWith(island);
+    return false;
+  }
 
-  const range = document.createRange();
-  range.selectNodeContents(item);
-  range.collapse(false);
-  const selection = document.getSelection();
-  selection?.removeAllRanges();
-  selection?.addRange(range);
-  savedRange = range.cloneRange();
+  list.focus({ preventScroll: true });
+  placeCaretAtEnd(item);
   activeIslandId = islandId;
   return true;
 }
 
+function replaceIslandBlock(
+  island: HTMLElement,
+  islandId: string,
+  blockTag: "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6",
+  selectionBookmark: IslandSelectionBookmark | null,
+): boolean {
+  const sourceListItem = singleDirectListItem(island);
+  if (
+    (!BLOCK_TAGS.has(island.tagName) && !sourceListItem) ||
+    island.tagName.toLowerCase() === blockTag
+  ) {
+    return false;
+  }
+
+  const replacement = document.createElement(blockTag);
+  copyCleanIslandAttributes(island, replacement);
+  const contentSource = sourceListItem ?? island;
+  while (contentSource.firstChild) {
+    replacement.append(contentSource.firstChild);
+  }
+  island.replaceWith(replacement);
+  if (!establishEditableSurface(replacement)) {
+    while (replacement.firstChild) {
+      contentSource.append(replacement.firstChild);
+    }
+    replacement.replaceWith(island);
+    establishEditableSurface(island);
+    return false;
+  }
+
+  activeIslandId = islandId;
+  replacement.focus({ preventScroll: true });
+  if (
+    !selectionBookmark ||
+    !restoreIslandSelection(replacement, selectionBookmark)
+  ) {
+    placeCaretAtEnd(replacement);
+  }
+  return true;
+}
+
 function execute(command: EditorCommand): boolean {
+  if (!settleCompositionBeforeMutation()) {
+    return false;
+  }
+  if (command.name === "undo" || command.name === "redo") {
+    const result = executeHistoryCommand(command.name);
+    if (result.islandId) {
+      const resultingIsland = preserveMarkerAfterCommand(result.islandId);
+      if (resultingIsland) {
+        enforceSafeDocumentFocus();
+      }
+      sendPatches(result.islandId);
+    }
+    notifySelection();
+    return result.changed;
+  }
+
   const island = restoreSelection();
-  if (!island && command.name !== "undo" && command.name !== "redo") {
+  if (!island) {
     return false;
   }
   const islandId = island?.dataset.hwIsland ?? activeIslandId;
   if (!islandId) {
     return false;
   }
+  const selectionBookmark = captureIslandSelection(island);
 
   document.execCommand("styleWithCSS", false, "false");
+  const structuralChange =
+    command.name === "unordered-list" ||
+    command.name === "ordered-list" ||
+    command.name === "format-block";
+  const beforeStructuralHtml = structuralChange
+    ? normalizedOuterHtml(island)
+    : undefined;
+  const beforeStructuralFingerprint = structuralChange
+    ? structuralDocumentFingerprint()
+    : undefined;
   let changed = false;
   switch (command.name) {
     case "bold":
@@ -739,19 +1845,24 @@ function execute(command: EditorCommand): boolean {
       changed = document.execCommand("underline");
       break;
     case "unordered-list":
-      changed = island ? convertIslandToList(island, islandId, "ul") : false;
+      changed = island
+        ? convertIslandToList(island, islandId, "ul", selectionBookmark)
+        : false;
       break;
     case "ordered-list":
-      changed = island ? convertIslandToList(island, islandId, "ol") : false;
-      break;
-    case "undo":
-      changed = document.execCommand("undo");
-      break;
-    case "redo":
-      changed = document.execCommand("redo");
+      changed = island
+        ? convertIslandToList(island, islandId, "ol", selectionBookmark)
+        : false;
       break;
     case "format-block":
-      changed = document.execCommand("formatBlock", false, command.value);
+      changed = island
+        ? replaceIslandBlock(
+            island,
+            islandId,
+            command.value,
+            selectionBookmark,
+          )
+        : false;
       break;
     case "link":
       if (!isSafeLinkHref(command.href)) {
@@ -764,7 +1875,35 @@ function execute(command: EditorCommand): boolean {
       break;
   }
 
-  preserveMarkerAfterCommand(islandId);
+  const resultingIsland = preserveMarkerAfterCommand(islandId);
+  if (resultingIsland) {
+    enforceSafeDocumentFocus();
+    if (
+      changed &&
+      beforeStructuralHtml !== undefined &&
+      beforeStructuralFingerprint !== undefined
+    ) {
+      recordEditorHistory(
+        "structural",
+        islandId,
+        beforeStructuralHtml,
+        beforeStructuralFingerprint,
+        resultingIsland,
+      );
+    } else if (
+      changed &&
+      !structuralChange &&
+      historyKnownHtml.get(islandId) !== normalizedOuterHtml(resultingIsland)
+    ) {
+      recordEditorHistory(
+        "native",
+        islandId,
+        historyKnownHtml.get(islandId) ?? baseline.get(islandId) ?? "",
+        historyKnownFingerprint || structuralDocumentFingerprint(),
+        resultingIsland,
+      );
+    }
+  }
   sendPatches(islandId);
   notifySelection();
   return changed;
@@ -812,10 +1951,15 @@ function executeFindCommand(command: EditorFindCommand): boolean {
     emitFindState();
     return false;
   }
+  if (!settleCompositionBeforeMutation()) {
+    emitFindState(0);
+    return false;
+  }
 
   if (command.name === "replace-current") {
     const match = findMatches[activeFindIndex];
-    if (!match) {
+    const islandId = match?.islandId;
+    if (!match || !islandId || !editableIslandIds.has(islandId)) {
       emitFindState(0);
       return false;
     }
@@ -833,7 +1977,7 @@ function executeFindCommand(command: EditorFindCommand): boolean {
       replacingBatch = false;
     }
     if (changed) {
-      dirtyIslandIds.add(match.islandId);
+      dirtyIslandIds.add(islandId);
       sendPatches();
     }
     const selection = document.getSelection();
@@ -850,7 +1994,10 @@ function executeFindCommand(command: EditorFindCommand): boolean {
     return changed;
   }
 
-  const matches = [...findMatches];
+  const matches = findMatches.filter(
+    (match): match is FindMatch & { islandId: string } =>
+      Boolean(match.islandId) && editableIslandIds.has(match.islandId ?? ""),
+  );
   if (matches.length === 0) {
     emitFindState(0);
     return false;
@@ -946,9 +2093,6 @@ function injectEditorStyles(): void {
       outline-offset: 4px;
       box-shadow: 0 0 0 4px rgba(10, 132, 255, .12);
     }
-    html[data-hw-mode="preview"] [data-hw-island] {
-      cursor: default !important;
-    }
     ::highlight(${FIND_HIGHLIGHT}) {
       color: inherit;
       background: rgba(255, 204, 0, .42);
@@ -960,7 +2104,7 @@ function injectEditorStyles(): void {
       text-decoration-color: rgba(121, 67, 0, .62);
       text-underline-offset: 2px;
     }
-    form, iframe, object, embed { pointer-events: none !important; }
+    iframe, frame, object, embed { pointer-events: none !important; }
   `;
   document.head.append(style);
 }
@@ -972,6 +2116,9 @@ function initialize(): void {
     if (!islandId) {
       continue;
     }
+    historyIslandIndexById.set(islandId, baseline.size);
+    captureIslandRuntimeBaseline(islandId, island);
+    originalIslandTags.set(islandId, island.tagName);
     baseline.set(islandId, normalizedOuterHtml(island));
     if (island.parentNode) {
       islandAnchors.set(islandId, {
@@ -980,14 +2127,81 @@ function initialize(): void {
       });
     }
   }
+  findScopeAvailable = hasFindableText();
   setMode(mode);
+  synchronizeKnownHistoryState();
 
   document.addEventListener("selectionchange", notifySelection);
+  document.addEventListener("focusin", enforceSafeDocumentFocus, true);
+  document.addEventListener(
+    "compositionstart",
+    (event) => beginCompositionHistory(event.target),
+    true,
+  );
+  document.addEventListener(
+    "compositionend",
+    () => {
+      if (compositionHistory) {
+        compositionHistory.ended = true;
+        scheduleCompositionHistoryFinalization();
+      }
+    },
+    true,
+  );
   document.addEventListener("input", (event) => {
+    const inputEvent = event as InputEvent;
     const eventIsland =
-      event.target instanceof Node ? islandForNode(event.target) : null;
+      (event.target instanceof Node ? islandForNode(event.target) : null) ??
+      currentIsland() ??
+      (activeIslandId
+        ? document.querySelector<HTMLElement>(
+            `[data-hw-island="${CSS.escape(activeIslandId)}"]`,
+          )
+        : null);
+    const eventIslandId = eventIsland?.dataset.hwIsland;
+    if (
+      !compositionHistory &&
+      (inputEvent.isComposing || inputEvent.inputType === "insertCompositionText")
+    ) {
+      beginCompositionHistory(event.target);
+    }
+    if (
+      compositionHistory &&
+      eventIslandId === compositionHistory.islandId
+    ) {
+      if (compositionHistory.ended) {
+        scheduleCompositionHistoryFinalization();
+      }
+      enforceSafeDocumentFocus();
+      notifySelection();
+      return;
+    }
+    if (!replayingEditorHistory) {
+      if (
+        !appHistoryOwnsCommands &&
+        (inputEvent.inputType === "historyUndo" ||
+          inputEvent.inputType === "historyRedo")
+      ) {
+        reconcileNativeHistory(
+          inputEvent.inputType === "historyUndo" ? "undo" : "redo",
+        );
+      } else if (eventIsland && eventIslandId) {
+        recordEditorHistory(
+          "native",
+          eventIslandId,
+          historyKnownHtml.get(eventIslandId) ?? baseline.get(eventIslandId) ?? "",
+          historyKnownFingerprint || structuralDocumentFingerprint(),
+          eventIsland,
+        );
+      } else {
+        synchronizeKnownHistoryState();
+      }
+    }
     if (!replacingBatch) {
-      sendPatches(eventIsland?.dataset.hwIsland ?? activeIslandId ?? undefined);
+      if (eventIsland) {
+        enforceSafeDocumentFocus();
+      }
+      sendPatches(eventIslandId ?? activeIslandId ?? undefined);
       if (findQuery) {
         recomputeFind(findQuery, findMatchCase, {
           preferredIndex: activeFindIndex,
@@ -999,7 +2213,11 @@ function initialize(): void {
   document.addEventListener(
     "beforeinput",
     (event) => {
-      if (mode !== "edit" || suspended) {
+      if (
+        mode !== "edit" ||
+        suspended ||
+        lockedAffordanceForTarget(event.target)
+      ) {
         event.preventDefault();
         return;
       }
@@ -1028,7 +2246,12 @@ function initialize(): void {
   document.addEventListener(
     "paste",
     (event) => {
-      if (mode !== "edit" || suspended || !currentIsland()) {
+      if (
+        mode !== "edit" ||
+        suspended ||
+        !currentIsland() ||
+        lockedAffordanceForTarget(event.target)
+      ) {
         event.preventDefault();
         return;
       }
@@ -1046,18 +2269,79 @@ function initialize(): void {
   );
   document.addEventListener("drop", (event) => event.preventDefault(), true);
   document.addEventListener("submit", (event) => event.preventDefault(), true);
-  document.addEventListener(
+  for (const eventName of [
+    "pointerdown",
+    "pointerup",
+    "mousedown",
+    "mouseup",
     "click",
-    (event) => {
-      if ((event.target as Element).closest("a, button, input, select, textarea")) {
-        event.preventDefault();
-      }
-    },
-    true,
-  );
+    "auxclick",
+    "dblclick",
+    "dragstart",
+  ]) {
+    document.addEventListener(eventName, blockLockedActivation, true);
+  }
   document.addEventListener(
     "keydown",
     (event) => {
+      if (event.isComposing || event.keyCode === 229) {
+        return;
+      }
+      if (
+        event.key === "Tab" &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey
+      ) {
+        const editableIslands = [
+          ...document.querySelectorAll<HTMLElement>(ISLAND_SELECTOR),
+        ].filter((island) =>
+          editableIslandIds.has(island.dataset.hwIsland ?? ""),
+        );
+        const activeIsland =
+          document.activeElement instanceof Element
+            ? document.activeElement.closest<HTMLElement>(ISLAND_SELECTOR)
+            : null;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (
+          mode === "edit" &&
+          !suspended &&
+          editableIslands.length > 0
+        ) {
+          const activeIndex = activeIsland
+            ? editableIslands.indexOf(activeIsland)
+            : -1;
+          const targetIndex =
+            activeIndex < 0
+              ? event.shiftKey
+                ? editableIslands.length - 1
+                : 0
+              : activeIndex + (event.shiftKey ? -1 : 1);
+          const target = editableIslands[targetIndex];
+          if (target) {
+            activeIslandId = target.dataset.hwIsland ?? null;
+            target.focus({ preventScroll: true });
+            placeCaretAtEnd(target);
+            notifySelection();
+            return;
+          }
+        }
+        ipcRenderer.send(
+          "editor:focus-boundary",
+          event.shiftKey ? "backward" : "forward",
+        );
+        return;
+      }
+      const activeAffordance = lockedAffordanceForTarget(event.target);
+      if (!event.metaKey && !event.ctrlKey && activeAffordance) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (document.activeElement === activeAffordance) {
+          (activeAffordance as HTMLElement).blur();
+        }
+          return;
+      }
       if (!event.metaKey) {
         return;
       }

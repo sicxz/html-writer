@@ -13,6 +13,7 @@ npm-debug.log*
 !.env.example
 
 .lazyweb/
+.private-release-receipts/
 .html-writer-backups/
 assets/icon.iconset/
 summer-work-safeguards/

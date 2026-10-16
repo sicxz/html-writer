@@ -1,25 +1,56 @@
 {
   "name": "html-writer",
   "productName": "HTML Writer",
-  "version": "0.1.2",
-  "description": "A secure, source-preserving desktop editor for HTML documents.",
+  "version": "0.2.0-beta.1",
+  "description": "Edit the words in finished HTML documents without digging through markup.",
   "private": true,
-  "main": ".webpack/main",
+  "author": "Travis Masingale",
+  "license": "MIT",
+  "homepage": "https://github.com/sicxz/html-writer#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sicxz/html-writer.git"
+  },
+  "bugs": {
+    "url": "https://github.com/sicxz/html-writer/issues"
+  },
+  "keywords": [
+    "electron",
+    "html",
+    "markdown",
+    "editor",
+    "desktop"
+  ],
+  "packageManager": "npm@10.9.8",
+  "overrides": {
+    "qs": "6.16.0",
+    "tar": "7.5.22",
+    "tmp": "0.2.7",
+    "uuid": "11.1.1"
+  },
+  "main": ".webpack/main/index.cjs",
   "scripts": {
     "assets:brand": "node scripts/generate-brand-assets.mjs",
-    "prepackage": "npm run assets:brand",
+    "licenses:prepare": "node scripts/production-licenses.mjs",
+    "licenses:verify": "node scripts/production-licenses.mjs --check",
+    "release:resources": "npm run assets:verify && npm run licenses:verify && node scripts/prepare-runtime-notices.mjs",
+    "prepackage": "npm run release:resources",
     "start": "electron-forge start",
     "package": "node scripts/run-forge.mjs package",
-    "premake": "npm run assets:brand",
+    "premake": "npm run release:resources",
     "make": "node scripts/run-forge.mjs make",
     "smoke:packaged": "node scripts/smoke-packaged.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check": "npm run typecheck && npm test"
+    "check": "npm run typecheck && npm test",
+    "audit:production": "npm audit --omit=dev --audit-level=high",
+    "audit:build": "node scripts/audit-build.mjs",
+    "assets:verify": "node scripts/verify-brand-assets.mjs",
+    "release:preflight": "npm run release:resources && node scripts/release-preflight.mjs"
   },
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.17.0"
   },
   "dependencies": {
     "@fontsource/ibm-plex-mono": "^5.2.6",
@@ -39,19 +70,24 @@
     "yaml": "^2.8.0"
   },
   "devDependencies": {
-    "@electron-forge/cli": "^7.8.3",
-    "@electron-forge/maker-dmg": "^7.8.3",
-    "@electron-forge/plugin-fuses": "^7.8.3",
-    "@electron-forge/plugin-webpack": "^7.8.3",
-    "@electron-forge/shared-types": "^7.8.3",
-    "@electron/fuses": "^1.8.0",
+    "@electron-forge/cli": "^8.0.1",
+    "@electron-forge/core": "^8.0.1",
+    "@electron-forge/maker-dmg": "^8.0.1",
+    "@electron-forge/maker-zip": "^8.0.1",
+    "@electron-forge/plugin-fuses": "^8.0.1",
+    "@electron-forge/plugin-webpack": "^8.0.1",
+    "@electron-forge/shared-types": "^8.0.1",
+    "@electron/fuses": "^2.1.3",
     "@types/node": "^22.17.0",
+    "ajv": "8.20.0",
+    "ajv-formats": "2.1.1",
     "css-loader": "^7.1.2",
-    "electron": "43.2.0",
+    "electron": "44.7.2",
+    "node-gyp": "12.4.0",
     "style-loader": "^4.0.0",
     "ts-loader": "^9.5.2",
     "typescript": "^5.9.2",
-    "vitest": "^3.2.4",
+    "vitest": "^5.0.0",
     "webpack": "^5.101.3"
   }
 }

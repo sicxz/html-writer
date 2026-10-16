@@ -26,7 +26,7 @@ function startWorker<T>(
   onProgress?: ProgressListener,
 ): ConversionRun<T> {
   const id = randomUUID();
-  const worker = new Worker(path.join(__dirname, "conversionWorker.js"));
+  const worker = new Worker(path.join(__dirname, "conversionWorker.cjs"));
   let settled = false;
   let rejectPromise: (error: Error) => void = () => undefined;
 

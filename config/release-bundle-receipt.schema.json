@@ -1,0 +1,395 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/sicxz/html-writer/v0.2.0-beta.1/config/release-bundle-receipt.schema.json",
+  "title": "HTML Writer aggregate release receipt",
+  "$defs": {
+    "dmgVerificationResults": {
+      "type": "array",
+      "minItems": 15,
+      "maxItems": 15,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "artifact-digest",
+          "canonical-name",
+          "native-tree",
+          "architecture",
+          "version",
+          "application-id",
+          "resources",
+          "licenses",
+          "runtime-notices",
+          "fuses",
+          "signature-class",
+          "dmg-checksum",
+          "dmg-mounted-readonly",
+          "exact-package-launch",
+          "behavior-suite"
+        ]
+      }
+    },
+    "macZipVerificationResults": {
+      "type": "array",
+      "minItems": 15,
+      "maxItems": 15,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "artifact-digest",
+          "canonical-name",
+          "native-tree",
+          "architecture",
+          "version",
+          "application-id",
+          "resources",
+          "licenses",
+          "runtime-notices",
+          "fuses",
+          "signature-class",
+          "archive-metadata",
+          "zip-extraction",
+          "exact-package-launch",
+          "behavior-suite"
+        ]
+      }
+    },
+    "windowsZipVerificationResults": {
+      "type": "array",
+      "minItems": 14,
+      "maxItems": 14,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "artifact-digest",
+          "canonical-name",
+          "native-tree",
+          "architecture",
+          "version",
+          "resources",
+          "licenses",
+          "runtime-notices",
+          "fuses",
+          "signature-class",
+          "archive-metadata",
+          "zip-extraction",
+          "exact-package-launch",
+          "behavior-suite"
+        ]
+      }
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schemaVersion",
+    "state",
+    "source",
+    "workflow",
+    "targets",
+    "artifacts",
+    "materials",
+    "createdAt"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "https://raw.githubusercontent.com/sicxz/html-writer/v0.2.0-beta.1/config/release-bundle-receipt.schema.json"
+    },
+    "schemaVersion": { "const": 1 },
+    "state": { "const": "assembled-candidate" },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "tag", "commit", "version"],
+      "properties": {
+        "repository": { "type": "string", "pattern": "^[^/]+/[^/]+$" },
+        "tag": { "const": "v0.2.0-beta.1" },
+        "commit": { "type": "string", "pattern": "^[a-f0-9]{40,64}$" },
+        "version": { "const": "0.2.0-beta.1" }
+      }
+    },
+    "workflow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runId", "runAttempt", "draftAssemblyActor", "event"],
+      "properties": {
+        "runId": { "type": "string", "pattern": "^[1-9][0-9]*$" },
+        "runAttempt": { "type": "integer", "minimum": 1 },
+        "draftAssemblyActor": { "type": "string", "minLength": 1 },
+        "event": { "const": "push" }
+      }
+    },
+    "targets": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "https://raw.githubusercontent.com/sicxz/html-writer/v0.2.0-beta.1/config/native-release-receipt.schema.json"
+      },
+      "allOf": [
+        {
+          "contains": {
+            "properties": {
+              "target": {
+                "properties": { "id": { "const": "darwin-arm64" } },
+                "required": ["id"]
+              }
+            },
+            "required": ["target"]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "target": {
+                "properties": { "id": { "const": "darwin-x64" } },
+                "required": ["id"]
+              }
+            },
+            "required": ["target"]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "target": {
+                "properties": { "id": { "const": "win32-x64" } },
+                "required": ["id"]
+              }
+            },
+            "required": ["target"]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        }
+      ]
+    },
+    "artifacts": {
+      "type": "array",
+      "minItems": 5,
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["targetId", "kind", "fileName", "sha256", "sizeBytes", "signingClass", "smokeStatus", "visibilityEvidence", "verificationResults"],
+        "properties": {
+          "targetId": { "enum": ["darwin-arm64", "darwin-x64", "win32-x64"] },
+          "kind": { "enum": ["dmg", "zip"] },
+          "fileName": { "type": "string", "minLength": 1 },
+          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+          "sizeBytes": { "type": "integer", "minimum": 1 },
+          "signingClass": { "enum": ["ad-hoc", "unsigned"] },
+          "smokeStatus": { "const": "passed" },
+          "visibilityEvidence": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["displayVisibility", "nativeWindowVisible"],
+            "properties": {
+              "displayVisibility": {
+                "enum": ["visible", "screen-locked"]
+              },
+              "nativeWindowVisible": { "const": true }
+            }
+          },
+          "verificationResults": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "type": "string", "minLength": 1 }
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": { "targetId": { "const": "win32-x64" } },
+              "required": ["targetId"]
+            },
+            "then": {
+              "properties": {
+                "visibilityEvidence": {
+                  "properties": {
+                    "displayVisibility": { "const": "visible" }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "targetId": { "enum": ["darwin-arm64", "darwin-x64"] },
+                "kind": { "const": "dmg" }
+              },
+              "required": ["targetId", "kind"]
+            },
+            "then": {
+              "properties": {
+                "verificationResults": {
+                  "$ref": "#/$defs/dmgVerificationResults"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "targetId": { "enum": ["darwin-arm64", "darwin-x64"] },
+                "kind": { "const": "zip" }
+              },
+              "required": ["targetId", "kind"]
+            },
+            "then": {
+              "properties": {
+                "verificationResults": {
+                  "$ref": "#/$defs/macZipVerificationResults"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "targetId": { "const": "win32-x64" },
+                "kind": { "const": "zip" }
+              },
+              "required": ["targetId", "kind"]
+            },
+            "then": {
+              "properties": {
+                "verificationResults": {
+                  "$ref": "#/$defs/windowsZipVerificationResults"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "allOf": [
+        {
+          "contains": {
+            "properties": {
+              "targetId": { "const": "darwin-arm64" },
+              "kind": { "const": "dmg" },
+              "fileName": {
+                "const": "HTML-Writer-0.2.0-beta.1-macOS-arm64.dmg"
+              }
+            },
+            "required": ["targetId", "kind", "fileName"]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "targetId": { "const": "darwin-arm64" },
+              "kind": { "const": "zip" },
+              "fileName": {
+                "const": "HTML-Writer-0.2.0-beta.1-macOS-arm64.zip"
+              }
+            },
+            "required": ["targetId", "kind", "fileName"]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "targetId": { "const": "darwin-x64" },
+              "kind": { "const": "dmg" },
+              "fileName": {
+                "const": "HTML-Writer-0.2.0-beta.1-macOS-x64.dmg"
+              }
+            },
+            "required": ["targetId", "kind", "fileName"]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "targetId": { "const": "darwin-x64" },
+              "kind": { "const": "zip" },
+              "fileName": {
+                "const": "HTML-Writer-0.2.0-beta.1-macOS-x64.zip"
+              }
+            },
+            "required": ["targetId", "kind", "fileName"]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "targetId": { "const": "win32-x64" },
+              "kind": { "const": "zip" },
+              "fileName": {
+                "const": "HTML-Writer-0.2.0-beta.1-Windows-x64-portable.zip"
+              }
+            },
+            "required": ["targetId", "kind", "fileName"]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        }
+      ]
+    },
+    "materials": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "fileName", "sha256", "sizeBytes"],
+        "properties": {
+          "kind": { "enum": ["cyclonedx-sbom", "dependency-inventory"] },
+          "fileName": { "type": "string", "minLength": 1 },
+          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+          "sizeBytes": { "type": "integer", "minimum": 1 }
+        }
+      },
+      "allOf": [
+        {
+          "contains": {
+            "properties": {
+              "kind": { "const": "cyclonedx-sbom" },
+              "fileName": {
+                "const": "HTML-Writer-0.2.0-beta.1.cdx.json"
+              }
+            },
+            "required": ["kind", "fileName"]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "properties": {
+              "kind": { "const": "dependency-inventory" },
+              "fileName": {
+                "const": "HTML-Writer-0.2.0-beta.1-dependency-inventory.md"
+              }
+            },
+            "required": ["kind", "fileName"]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        }
+      ]
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+    }
+  }
+}

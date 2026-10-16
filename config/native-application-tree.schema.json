@@ -1,0 +1,184 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/sicxz/html-writer/v0.2.0-beta.1/config/native-application-tree.schema.json",
+  "title": "HTML Writer canonical packaged-application tree",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "schemaVersion",
+    "target",
+    "product",
+    "applicationRootName",
+    "applicationRootMode",
+    "entries"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "https://raw.githubusercontent.com/sicxz/html-writer/v0.2.0-beta.1/config/native-application-tree.schema.json"
+    },
+    "schemaVersion": { "const": 1 },
+    "target": { "$ref": "#/$defs/target" },
+    "product": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "executableName", "applicationId", "version"],
+      "properties": {
+        "name": { "const": "HTML Writer" },
+        "executableName": { "const": "HTML Writer" },
+        "applicationId": { "const": "io.github.sicxz.htmlwriter" },
+        "version": { "const": "0.2.0-beta.1" }
+      }
+    },
+    "applicationRootName": { "enum": ["HTML Writer.app", "."] },
+    "applicationRootMode": {
+      "oneOf": [
+        { "type": "integer", "minimum": 0, "maximum": 511 },
+        { "type": "null" }
+      ]
+    },
+    "entries": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/entry" }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "target": {
+            "properties": { "platform": { "const": "darwin" } },
+            "required": ["platform"]
+          }
+        },
+        "required": ["target"]
+      },
+      "then": {
+        "properties": {
+          "applicationRootName": { "const": "HTML Writer.app" },
+          "applicationRootMode": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 511
+          },
+          "entries": {
+            "items": {
+              "if": {
+                "properties": { "type": { "enum": ["file", "directory"] } },
+                "required": ["type"]
+              },
+              "then": {
+                "properties": {
+                  "mode": { "type": "integer", "minimum": 0, "maximum": 511 }
+                }
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "applicationRootName": { "const": "." },
+          "applicationRootMode": { "type": "null" },
+          "entries": {
+            "items": {
+              "if": {
+                "properties": { "type": { "enum": ["file", "directory"] } },
+                "required": ["type"]
+              },
+              "then": { "properties": { "mode": { "type": "null" } } }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "target": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "platform", "arch"],
+          "properties": {
+            "id": { "const": "darwin-arm64" },
+            "platform": { "const": "darwin" },
+            "arch": { "const": "arm64" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "platform", "arch"],
+          "properties": {
+            "id": { "const": "darwin-x64" },
+            "platform": { "const": "darwin" },
+            "arch": { "const": "x64" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "platform", "arch"],
+          "properties": {
+            "id": { "const": "win32-x64" },
+            "platform": { "const": "win32" },
+            "arch": { "const": "x64" }
+          }
+        }
+      ]
+    },
+    "relativePath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?![./])(?!.*/\\.\\.(?:/|$))[^\\\\]+$"
+    },
+    "entry": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["relativePath", "type", "mode", "sizeBytes", "sha256"],
+          "properties": {
+            "relativePath": { "$ref": "#/$defs/relativePath" },
+            "type": { "const": "file" },
+            "mode": {
+              "oneOf": [
+                { "type": "integer", "minimum": 0, "maximum": 511 },
+                { "type": "null" }
+              ]
+            },
+            "sizeBytes": { "type": "integer", "minimum": 0 },
+            "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["relativePath", "type", "mode"],
+          "properties": {
+            "relativePath": { "$ref": "#/$defs/relativePath" },
+            "type": { "const": "directory" },
+            "mode": {
+              "oneOf": [
+                { "type": "integer", "minimum": 0, "maximum": 511 },
+                { "type": "null" }
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["relativePath", "type", "target"],
+          "properties": {
+            "relativePath": { "$ref": "#/$defs/relativePath" },
+            "type": { "const": "symlink" },
+            "target": { "type": "string", "minLength": 1 }
+          }
+        }
+      ]
+    }
+  }
+}
