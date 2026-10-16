@@ -3,12 +3,15 @@ import { describe, expect, it } from "vitest";
 import {
   derivePrimarySaveAction,
   dispatchPrimarySaveAction,
+  savedCopyStatusAfterRecentRefresh,
+  shouldAcceptDocumentOpenEvent,
   shouldFallbackToPreview,
   shouldPresentDocumentOpenEvent,
 } from "../src/shared/document-actions";
 import type {
   DocumentOpenResult,
   DocumentState,
+  WorkspaceSnapshot,
 } from "../src/shared/contracts";
 
 describe("primary document save action", () => {
@@ -147,6 +150,24 @@ function openedDocument(
   };
 }
 
+function activeWorkspace(
+  documents: DocumentOpenResult[],
+  selectedDocumentId: string,
+): WorkspaceSnapshot {
+  return {
+    handle: "workspace-123",
+    kind: "folder",
+    name: "Documents",
+    displayPath: "/Documents",
+    documents: documents.map(({ document }) => ({
+      ...document,
+      selected: document.id === selectedDocumentId,
+    })),
+    warnings: [],
+    selectedDocumentId,
+  };
+}
+
 describe("main-driven document presentation", () => {
   it("presents a new or changed main-opened document and ignores duplicates", () => {
     const incoming = openedDocument();
@@ -168,6 +189,83 @@ describe("main-driven document presentation", () => {
         }),
       ),
     ).toBe(true);
+  });
+
+  it("rejects an event whose document is no longer selected", () => {
+    const current = openedDocument();
+    const stale = openedDocument({
+      document: { ...current.document, id: "document-stale" },
+    });
+    const snapshot = activeWorkspace([current, stale], current.document.id);
+
+    expect(shouldAcceptDocumentOpenEvent(snapshot, current, stale)).toBe(false);
+    expect(
+      shouldAcceptDocumentOpenEvent(
+        activeWorkspace([current], stale.document.id),
+        current,
+        stale,
+      ),
+    ).toBe(false);
+  });
+
+  it("accepts a selected Save a Copy document", () => {
+    const current = openedDocument();
+    const copy = openedDocument({
+      document: {
+        ...current.document,
+        id: "document-copy",
+        name: "draft copy.html",
+        relativePath: "draft copy.html",
+      },
+    });
+    const snapshot = activeWorkspace([current, copy], copy.document.id);
+
+    expect(shouldAcceptDocumentOpenEvent(snapshot, current, copy)).toBe(true);
+  });
+
+  it("accepts a new revision of the selected document", () => {
+    const current = openedDocument();
+    const revised = openedDocument({
+      revision: { ...current.revision, hash: "b".repeat(64) },
+    });
+    const snapshot = activeWorkspace([current], current.document.id);
+
+    expect(shouldAcceptDocumentOpenEvent(snapshot, current, revised)).toBe(true);
+  });
+
+  it("rejects a duplicate event for the selected document", () => {
+    const current = openedDocument();
+    const snapshot = activeWorkspace([current], current.document.id);
+
+    expect(shouldAcceptDocumentOpenEvent(snapshot, current, current)).toBe(
+      false,
+    );
+  });
+});
+
+describe("Save a Copy status", () => {
+  it("reports a successful save with a warning when recents cannot refresh", async () => {
+    const status = await savedCopyStatusAfterRecentRefresh(
+      "draft copy.html",
+      async () => {
+        throw new Error("preferences unavailable");
+      },
+    );
+
+    expect(status).toEqual({
+      message:
+        "Saved and opened draft copy.html, but recent items could not be refreshed: preferences unavailable",
+      tone: "warning",
+    });
+  });
+
+  it("reports success when recents refresh", async () => {
+    await expect(
+      savedCopyStatusAfterRecentRefresh("draft copy.html", async () => {}),
+    ).resolves.toEqual({
+      message: "Saved and opened draft copy.html.",
+      tone: "success",
+    });
   });
 });
 

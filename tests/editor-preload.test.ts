@@ -25,6 +25,7 @@ interface HarnessStep {
     | "input"
     | "edit"
     | "ime"
+    | "native-mouse"
     | "preload-evaluate"
     | "evaluate";
   value: unknown;
@@ -193,6 +194,55 @@ app.whenReady().then(async () => {
         });
       } finally {
         window.webContents.debugger.detach();
+      }
+    } else if (step.type === "native-mouse") {
+      const value = step.value;
+      if (!window.isVisible()) {
+        window.setOpacity(0);
+        window.show();
+      }
+      window.focus();
+      window.webContents.focus();
+      await pause();
+      const bounds = await window.webContents.executeJavaScript(
+        '(() => { const element = document.querySelector(' + JSON.stringify(value.selector) +
+        '); if (!element) throw new Error("Native mouse target not found"); const rect = element.getBoundingClientRect(); return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }; })()',
+        true,
+      );
+      const point = (ratio) => ({
+        x: Math.round(bounds.left + (bounds.right - bounds.left) * ratio),
+        y: Math.round((bounds.top + bounds.bottom) / 2),
+      });
+      const start = point(value.startRatio);
+      window.webContents.sendInputEvent({
+        type: "mouseDown",
+        ...start,
+        button: "left",
+        clickCount: 1,
+      });
+      if (typeof value.endRatio === "number") {
+        const end = point(value.endRatio);
+        for (let index = 1; index <= 8; index += 1) {
+          window.webContents.sendInputEvent({
+            type: "mouseMove",
+            x: Math.round(start.x + ((end.x - start.x) * index) / 8),
+            y: Math.round(start.y + ((end.y - start.y) * index) / 8),
+            button: "left",
+          });
+        }
+        window.webContents.sendInputEvent({
+          type: "mouseUp",
+          ...end,
+          button: "left",
+          clickCount: 1,
+        });
+      } else {
+        window.webContents.sendInputEvent({
+          type: "mouseUp",
+          ...start,
+          button: "left",
+          clickCount: 1,
+        });
       }
     } else if (step.type === "preload-evaluate") {
       const evaluation = await window.webContents.executeJavaScriptInIsolatedWorld(
@@ -556,6 +606,213 @@ describe("document-view preload", () => {
     const typed = result.evaluations[1] as { text: string; html: string };
     expect(typed.text.replaceAll("\u00a0", " ")).toBe("Alpha ");
     expect(typed.html).toContain("<br>");
+  });
+
+  it("uses native primary mouse gestures to edit linked text without activating the link", async () => {
+    const result = await runHarness({
+      html: `<!doctype html><html><head><style>
+        body { margin: 40px; font: 20px/1.5 monospace; }
+      </style></head><body>
+        <p data-hw-island="mapped_one">Lead <a id="linked-text" href="https://example.com/docs">Linked text</a> tail</p>
+      </body></html>`,
+      steps: [
+        { type: "mode", value: "edit" },
+        {
+          type: "native-mouse",
+          value: { selector: "#linked-text", startRatio: 0.5 },
+        },
+        {
+          type: "evaluate",
+          value: `(() => {
+            const selection = document.getSelection();
+            const link = document.querySelector('#linked-text');
+            return {
+              collapsed: selection.isCollapsed,
+              caretInsideLink: link.contains(selection.anchorNode),
+              activeIsland: document.activeElement?.dataset.hwIsland,
+              href: link.getAttribute('href'),
+            };
+          })()`,
+        },
+        {
+          type: "native-mouse",
+          value: {
+            selector: "#linked-text",
+            startRatio: 0.1,
+            endRatio: 0.55,
+          },
+        },
+        {
+          type: "evaluate",
+          value: `(() => {
+            const selection = document.getSelection();
+            const link = document.querySelector('#linked-text');
+            return {
+              text: selection.toString(),
+              anchorInsideLink: link.contains(selection.anchorNode),
+              focusInsideLink: link.contains(selection.focusNode),
+            };
+          })()`,
+        },
+        { type: "edit", value: "Updated link" },
+        {
+          type: "evaluate",
+          value: `(() => {
+            const island = document.querySelector('[data-hw-island]');
+            const link = document.querySelector('#linked-text');
+            return {
+              html: island.outerHTML,
+              href: link?.getAttribute('href') ?? null,
+              label: link?.textContent ?? null,
+            };
+          })()`,
+        },
+      ],
+    });
+
+    expect(result.evaluations[0]).toEqual({
+      collapsed: true,
+      caretInsideLink: true,
+      activeIsland: "mapped_one",
+      href: "https://example.com/docs",
+    });
+    expect(result.evaluations[1]).toEqual({
+      text: "inked",
+      anchorInsideLink: true,
+      focusInsideLink: true,
+    });
+    expect(result.evaluations[2]).toMatchObject({
+      href: "https://example.com/docs",
+      label: "LUpdated link text",
+    });
+    expect((result.evaluations[2] as { html: string }).html).toContain(
+      '<a id="linked-text" href="https://example.com/docs"',
+    );
+    const patch = result.patches
+      .flatMap(
+        (envelope) =>
+          envelope.patches as Array<{ islandId: string; html: string }>,
+      )
+      .at(-1);
+    expect(patch).toEqual({
+      islandId: "mapped_one",
+      html: '<p data-hw-island="mapped_one">Lead <a id="linked-text" href="https://example.com/docs">LUpdated link text</a> tail</p>',
+    });
+  });
+
+  it("allows only primary selection gestures on a link in the active editable island", async () => {
+    const result = await runHarness({
+      html: `<!doctype html><html><head></head><body>
+        <p data-hw-island="mapped_one">Active <a href="https://example.com"><span id="active-link-text">link</span></a> <button id="island-button">Action</button></p>
+        <p data-hw-island="mapped_two">Inactive <a id="inactive-link" href="https://example.com/other">link</a></p>
+        <a id="external-link" href="https://example.com/external">External</a>
+      </body></html>`,
+      steps: [
+        { type: "mode", value: "edit" },
+        {
+          type: "evaluate",
+          value: `(() => {
+            const island = document.querySelector('[data-hw-island="mapped_one"]');
+            island.focus();
+            const range = document.createRange();
+            range.selectNodeContents(island.firstChild);
+            range.collapse(false);
+            const selection = document.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            return true;
+          })()`,
+        },
+        {
+          type: "evaluate",
+          value: `(() => {
+            const target = document.querySelector('#active-link-text');
+            const fire = (element, type, button = 0) => {
+              const EventType = type.startsWith('pointer') ? PointerEvent : type === 'dragstart' ? DragEvent : MouseEvent;
+              const event = new EventType(type, { bubbles: true, cancelable: true, button });
+              element.dispatchEvent(event);
+              return event.defaultPrevented;
+            };
+            const primary = Object.fromEntries(
+              ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'dblclick']
+                .map((type) => [type, fire(target, type)]),
+            );
+            const activation = Object.fromEntries(
+              ['click', 'auxclick', 'dragstart']
+                .map((type) => [type, fire(target, type)]),
+            );
+            const nonPrimary = Object.fromEntries(
+              ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'dblclick']
+                .map((type) => [type, fire(target, type, 1)]),
+            );
+            return {
+              primary,
+              activation,
+              nonPrimary,
+              otherEditableLink: fire(document.querySelector('#inactive-link'), 'mousedown'),
+              externalLink: fire(document.querySelector('#external-link'), 'mousedown'),
+              islandButton: fire(document.querySelector('#island-button'), 'mousedown'),
+            };
+          })()`,
+        },
+        { type: "suspended", value: true },
+        {
+          type: "evaluate",
+          value: `(() => {
+            const target = document.querySelector('#active-link-text');
+            return Object.fromEntries(
+              ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'dblclick'].map((type) => {
+                const EventType = type.startsWith('pointer') ? PointerEvent : MouseEvent;
+                const event = new EventType(type, { bubbles: true, cancelable: true, button: 0 });
+                target.dispatchEvent(event);
+                return [type, event.defaultPrevented];
+              }),
+            );
+          })()`,
+        },
+        { type: "suspended", value: false },
+        { type: "mode", value: "preview" },
+        {
+          type: "evaluate",
+          value: `(() => {
+            const target = document.querySelector('#active-link-text');
+            return Object.fromEntries(
+              ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'dblclick'].map((type) => {
+                const EventType = type.startsWith('pointer') ? PointerEvent : MouseEvent;
+                const event = new EventType(type, { bubbles: true, cancelable: true, button: 0 });
+                target.dispatchEvent(event);
+                return [type, event.defaultPrevented];
+              }),
+            );
+          })()`,
+        },
+      ],
+    });
+
+    const allowedSelectionGestures = {
+      pointerdown: false,
+      pointerup: false,
+      mousedown: false,
+      mouseup: false,
+      dblclick: false,
+    };
+    const blockedSelectionGestures = {
+      pointerdown: true,
+      pointerup: true,
+      mousedown: true,
+      mouseup: true,
+      dblclick: true,
+    };
+    expect(result.evaluations[1]).toEqual({
+      primary: allowedSelectionGestures,
+      activation: { click: true, auxclick: true, dragstart: true },
+      nonPrimary: blockedSelectionGestures,
+      otherEditableLink: false,
+      externalLink: true,
+      islandButton: true,
+    });
+    expect(result.evaluations[2]).toEqual(blockedSelectionGestures);
+    expect(result.evaluations[3]).toEqual(blockedSelectionGestures);
   });
 
   it("replaces a paragraph island root with a heading accepted by the main sanitizer", async () => {

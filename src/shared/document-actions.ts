@@ -3,6 +3,7 @@ import type {
   DocumentOpenResult,
   DocumentState,
   EditorFindState,
+  WorkspaceSnapshot,
 } from "./contracts";
 
 export interface PrimarySaveAction {
@@ -81,6 +82,49 @@ export function shouldPresentDocumentOpenEvent(
     current.blockedAssetCount !== incoming.blockedAssetCount ||
     current.viewAttached !== incoming.viewAttached
   );
+}
+
+export function shouldAcceptDocumentOpenEvent(
+  workspace: WorkspaceSnapshot | null,
+  current: DocumentOpenResult | null,
+  incoming: DocumentOpenResult,
+): boolean {
+  if (
+    workspace?.selectedDocumentId !== incoming.document.id ||
+    !workspace.documents.some(
+      (document) => document.id === incoming.document.id,
+    )
+  ) {
+    return false;
+  }
+  return shouldPresentDocumentOpenEvent(current, incoming);
+}
+
+export interface SavedCopyStatus {
+  message: string;
+  tone: "success" | "warning";
+}
+
+export async function savedCopyStatusAfterRecentRefresh(
+  documentName: string,
+  refreshRecentWorkspaces: () => Promise<void>,
+): Promise<SavedCopyStatus> {
+  try {
+    await refreshRecentWorkspaces();
+    return {
+      message: `Saved and opened ${documentName}.`,
+      tone: "success",
+    };
+  } catch (error) {
+    const reason =
+      error instanceof Error && error.message.trim() !== ""
+        ? `: ${error.message}`
+        : ".";
+    return {
+      message: `Saved and opened ${documentName}, but recent items could not be refreshed${reason}`,
+      tone: "warning",
+    };
+  }
 }
 
 export function shouldFallbackToPreview(

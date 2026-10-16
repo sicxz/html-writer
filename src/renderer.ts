@@ -25,6 +25,8 @@ import { formatShortcutLabel } from "./shared/desktop-platform";
 import {
   derivePrimarySaveAction,
   dispatchPrimarySaveAction,
+  savedCopyStatusAfterRecentRefresh,
+  shouldAcceptDocumentOpenEvent,
   shouldFallbackToPreview,
   shouldPresentDocumentOpenEvent,
 } from "./shared/document-actions";
@@ -999,11 +1001,11 @@ async function saveDocumentCopy(
       ) {
         await openDocument(outcome.document.id);
       }
-      await loadRecentWorkspaces();
-      setStatus(
-        `Saved and opened ${outcome.document?.name ?? "the HTML copy"}.`,
-        "success",
+      const savedStatus = await savedCopyStatusAfterRecentRefresh(
+        outcome.document?.name ?? "the HTML copy",
+        loadRecentWorkspaces,
       );
+      setStatus(savedStatus.message, savedStatus.tone);
       return;
     }
     shouldRestoreFocus = true;
@@ -2094,7 +2096,7 @@ window.htmlWriter.onWorkspaceChanged((snapshot) => {
   void presentWorkspace(snapshot, false);
 });
 window.htmlWriter.onDocumentOpened((opened) => {
-  if (!shouldPresentDocumentOpenEvent(currentDocument, opened)) {
+  if (!shouldAcceptDocumentOpenEvent(workspace, currentDocument, opened)) {
     return;
   }
   if (currentDocument?.document.id !== opened.document.id) {

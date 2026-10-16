@@ -201,6 +201,13 @@ const DROP_WITH_CONTENT = new Set([
   "source",
 ]);
 const EDITOR_HISTORY_LIMIT = 100;
+const LINK_TEXT_SELECTION_EVENTS = new Set([
+  "pointerdown",
+  "pointerup",
+  "mousedown",
+  "mouseup",
+  "dblclick",
+]);
 
 let mode: DocumentMode = "preview";
 let suspended = false;
@@ -1073,8 +1080,33 @@ function lockedAffordanceForTarget(
     : affordance;
 }
 
+function allowsLinkedTextSelection(event: Event, affordance: Element): boolean {
+  if (
+    mode !== "edit" ||
+    suspended ||
+    !LINK_TEXT_SELECTION_EVENTS.has(event.type) ||
+    !(event instanceof MouseEvent) ||
+    event.button !== 0 ||
+    !(affordance instanceof HTMLAnchorElement) ||
+    !affordance.hasAttribute("href")
+  ) {
+    return false;
+  }
+  const island = affordance.closest<HTMLElement>(ISLAND_SELECTOR);
+  const islandId = island?.dataset.hwIsland;
+  return Boolean(
+    island &&
+      islandId &&
+      editableIslandIds.has(islandId),
+  );
+}
+
 function blockLockedActivation(event: Event): void {
-  if (lockedAffordanceForTarget(event.target, CLICK_AFFORDANCE_SELECTOR)) {
+  const affordance = lockedAffordanceForTarget(
+    event.target,
+    CLICK_AFFORDANCE_SELECTOR,
+  );
+  if (affordance && !allowsLinkedTextSelection(event, affordance)) {
     event.preventDefault();
     event.stopImmediatePropagation();
   }

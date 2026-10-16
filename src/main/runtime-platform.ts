@@ -89,8 +89,11 @@ export async function pathsReferToSameLocation(
   platform: DesktopPlatform,
   identityReader: RuntimePathIdentityReader = readPathIdentity,
 ): Promise<boolean> {
-  if (platform !== "windows") {
-    return first === second;
+  if (first === second) {
+    return true;
+  }
+  if (platform === "other") {
+    return false;
   }
   const normalizeSeparators = (value: string): string =>
     value.replaceAll("/", "\\");
@@ -101,7 +104,10 @@ export async function pathsReferToSameLocation(
         segment.normalize("NFC").replace(/[ .]+$/u, "").toLowerCase(),
       )
       .join("\\");
-  if (normalizeSeparators(first) === normalizeSeparators(second)) {
+  if (
+    platform === "windows" &&
+    normalizeSeparators(first) === normalizeSeparators(second)
+  ) {
     return true;
   }
   try {
@@ -112,7 +118,10 @@ export async function pathsReferToSameLocation(
     const isUnavailable = ({ dev, ino }: RuntimePathIdentity): boolean =>
       (dev === 0 || dev === 0n) && (ino === 0 || ino === 0n);
     if (isUnavailable(firstIdentity) || isUnavailable(secondIdentity)) {
-      return normalizeWindowsAlias(first) === normalizeWindowsAlias(second);
+      if (platform === "windows") {
+        return normalizeWindowsAlias(first) === normalizeWindowsAlias(second);
+      }
+      throw new Error("Filesystem identity is unavailable for an existing path.");
     }
     return (
       firstIdentity.dev === secondIdentity.dev &&

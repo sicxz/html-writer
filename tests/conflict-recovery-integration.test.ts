@@ -163,7 +163,47 @@ describe("external-conflict recovery integration", () => {
     );
     expect(preload).toContain('documentOpened: "document:opened"');
     expect(renderer).toContain("window.htmlWriter.onDocumentOpened((opened)");
-    expect(renderer).toContain("shouldPresentDocumentOpenEvent(currentDocument, opened)");
+    expect(renderer).toContain(
+      "shouldAcceptDocumentOpenEvent(workspace, currentDocument, opened)",
+    );
+  });
+
+  it("gates main-opened documents against the selected workspace before presentation and focus", () => {
+    const handler = sourceSection(
+      renderer,
+      "window.htmlWriter.onDocumentOpened((opened) => {",
+      "window.htmlWriter.onDocumentStateChanged",
+    );
+    const gate = handler.indexOf(
+      "shouldAcceptDocumentOpenEvent(workspace, currentDocument, opened)",
+    );
+    expect(gate).toBeGreaterThanOrEqual(0);
+    expect(handler.indexOf("presentOpenedDocument(opened")).toBeGreaterThan(
+      gate,
+    );
+    expect(handler.indexOf("window.htmlWriter.focusEditor()")).toBeGreaterThan(
+      gate,
+    );
+  });
+
+  it("keeps a completed Save a Copy successful when only recents refresh fails", () => {
+    const saveCopy = sourceSection(
+      renderer,
+      "async function saveDocumentCopy(",
+      "async function discardAndReloadDocument(",
+    );
+    const openCopy = saveCopy.indexOf("await openDocument(outcome.document.id)");
+    const refreshStatus = saveCopy.indexOf(
+      "await savedCopyStatusAfterRecentRefresh(",
+    );
+    const reportStatus = saveCopy.indexOf(
+      "setStatus(savedStatus.message, savedStatus.tone)",
+    );
+    expect(openCopy).toBeGreaterThanOrEqual(0);
+    expect(refreshStatus).toBeGreaterThan(openCopy);
+    expect(reportStatus).toBeGreaterThan(refreshStatus);
+    expect(saveCopy).toContain("loadRecentWorkspaces");
+    expect(saveCopy).toContain("Save a Copy failed:");
   });
 
   it("routes the native Save accelerator through the conflict-aware primary action", () => {

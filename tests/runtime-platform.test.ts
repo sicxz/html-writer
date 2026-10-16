@@ -1,3 +1,6 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+
 import type { MenuItemConstructorOptions } from "electron";
 import { describe, expect, it, vi } from "vitest";
 
@@ -106,14 +109,60 @@ describe("runtime platform adapter", () => {
         ino: 0n,
       })),
     ).resolves.toBe(true);
-    await expect(
-      pathsReferToSameLocation(upper, lower, "macos", sameFile),
-    ).resolves.toBe(false);
   });
 
-  it("accepts exact path spellings without touching the filesystem", async () => {
+  it("uses filesystem identity for differently spelled macOS paths", async () => {
+    const upper = "/Users/Writer/Draft.HTML";
+    const lower = "/Users/Writer/draft.html";
+    const sameFile = vi.fn(async () => ({ dev: 7n, ino: 11n }));
+    const distinctFiles = vi
+      .fn()
+      .mockResolvedValueOnce({ dev: 7n, ino: 11n })
+      .mockResolvedValueOnce({ dev: 7n, ino: 12n });
+
+    await expect(
+      pathsReferToSameLocation(upper, lower, "macos", sameFile),
+    ).resolves.toBe(true);
+    await expect(
+      pathsReferToSameLocation(upper, lower, "macos", distinctFiles),
+    ).resolves.toBe(false);
+    await expect(
+      pathsReferToSameLocation(upper, lower, "macos", async () => {
+        throw Object.assign(new Error("missing"), { code: "ENOENT" });
+      }),
+    ).resolves.toBe(false);
+    await expect(
+      pathsReferToSameLocation(upper, lower, "macos", async () => {
+        throw Object.assign(new Error("denied"), { code: "EACCES" });
+      }),
+    ).rejects.toThrow(/denied/i);
+    await expect(
+      pathsReferToSameLocation(upper, lower, "macos", async () => ({
+        dev: 0n,
+        ino: 0n,
+      })),
+    ).rejects.toThrow(/identity is unavailable/i);
+  });
+
+  it("accepts exact paths and Windows separator aliases without stat calls", async () => {
     const readIdentity = vi.fn();
 
+    await expect(
+      pathsReferToSameLocation(
+        "/Users/Writer/Draft.html",
+        "/Users/Writer/Draft.html",
+        "macos",
+        readIdentity,
+      ),
+    ).resolves.toBe(true);
+    await expect(
+      pathsReferToSameLocation(
+        "/srv/Writer/Draft.html",
+        "/srv/writer/draft.html",
+        "other",
+        readIdentity,
+      ),
+    ).resolves.toBe(false);
     await expect(
       pathsReferToSameLocation(
         String.raw`C:\Users\Writer\Draft.html`,
@@ -123,6 +172,27 @@ describe("runtime platform adapter", () => {
       ),
     ).resolves.toBe(true);
     expect(readIdentity).not.toHaveBeenCalled();
+  });
+
+  it("keeps both dirty conversion guards filesystem-identity aware", async () => {
+    const main = await readFile(path.resolve("src/main.ts"), "utf8");
+    const start = main.indexOf("async function performCommitConversion(");
+    const end = main.indexOf("\nasync function commitConversion(", start);
+
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const conversionCommit = main.slice(start, end);
+    const analyzedDestinationGuard = conversionCommit.slice(
+      conversionCommit.indexOf("if (activeDocument?.dirty)"),
+      conversionCommit.indexOf("const extension"),
+    );
+    const selectedDestinationGuard = conversionCommit.slice(
+      conversionCommit.indexOf("current?.dirty &&"),
+      conversionCommit.indexOf("preview.canCommit &&"),
+    );
+
+    expect(analyzedDestinationGuard).toContain("pathsReferToSameLocation(");
+    expect(selectedDestinationGuard).toContain("pathsReferToSameLocation(");
   });
 
   it("blocks a case-only Windows alias when filesystem identity is unavailable", async () => {
