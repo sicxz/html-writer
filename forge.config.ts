@@ -144,6 +144,9 @@ const config: ForgeConfig = {
   outDir: forgeOutDir,
   packagerConfig: {
     asar: true,
+    // The packaged manifest is part of the reviewed release evidence. Keep its
+    // bytes stable while Packager still prunes development modules normally.
+    sanitizePackageJson: [(packageJson) => packageJson],
     extraResource: [
       ...packagedRequiredResources,
       path.resolve('out/runtime-notices'),
