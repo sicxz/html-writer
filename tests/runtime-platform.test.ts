@@ -254,11 +254,11 @@ describe("application menu platform contract", () => {
   it.each([
     {
       platform: "macos" as const,
-      expectedAccelerators: ["Command+0", "Command+Plus", "Command+Minus"],
+      expectedAccelerators: ["Command+0", "Command+Plus", "Command+-"],
     },
     {
       platform: "windows" as const,
-      expectedAccelerators: ["Ctrl+0", "Ctrl+Plus", "Ctrl+Minus"],
+      expectedAccelerators: ["Ctrl+0", "Ctrl+Plus", "Ctrl+-"],
     },
   ])(
     "routes $platform zoom commands explicitly to the document handlers",

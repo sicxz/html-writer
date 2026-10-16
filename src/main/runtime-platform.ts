@@ -268,7 +268,7 @@ function viewMenu(
       {
         id: "view-zoom-out",
         label: "Zoom Out",
-        accelerator: primaryAccelerator(platform, "Minus"),
+        accelerator: primaryAccelerator(platform, "-"),
         enabled: false,
         click: handlers.zoomDocumentOut,
       },
