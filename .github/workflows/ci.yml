@@ -263,6 +263,24 @@ jobs:
           --sha256 "${{ steps.source-integrity.outputs.source-integrity-sha256 }}"
           --commit "${{ steps.source-integrity.outputs.source-commit }}"
 
+      - name: Prepare the allowlisted smoke runtime
+        run: >-
+          node scripts/prepare-release-dependencies.mjs --profile test
+          --source-integrity-manifest "${{ runner.temp }}/html-writer-source-integrity.json"
+          --source-integrity-sha256 "${{ steps.source-integrity.outputs.source-integrity-sha256 }}"
+          --source-commit "${{ steps.source-integrity.outputs.source-commit }}"
+
+      - name: Prepare exact runtime notices for package inspection
+        run: node scripts/prepare-runtime-notices.mjs
+
+      - name: Verify tracked source after smoke runtime preparation
+        shell: bash
+        run: >-
+          node scripts/source-integrity.mjs verify
+          --manifest "${RUNNER_TEMP}/html-writer-source-integrity.json"
+          --sha256 "${{ steps.source-integrity.outputs.source-integrity-sha256 }}"
+          --commit "${{ steps.source-integrity.outputs.source-commit }}"
+
       - name: Resolve the immutable compiler/native-proof artifact
         id: compiler-proof
         shell: bash

@@ -176,6 +176,42 @@ describe("GitHub Actions policy", () => {
     }
   });
 
+  it("recreates the exact runtime-notice oracle inside every fresh smoke job", async () => {
+    for (const document of await Promise.all([
+      workflow("ci.yml"),
+      workflow("release.yml"),
+    ])) {
+      const steps = document.jobs["native-package"]?.steps ?? [];
+      const installIndex = steps.findIndex(
+        (step) => step.run === "npm ci --ignore-scripts",
+      );
+      const runtimeIndex = steps.findIndex(
+        (step) => step.name === "Prepare the allowlisted smoke runtime",
+      );
+      const noticeIndex = steps.findIndex(
+        (step) => step.name === "Prepare exact runtime notices for package inspection",
+      );
+      const verifyIndex = steps.findIndex(
+        (step) => step.name === "Verify tracked source after smoke runtime preparation",
+      );
+      const smokeIndex = steps.findIndex((step) =>
+        step.run?.includes("scripts/smoke-packaged.mjs"),
+      );
+
+      expect(runtimeIndex).toBeGreaterThan(installIndex);
+      expect(noticeIndex).toBeGreaterThan(runtimeIndex);
+      expect(verifyIndex).toBeGreaterThan(noticeIndex);
+      expect(smokeIndex).toBeGreaterThan(verifyIndex);
+      expect(steps[runtimeIndex]?.run).toContain(
+        "prepare-release-dependencies.mjs --profile test",
+      );
+      expect(steps[noticeIndex]?.run).toBe(
+        "node scripts/prepare-runtime-notices.mjs",
+      );
+      expect(steps[verifyIndex]?.run).toContain("source-integrity.mjs verify");
+    }
+  });
+
   it("makes workflow reruns replace stable artifacts and pins Node in the release mutation job", async () => {
     const documents = await Promise.all([
       workflow("ci.yml"),
