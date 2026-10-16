@@ -17,6 +17,21 @@ const EXPECTED_FUSE_WIRE = "010011001";
 const ACTIVE_RUNTIME_ARCHIVE_PATH = /\.(?:cjs|mjs|js|html?|node|wasm)$/i;
 const SOURCE_MAP_ARCHIVE_PATH = /\.map$/i;
 const WEBPACK_ARCHIVE_PREFIX = "/.webpack/";
+const UNSAFE_WINDOWS_ASAR_SEGMENT = /[<>:"|?*\u0000-\u001f]/u;
+const RESERVED_WINDOWS_ASAR_BASENAME =
+  /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]|conin\$|conout\$|clock\$)$/u;
+
+function isSafeWindowsAsarSegment(segment) {
+  if (UNSAFE_WINDOWS_ASAR_SEGMENT.test(segment) || /[ .]$/u.test(segment)) {
+    return false;
+  }
+  const baseName = segment
+    .split(".", 1)[0]
+    .replace(/[ .]+$/u, "")
+    .normalize("NFC")
+    .toLowerCase();
+  return !RESERVED_WINDOWS_ASAR_BASENAME.test(baseName);
+}
 
 function safeProductionLicenseRelativePath(filePath) {
   const prefix = "third_party/licenses/";
@@ -334,16 +349,90 @@ export function assertPackagedPackageMetadata(
   return packagedMetadata;
 }
 
+export function normalizeListedAsarEntries(
+  listedEntries,
+  platform = process.platform,
+) {
+  assert(Array.isArray(listedEntries), "The ASAR listing must be an array.");
+  const windows = platform === "win32";
+  const rootSeparator = windows ? "\\" : "/";
+  const forbiddenSeparator = windows ? "/" : "\\";
+  const aliases = new Set();
+
+  return listedEntries.map((listedEntry) => {
+    assert(
+      typeof listedEntry === "string" &&
+        listedEntry.length > 1 &&
+        listedEntry.startsWith(rootSeparator) &&
+        !listedEntry.startsWith(rootSeparator.repeat(2)) &&
+        !listedEntry.includes(forbiddenSeparator) &&
+        !listedEntry.includes("\0"),
+      `The package contains an unsafe ASAR path: ${String(listedEntry)}.`,
+    );
+    const canonicalPath = windows
+      ? listedEntry.replaceAll("\\", "/")
+      : listedEntry;
+    const segments = canonicalPath.slice(1).split("/");
+    assert(
+      canonicalPath.startsWith("/") &&
+        path.posix.normalize(canonicalPath) === canonicalPath &&
+        segments.every(
+          (segment) =>
+            segment !== "" &&
+            segment !== "." &&
+            segment !== ".." &&
+            (!windows || isSafeWindowsAsarSegment(segment)),
+        ),
+      `The package contains an unsafe ASAR path: ${listedEntry}.`,
+    );
+    const alias = windows
+      ? `/${segments
+          .map((segment) =>
+            segment.normalize("NFC").replace(/[ .]+$/u, "").toLowerCase(),
+          )
+          .join("/")}`
+      : canonicalPath;
+    assert(
+      !aliases.has(alias),
+      `The package contains a duplicate or aliased ASAR path: ${canonicalPath}.`,
+    );
+    aliases.add(alias);
+    return {
+      canonicalPath,
+      lookupPath: listedEntry.slice(1),
+    };
+  });
+}
+
 export async function assertAsarContents(
   archivePath,
   expectedProduct,
   webpackProof,
 ) {
-  const entries = new Set(listPackage(archivePath));
-  const fileEntries = [...entries].filter((entry) => {
-    const metadata = statFile(archivePath, entry.slice(1));
-    return !metadata.files;
-  });
+  const listedEntries = normalizeListedAsarEntries(listPackage(archivePath));
+  const entries = new Set(
+    listedEntries.map(({ canonicalPath }) => canonicalPath),
+  );
+  const lookupPaths = new Map(
+    listedEntries.map(({ canonicalPath, lookupPath }) => [
+      canonicalPath,
+      lookupPath,
+    ]),
+  );
+  const fileEntries = listedEntries
+    .filter(({ lookupPath }) => {
+      const metadata = statFile(archivePath, lookupPath);
+      return !metadata.files;
+    })
+    .map(({ canonicalPath }) => canonicalPath);
+  const extractCanonicalEntry = (canonicalPath) => {
+    const lookupPath = lookupPaths.get(canonicalPath);
+    assert(
+      lookupPath,
+      `The package is missing ${canonicalPath}.`,
+    );
+    return extractFile(archivePath, lookupPath);
+  };
   for (const entry of [
     "/.webpack/main/index.cjs",
     "/.webpack/main/conversionWorker.cjs",
@@ -355,7 +444,7 @@ export async function assertAsarContents(
     assert(entries.has(entry), `The package is missing ${entry}.`);
   }
   assertPackagedPackageMetadata(
-    extractFile(archivePath, "package.json"),
+    extractCanonicalEntry("/package.json"),
     await readFile(path.join(repositoryRoot, "package.json")),
     {
       productName: expectedProduct.name,
@@ -375,7 +464,8 @@ export async function assertAsarContents(
     .map((entry) => entry.slice("/.webpack/".length))
     .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
   assertPackagedWebpackAssetBytes(
-    (relativePath) => extractFile(archivePath, `.webpack/${relativePath}`),
+    (relativePath) =>
+      extractCanonicalEntry(`/.webpack/${relativePath}`),
     compilerAuditedRuntimeAssets,
   );
   assert.deepEqual(
@@ -384,9 +474,8 @@ export async function assertAsarContents(
     "The packaged webpack compilation-proof inventory differs from the compiler-audited build.",
   );
   for (const proofFile of webpackProof.compilationProofFiles) {
-    const packaged = extractFile(
-      archivePath,
-      `.webpack/${proofFile.relativePath}`,
+    const packaged = extractCanonicalEntry(
+      `/.webpack/${proofFile.relativePath}`,
     );
     assert.equal(
       packaged.length,

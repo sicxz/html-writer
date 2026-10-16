@@ -5,12 +5,15 @@ import { describe, expect, it } from "vitest";
 // Packaged-smoke helpers are plain Node ESM so CI runs the tested code.
 // @ts-expect-error Repository scripts intentionally have no declaration bundle.
 import * as smokePackageModule from "../scripts/lib/smoke-package.mjs";
+// @ts-expect-error Repository scripts intentionally have no declaration bundle.
+import * as smokePackageResourcesModule from "../scripts/lib/smoke-package-resources.mjs";
 
 const {
   assertPackagedPackageMetadata,
   assertPackagedWebpackArchiveAssets,
   assertPackagedWebpackAssetBytes,
 } = smokePackageModule;
+const { normalizeListedAsarEntries } = smokePackageResourcesModule;
 
 function runtimeAsset(relativePath: string, contents: string) {
   const bytes = Buffer.from(contents, "utf8");
@@ -47,6 +50,111 @@ const allowedArchiveEntries = [
   `/.webpack/main/html-writer-compilation-proof-${"a".repeat(64)}.json`,
   "/package.json",
 ];
+
+describe("packaged ASAR path normalization", () => {
+  it("preserves canonical POSIX listings and their relative lookup paths", () => {
+    expect(
+      normalizeListedAsarEntries(
+        ["/.webpack", "/.webpack/main", "/.webpack/main/index.cjs"],
+        "darwin",
+      ),
+    ).toEqual([
+      { canonicalPath: "/.webpack", lookupPath: ".webpack" },
+      { canonicalPath: "/.webpack/main", lookupPath: ".webpack/main" },
+      {
+        canonicalPath: "/.webpack/main/index.cjs",
+        lookupPath: ".webpack/main/index.cjs",
+      },
+    ]);
+  });
+
+  it("keeps canonical paths and native lookup paths distinct on Windows", () => {
+    expect(
+      normalizeListedAsarEntries(
+        [
+          "\\.webpack",
+          "\\.webpack\\main",
+          "\\.webpack\\main\\index.cjs",
+          "\\package.json",
+        ],
+        "win32",
+      ),
+    ).toEqual([
+      { canonicalPath: "/.webpack", lookupPath: ".webpack" },
+      { canonicalPath: "/.webpack/main", lookupPath: ".webpack\\main" },
+      {
+        canonicalPath: "/.webpack/main/index.cjs",
+        lookupPath: ".webpack\\main\\index.cjs",
+      },
+      { canonicalPath: "/package.json", lookupPath: "package.json" },
+    ]);
+  });
+
+  it.each([
+    ["mixed separators", ["\\.webpack/main\\index.cjs"]],
+    ["a double root", ["\\\\server\\payload.cjs"]],
+    ["a drive-absolute prefix", ["\\C:\\payload.cjs"]],
+    ["a drive-relative prefix", ["\\C:payload.cjs"]],
+    ["traversal", ["\\.webpack\\..\\payload.cjs"]],
+    ["a dot segment", ["\\.webpack\\.\\payload.cjs"]],
+    ["repeated separators", ["\\.webpack\\\\payload.cjs"]],
+    ["a trailing separator", ["\\.webpack\\main\\"]],
+    ["a NUL byte", ["\\.webpack\\payload\0.cjs"]],
+    ["a control character", ["\\.webpack\\payload\u001f.cjs"]],
+    ["an alternate data stream", ["\\.webpack\\payload.cjs:stream"]],
+    ["a forbidden character", ["\\.webpack\\payload?.cjs"]],
+    ["a reserved device basename", ["\\.webpack\\NUL.txt"]],
+    ["a trailing dot", ["\\.webpack\\payload.cjs."]],
+    ["a trailing space", ["\\.webpack\\payload.cjs "]],
+  ])("rejects %s in a Windows ASAR listing", (_label, entries) => {
+    expect(() => normalizeListedAsarEntries(entries, "win32")).toThrow(
+      /unsafe ASAR path/i,
+    );
+  });
+
+  it("rejects canonical Windows aliases instead of collapsing them", () => {
+    expect(() =>
+      normalizeListedAsarEntries(
+        ["\\.webpack\\main\\index.cjs", "\\.WEBPACK\\main\\index.cjs"],
+        "win32",
+      ),
+    ).toThrow(/alias|duplicate/i);
+  });
+
+  it("rejects duplicate Windows entries before constructing an inventory set", () => {
+    expect(() =>
+      normalizeListedAsarEntries(
+        ["\\.webpack\\main\\index.cjs", "\\.webpack\\main\\index.cjs"],
+        "win32",
+      ),
+    ).toThrow(/alias|duplicate/i);
+  });
+
+  it.each([
+    ["mixed separators", ["/.webpack\\main/index.cjs"]],
+    ["a double root", ["//server/payload.cjs"]],
+    ["an unrooted path", [".webpack/main/index.cjs"]],
+    ["traversal", ["/.webpack/../payload.cjs"]],
+    ["a dot segment", ["/.webpack/./payload.cjs"]],
+    ["repeated separators", ["/.webpack//payload.cjs"]],
+    ["a trailing separator", ["/.webpack/main/"]],
+    ["a NUL byte", ["/.webpack/payload\0.cjs"]],
+  ])("rejects %s in a POSIX ASAR listing", (_label, entries) => {
+    expect(() => normalizeListedAsarEntries(entries, "darwin")).toThrow(
+      /unsafe ASAR path/i,
+    );
+  });
+
+  it.each([
+    ["an empty entry", [""]],
+    ["a root-only entry", ["/"]],
+    ["a non-string entry", [42]],
+  ])("rejects %s", (_label, entries) => {
+    expect(() => normalizeListedAsarEntries(entries, "darwin")).toThrow(
+      /unsafe ASAR path/i,
+    );
+  });
+});
 
 describe("packaged ASAR compiler-proved runtime inventory", () => {
   it("accepts exactly the non-map compiler-proof-bound Webpack runtime assets", () => {
