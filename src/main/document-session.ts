@@ -166,7 +166,7 @@ export class DocumentSessionService {
     mode: DocumentMode = "edit",
   ): Promise<DocumentSessionSnapshot> {
     this.assertIdle();
-    if (this.active?.documentId === documentId) {
+    if (this.active && this.active.documentId === documentId) {
       return this.snapshot(this.active);
     }
     if (this.active && this.hasUnsavedChanges(this.active)) {

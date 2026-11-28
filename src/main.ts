@@ -1006,12 +1006,12 @@ async function performSaveDocumentAs(): Promise<SaveOutcome> {
     }
     const destinationRoot =
       workspaceKind === "file" ? parentRealPath : rootRealPath;
-    const destinationRelativePath = path.relative(
-      destinationRoot,
-      chosen.filePath,
-    );
+    const destinationRelativePath = path
+      .relative(destinationRoot, chosen.filePath)
+      .split(path.sep)
+      .join("/");
     if (
-      destinationRelativePath.split(path.sep).includes(".html-writer-backups") ||
+      destinationRelativePath.split("/").includes(".html-writer-backups") ||
       (workspaceKind === "file" &&
         path.resolve(chosen.filePath)
           .split(path.sep)

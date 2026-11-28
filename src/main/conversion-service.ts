@@ -1140,10 +1140,10 @@ export class ConversionService {
       if (record.preview.direction === "markdown-to-html") {
         try {
           const workspace = await this.workspace.refresh();
-          const relativePath = path.relative(
-            await this.workspace.rootPath(),
-            record.destination.path,
-          );
+          const relativePath = path
+            .relative(await this.workspace.rootPath(), record.destination.path)
+            .split(path.sep)
+            .join("/");
           openedDocumentId = workspace.documents.find(
             (document) => document.relativePath === relativePath,
           )?.id;

@@ -945,11 +945,25 @@ async function readValidatedPackFile(
 }> {
   let sourceHandle;
   try {
-    sourceHandle = await open(
-      sourcePath,
-      fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK,
-    );
+    // Windows does not enforce O_NOFOLLOW on open(), so check lstat() first
+    // and rely on the post-open identity + lstat() checks below for TOCTOU.
+    const preOpenMetadata = await lstat(sourcePath, { bigint: true });
+    if (preOpenMetadata.isSymbolicLink()) {
+      throw error(
+        "template-symlink",
+        "A validated template file was replaced by a symbolic link.",
+        relativePath,
+      );
+    }
+    const openFlags =
+      fsConstants.O_RDONLY |
+      (fsConstants.O_NOFOLLOW ?? 0) |
+      (fsConstants.O_NONBLOCK ?? 0);
+    sourceHandle = await open(sourcePath, openFlags);
   } catch (caught) {
+    if (caught instanceof TemplateValidationError) {
+      throw caught;
+    }
     const code = (caught as NodeJS.ErrnoException).code;
     if (code === "ELOOP" || code === "EMLINK") {
       throw error(

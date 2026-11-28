@@ -30,6 +30,10 @@ export interface DiscoveryResult {
 
 type WorkspaceDiscovery = (rootPath: string) => Promise<DiscoveryResult>;
 
+function toPortableRelativePath(rootPath: string, targetPath: string): string {
+  return path.relative(rootPath, targetPath).split(path.sep).join("/");
+}
+
 export async function discoverHtmlDocuments(rootPath: string): Promise<DiscoveryResult> {
   const canonicalRoot = await realpath(rootPath);
   const documents: DiscoveredHtmlDocument[] = [];
@@ -41,7 +45,7 @@ export async function discoverHtmlDocuments(rootPath: string): Promise<Discovery
       directory = await opendir(directoryPath);
     } catch (error) {
       warnings.push({
-        path: path.relative(canonicalRoot, directoryPath) || ".",
+        path: toPortableRelativePath(canonicalRoot, directoryPath) || ".",
         message: `Could not read directory: ${(error as Error).message}`,
       });
       return;
@@ -53,7 +57,7 @@ export async function discoverHtmlDocuments(rootPath: string): Promise<Discovery
       }
 
       const entryPath = path.join(directoryPath, entry.name);
-      const relativePath = path.relative(canonicalRoot, entryPath);
+      const relativePath = toPortableRelativePath(canonicalRoot, entryPath);
       if (entry.isSymbolicLink()) {
         warnings.push({
           path: relativePath,
@@ -207,7 +211,7 @@ async function inspectSingleHtmlFile(
     rootPath: canonicalRoot,
     document: {
       absolutePath: canonicalFile,
-      relativePath: path.relative(canonicalRoot, canonicalFile),
+      relativePath: toPortableRelativePath(canonicalRoot, canonicalFile),
     },
   };
 }
@@ -487,13 +491,13 @@ export class WorkspaceService {
     if (!this.active) {
       throw new Error("No workspace is open.");
     }
-    const directory = path.dirname(document.relativePath);
+    const directory = path.posix.dirname(document.relativePath);
     return {
       id,
-      name: path.basename(document.relativePath),
+      name: path.posix.basename(document.relativePath),
       relativePath: document.relativePath,
       directory: directory === "." ? "ROOT" : directory,
-      depth: document.relativePath.split(path.sep).length - 1,
+      depth: document.relativePath.split("/").length - 1,
       selected: this.active.selectedDocumentId === id,
       state: this.active.states.get(id) ?? "saved",
     };
