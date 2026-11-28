@@ -407,7 +407,7 @@ describe("ConversionService HTML export", () => {
     );
     const refreshed = await fixture.workspace.refresh();
     const nested = refreshed.documents.find(
-      (document) => document.relativePath === path.join("pages", "nested.html"),
+      (document) => document.relativePath === "pages/nested.html",
     );
     expect(nested).toBeTruthy();
     const service = fixture.createService();
