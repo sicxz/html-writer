@@ -509,7 +509,11 @@ describe("copyValidatedTemplatePack", () => {
       writeFile(path.join(outsideStyles, "document.css"), "body { color: red; }"),
       writeFile(path.join(outsideStyles, "print.css"), "body { display: none; }"),
     ]);
-    await symlink(outsideStyles, path.join(source, "styles"));
+    await symlink(
+      outsideStyles,
+      path.join(source, "styles"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
 
     await expect(copyValidatedTemplatePack(validated, staging)).rejects.toMatchObject({
       code: "source-file-invalid",

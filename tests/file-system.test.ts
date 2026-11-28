@@ -42,7 +42,9 @@ describe("atomicWriteFile", () => {
     await atomicWriteFile(target, "after");
 
     expect(await readFile(target, "utf8")).toBe("after");
-    expect((await stat(target)).mode & 0o777).toBe(0o640);
+    if (process.platform !== "win32") {
+      expect((await stat(target)).mode & 0o777).toBe(0o640);
+    }
     expect(await readdir(root)).toEqual(["document.html"]);
   });
 });
@@ -123,7 +125,11 @@ describe("saveWithBackup", () => {
     const outside = await fixtureRoot();
     const target = path.join(root, "document.html");
     await writeFile(target, "before");
-    await symlink(outside, path.join(root, ".html-writer-backups"), "dir");
+    await symlink(
+      outside,
+      path.join(root, ".html-writer-backups"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
 
     await expect(
       saveWithBackup({
@@ -145,7 +151,11 @@ describe("saveWithBackup", () => {
     await writeFile(target, "before");
     const backupRoot = path.join(root, ".html-writer-backups");
     await mkdir(backupRoot);
-    await symlink(outside, path.join(backupRoot, "pages"), "dir");
+    await symlink(
+      outside,
+      path.join(backupRoot, "pages"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
 
     await expect(
       saveWithBackup({

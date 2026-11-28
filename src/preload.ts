@@ -100,6 +100,7 @@ function subscribe<TPayload>(
 }
 
 const htmlWriterApi: HtmlWriterApi = {
+  platform: process.platform,
   getRecentWorkspaces: () =>
     invoke<RecentWorkspace[]>(INVOKE_CHANNELS.getRecentWorkspaces),
   chooseHtmlFile: () =>

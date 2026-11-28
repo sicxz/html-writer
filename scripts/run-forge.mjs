@@ -8,18 +8,30 @@ import { fileURLToPath } from "node:url";
 
 const command = process.argv[2];
 if (command !== "package" && command !== "make") {
-  throw new Error("Usage: node scripts/run-forge.mjs <package|make>");
+  throw new Error("Usage: node scripts/run-forge.mjs <package|make> [forge args...]");
 }
+
+const extraArgs = process.argv.slice(3);
+const hasArchArg = extraArgs.some(
+  (arg) => arg === "--arch" || arg.startsWith("--arch="),
+);
+const forgeArgs = [
+  command,
+  ...(hasArchArg ? [] : [`--arch=${process.arch}`]),
+  ...extraArgs,
+];
 
 const repositoryRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
 );
-const forgeExecutable = path.join(
+const forgeCliScript = path.join(
   repositoryRoot,
   "node_modules",
-  ".bin",
-  "electron-forge",
+  "@electron-forge",
+  "cli",
+  "dist",
+  "electron-forge.js",
 );
 const forgeOutDir = await mkdtemp(
   path.join(os.tmpdir(), "html-writer-forge-"),
@@ -27,7 +39,7 @@ const forgeOutDir = await mkdtemp(
 
 try {
   const exitCode = await new Promise((resolve, reject) => {
-    const child = spawn(forgeExecutable, [command, "--arch=arm64"], {
+    const child = spawn(process.execPath, [forgeCliScript, ...forgeArgs], {
       cwd: repositoryRoot,
       env: {
         ...process.env,

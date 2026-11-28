@@ -4,11 +4,73 @@
   height="1024"
   viewBox="0 0 1024 1024"
 >
-  <rect x="64" y="64" width="896" height="896" rx="192" fill="#000"/>
-  <path
-    fill="#fff"
-    shape-rendering="crispEdges"
-    transform="translate(64 64) scale(32)"
-    d="M3 3h2v4h6V3h2v10h-2V9H5v4H3z M15 3h10v2h-4v8h-2V5h-4z M3 15h2v10H3z M5 17h2v2H5z M7 19h2v2H7z M9 17h2v2H9z M11 15h2v10h-2z M15 15h2v8h8v2H15z"
+  <defs>
+    <linearGradient id="tile-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#27272c"/>
+      <stop offset="52%" stop-color="#141417"/>
+      <stop offset="100%" stop-color="#09090b"/>
+    </linearGradient>
+    <radialGradient id="tile-sheen" cx="50%" cy="0%" r="72%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="tile-rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="40%" stop-color="#ffffff" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.05"/>
+    </linearGradient>
+    <linearGradient id="html5-orange" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f16529"/>
+      <stop offset="100%" stop-color="#e34f26"/>
+    </linearGradient>
+    <linearGradient id="caret-ink" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#e8e8ee"/>
+    </linearGradient>
+    <filter id="caret-glow" x="-60%" y="-25%" width="220%" height="150%">
+      <feGaussianBlur stdDeviation="14" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="glyph-shadow" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="10" stdDeviation="10" flood-color="#000000" flood-opacity="0.48"/>
+    </filter>
+  </defs>
+
+  <!-- Deep graphite squircle tile with subtle rim for dark Docks & taskbars -->
+  <rect x="64" y="64" width="896" height="896" rx="196" fill="url(#tile-bg)"/>
+  <rect x="64" y="64" width="896" height="896" rx="196" fill="url(#tile-sheen)"/>
+  <rect
+    x="67"
+    y="67"
+    width="890"
+    height="890"
+    rx="193"
+    fill="none"
+    stroke="url(#tile-rim)"
+    stroke-width="6"
+  />
+
+  <!-- Swiss 28x28 grid (each grid unit = 32px, offset 64px) -->
+  <!-- HTML5 orange HT / ML letterforms -->
+  <g filter="url(#glyph-shadow)">
+    <path
+      fill="url(#html5-orange)"
+      transform="translate(64 64) scale(32)"
+      d="M3 3h2v4h6V3h2v10h-2V9H5v4H3z M15 3h10v2h-4v8h-2V5h-4z M3 15h2v10H3z M5 17h2v2H5z M7 19h2v2H7z M9 17h2v2H9z M11 15h2v10h-2z M15 15h2v8h4v2h-6z"
+    />
+  </g>
+
+  <!-- Crisp white live writing caret aligned to the right column -->
+  <rect
+    x="800"
+    y="544"
+    width="64"
+    height="320"
+    rx="14"
+    fill="url(#caret-ink)"
+    filter="url(#caret-glow)"
   />
 </svg>

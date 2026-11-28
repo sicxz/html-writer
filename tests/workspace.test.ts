@@ -75,7 +75,11 @@ describe("discoverHtmlDocuments", () => {
     await mkdir(path.join(root, ".html-writer-backups"), { recursive: true });
     await writeFile(path.join(root, ".html-writer-backups", "old.html"), "backup");
     await writeFile(path.join(outside, "outside.html"), "outside");
-    await symlink(outside, path.join(root, "linked-folder"));
+    await symlink(
+      outside,
+      path.join(root, "linked-folder"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
     await symlink(path.join(outside, "outside.html"), path.join(root, "linked-file.html"));
     await writeFile(path.join(root, "inside.html"), "inside");
 

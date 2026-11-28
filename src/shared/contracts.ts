@@ -255,6 +255,7 @@ export interface CreateTemplateFromCssRequest {
 }
 
 export interface HtmlWriterApi {
+  readonly platform: NodeJS.Platform;
   getRecentWorkspaces(): Promise<RecentWorkspace[]>;
   chooseHtmlFile(): Promise<WorkspaceSnapshot | null>;
   chooseWorkspace(): Promise<WorkspaceSnapshot | null>;

@@ -22,6 +22,20 @@ import {
 } from "./shared/find-replace";
 import { isSafeLinkHref } from "./shared/security";
 
+const isMac = window.htmlWriter.platform === "darwin";
+document.documentElement.dataset.platform = window.htmlWriter.platform;
+if (!isMac) {
+  for (const titled of document.querySelectorAll<HTMLElement>("[title]")) {
+    const title = titled.getAttribute("title");
+    if (title && (title.includes("⌘") || title.includes("⇧"))) {
+      titled.setAttribute(
+        "title",
+        title.replaceAll("⇧⌘", "Ctrl+Shift+").replaceAll("⌘", "Ctrl+"),
+      );
+    }
+  }
+}
+
 function element<T extends Element>(selector: string): T {
   const match = document.querySelector<T>(selector);
   if (!match) {
@@ -1636,7 +1650,10 @@ for (const dialog of [ui.linkDialog, ui.templateDialog]) {
 }
 
 window.addEventListener("keydown", (event) => {
-  if (!event.metaKey) {
+  const primaryModifier = isMac
+    ? event.metaKey && !event.ctrlKey
+    : event.ctrlKey && !event.metaKey;
+  if (!primaryModifier) {
     return;
   }
   const key = event.key.toLowerCase();
@@ -1646,6 +1663,12 @@ window.addEventListener("keydown", (event) => {
     }
     event.preventDefault();
     setFindPanel(true, event.altKey ? "replace" : "find");
+  } else if (!isMac && key === "h" && !event.altKey && !event.shiftKey) {
+    if (!currentDocument) {
+      return;
+    }
+    event.preventDefault();
+    setFindPanel(true, "replace");
   } else if (key === "g" && !event.altKey) {
     if (!currentDocument) {
       return;

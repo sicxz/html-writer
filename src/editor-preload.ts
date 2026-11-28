@@ -1055,14 +1055,18 @@ function initialize(): void {
     },
     true,
   );
+  const isMac = process.platform === "darwin";
   document.addEventListener(
     "keydown",
     (event) => {
-      if (!event.metaKey) {
+      const primaryModifier = isMac
+        ? event.metaKey && !event.ctrlKey
+        : event.ctrlKey && !event.metaKey;
+      if (!primaryModifier) {
         return;
       }
       const key = event.key.toLowerCase();
-      if (key === "f" && event.altKey) {
+      if ((key === "f" && event.altKey) || (!isMac && key === "h" && !event.altKey && !event.shiftKey)) {
         event.preventDefault();
         ipcRenderer.send("editor:shortcut", "replace");
       } else if (key === "f" && !event.altKey) {
@@ -1094,7 +1098,7 @@ function initialize(): void {
       } else if (key === "u") {
         event.preventDefault();
         execute({ name: "underline" });
-      } else if (key === "z" && event.shiftKey) {
+      } else if ((key === "z" && event.shiftKey) || (!isMac && key === "y" && !event.shiftKey)) {
         event.preventDefault();
         execute({ name: "redo" });
       } else if (key === "z") {

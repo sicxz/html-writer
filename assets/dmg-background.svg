@@ -4,16 +4,33 @@
       <stop offset="0" stop-color="#fafafa"/>
       <stop offset="1" stop-color="#f1f1f3"/>
     </linearGradient>
+    <linearGradient id="dmg-brand-tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#27272c"/>
+      <stop offset="100%" stop-color="#0b0b0e"/>
+    </linearGradient>
   </defs>
   <rect width="658" height="498" fill="url(#surface)"/>
   <path d="M0 0h658v1H0z" fill="#fff" opacity=".9"/>
 
-  <g transform="translate(247 44)" shape-rendering="crispEdges">
-    <rect width="28" height="28" rx="6" fill="#000"/>
-    <path
-      fill="#fff"
-      d="M3 3h2v4h6V3h2v10h-2V9H5v4H3z M15 3h10v2h-4v8h-2V5h-4z M3 15h2v10H3z M5 17h2v2H5z M7 19h2v2H7z M9 17h2v2H9z M11 15h2v10h-2z M15 15h2v8h8v2H15z"
+  <g transform="translate(247 44)">
+    <rect width="28" height="28" rx="6" fill="url(#dmg-brand-tile)"/>
+    <rect
+      x="0.5"
+      y="0.5"
+      width="27"
+      height="27"
+      rx="5.5"
+      fill="none"
+      stroke="#ffffff"
+      stroke-opacity="0.16"
+      stroke-width="1"
     />
+    <path
+      fill="#f16529"
+      shape-rendering="crispEdges"
+      d="M3 3h2v4h6V3h2v10h-2V9H5v4H3z M15 3h10v2h-4v8h-2V5h-4z M3 15h2v10H3z M5 17h2v2H5z M7 19h2v2H7z M9 17h2v2H9z M11 15h2v10h-2z M15 15h2v8h4v2h-6z"
+    />
+    <rect x="23" y="15" width="2" height="10" rx="0.5" fill="#ffffff"/>
   </g>
 
   <g font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif">

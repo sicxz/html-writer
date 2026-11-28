@@ -516,6 +516,7 @@ async function run() {
         const brand = document.querySelector("#brand-mark");
         const tile = brand?.querySelector("rect");
         const glyph = brand?.querySelector("path");
+        const caret = brand?.querySelector("[data-brand-caret]");
         const edit = document.querySelector("#edit-mode-button");
         const preview = document.querySelector("#preview-mode-button");
         const modes = document.querySelector(".segmented-control");
@@ -535,6 +536,7 @@ async function run() {
             : null,
           brandTile: tile ? getComputedStyle(tile).fill : null,
           brandGlyph: glyph ? getComputedStyle(glyph).fill : null,
+          brandCaret: caret ? getComputedStyle(caret).fill : null,
           editDisabled: edit instanceof HTMLButtonElement && edit.disabled,
           previewDisabled: preview instanceof HTMLButtonElement && preview.disabled,
           editPressed: edit?.getAttribute("aria-pressed"),
@@ -561,8 +563,13 @@ async function run() {
     );
     assert.equal(idleShell.documentPresentation, "none");
     assert.deepEqual(idleShell.brandSize, { width: 28, height: 28 });
-    assert.equal(idleShell.brandTile, "rgb(0, 0, 0)");
-    assert.equal(idleShell.brandGlyph, "rgb(255, 255, 255)");
+    assert(
+      typeof idleShell.brandTile === "string" &&
+        idleShell.brandTile.includes("#brand-tile-header"),
+      `Unexpected brand tile fill: ${idleShell.brandTile}`,
+    );
+    assert.equal(idleShell.brandGlyph, "rgb(241, 101, 41)");
+    assert.equal(idleShell.brandCaret, "rgb(255, 255, 255)");
     assert.equal(idleShell.editDisabled, true);
     assert.equal(idleShell.previewDisabled, true);
     assert.equal(idleShell.editPressed, "false");

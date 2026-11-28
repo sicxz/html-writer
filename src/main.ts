@@ -11,6 +11,7 @@ import {
   Menu,
   protocol,
   session,
+  shell,
   WebContentsView,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
@@ -50,10 +51,17 @@ import {
   FIND_REPLACEMENT_MAX_LENGTH,
 } from "./shared/find-replace";
 import {
+  ISSUES_URL,
+  REPOSITORY_URL,
+  SPONSORS_URL,
+  SUPPORT_URL,
+} from "./shared/links";
+import {
   isRealPathContained,
   isSafeLinkHref,
   isSafePassiveRemoteAssetUrl,
 } from "./shared/security";
+import { handleSquirrelEvent } from "./main/squirrel";
 import { applyIslandPatches, buildDocumentModel } from "./main/document-model";
 import {
   DocumentSessionService,
@@ -83,27 +91,32 @@ import { registerHtmlWriterProtocol } from "./main/protocol";
 import { TemplateService } from "./main/template-service";
 import { WorkspaceService } from "./main/workspace";
 
-protocol.registerSchemesAsPrivileged([
-  {
-    scheme: APP_PROTOCOL_SCHEME,
-    privileges: {
-      standard: true,
-      secure: true,
-      supportFetchAPI: true,
-      stream: true,
+const isMac = process.platform === "darwin";
+const isSquirrelStartup = handleSquirrelEvent(app);
+
+if (!isSquirrelStartup) {
+  protocol.registerSchemesAsPrivileged([
+    {
+      scheme: APP_PROTOCOL_SCHEME,
+      privileges: {
+        standard: true,
+        secure: true,
+        supportFetchAPI: true,
+        stream: true,
+      },
     },
-  },
-  {
-    scheme: "html-writer",
-    privileges: {
-      standard: true,
-      secure: true,
-      supportFetchAPI: true,
-      corsEnabled: true,
-      stream: true,
+    {
+      scheme: "html-writer",
+      privileges: {
+        standard: true,
+        secure: true,
+        supportFetchAPI: true,
+        corsEnabled: true,
+        stream: true,
+      },
     },
-  },
-]);
+  ]);
+}
 
 const DOCUMENT_PARTITION = "html-writer-documents";
 const MAX_EDITOR_PATCH_BYTES = 8 * 1024 * 1024;
@@ -521,16 +534,21 @@ function syncApplicationChrome(
 ): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
     if (snapshot) {
-      mainWindow.setRepresentedFilename(snapshot.filePath);
-      mainWindow.setDocumentEdited(
+      const edited =
         snapshot.dirty ||
-          snapshot.state === "saving" ||
-          snapshot.state === "conflict",
-      );
-      mainWindow.setTitle(`${path.basename(snapshot.relativePath)} — HTML Writer`);
+        snapshot.state === "saving" ||
+        snapshot.state === "conflict";
+      if (isMac) {
+        mainWindow.setRepresentedFilename(snapshot.filePath);
+        mainWindow.setDocumentEdited(edited);
+      }
+      const prefix = !isMac && edited ? "• " : "";
+      mainWindow.setTitle(`${prefix}${path.basename(snapshot.relativePath)} — HTML Writer`);
     } else {
-      mainWindow.setRepresentedFilename("");
-      mainWindow.setDocumentEdited(false);
+      if (isMac) {
+        mainWindow.setRepresentedFilename("");
+        mainWindow.setDocumentEdited(false);
+      }
       mainWindow.setTitle("HTML Writer");
     }
   }
@@ -1923,8 +1941,14 @@ async function createMainWindow(): Promise<void> {
     minHeight: 560,
     title: "HTML Writer",
     backgroundColor: "#e7e7ea",
-    titleBarStyle: "hiddenInset",
-    trafficLightPosition: { x: 16, y: 18 },
+    ...(isMac
+      ? {
+          titleBarStyle: "hiddenInset" as const,
+          trafficLightPosition: { x: 16, y: 20 },
+        }
+      : {
+          autoHideMenuBar: false,
+        }),
     show: false,
     webPreferences: {
       preload: MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY,
@@ -2384,25 +2408,50 @@ function registerIpc(): void {
   );
 }
 
+async function openTrustedExternalLink(url: string): Promise<void> {
+  await shell.openExternal(url);
+}
+
+async function showAboutDialog(): Promise<void> {
+  const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+  const options = {
+    type: "info" as const,
+    buttons: ["OK"],
+    title: "About HTML Writer",
+    message: `HTML Writer ${app.getVersion()}`,
+    detail:
+      "A secure, source-preserving desktop editor for HTML documents.\n\nLicensed under the MIT License.",
+  };
+  if (parent) {
+    await dialog.showMessageBox(parent, options);
+  } else {
+    await dialog.showMessageBox(options);
+  }
+}
+
 function installApplicationMenu(): void {
   const sendCommand = (command: EditorCommand): void => {
     runEditorCommand(command);
   };
   const template: MenuItemConstructorOptions[] = [
-    {
-      label: app.name,
-      submenu: [
-        { role: "about" },
-        { type: "separator" },
-        { role: "services" },
-        { type: "separator" },
-        { role: "hide" },
-        { role: "hideOthers" },
-        { role: "unhide" },
-        { type: "separator" },
-        { role: "quit" },
-      ],
-    },
+    ...(isMac
+      ? [
+          {
+            label: app.name,
+            submenu: [
+              { role: "about" },
+              { type: "separator" },
+              { role: "services" },
+              { type: "separator" },
+              { role: "hide" },
+              { role: "hideOthers" },
+              { role: "unhide" },
+              { type: "separator" },
+              { role: "quit" },
+            ],
+          } satisfies MenuItemConstructorOptions,
+        ]
+      : []),
     {
       label: "File",
       submenu: [
@@ -2439,7 +2488,7 @@ function installApplicationMenu(): void {
           click: () => void exportPdf(),
         },
         { type: "separator" },
-        { role: "close" },
+        isMac ? { role: "close" } : { role: "quit" },
       ],
     },
     {
@@ -2491,7 +2540,7 @@ function installApplicationMenu(): void {
         {
           id: "edit-replace",
           label: "Find and Replace…",
-          accelerator: "CmdOrCtrl+Alt+F",
+          accelerator: isMac ? "CmdOrCtrl+Alt+F" : "Ctrl+H",
           enabled: false,
           click: () => sendToShell("editor:shortcut", "replace"),
         },
@@ -2545,7 +2594,38 @@ function installApplicationMenu(): void {
         { role: "togglefullscreen" },
       ],
     },
-    { role: "windowMenu" },
+    ...(isMac ? [{ role: "windowMenu" } satisfies MenuItemConstructorOptions] : []),
+    {
+      role: "help",
+      submenu: [
+        {
+          label: "Support HTML Writer (Ko-fi)…",
+          click: () => void openTrustedExternalLink(SUPPORT_URL),
+        },
+        {
+          label: "Sponsor on GitHub…",
+          click: () => void openTrustedExternalLink(SPONSORS_URL),
+        },
+        { type: "separator" },
+        {
+          label: "Project Repository…",
+          click: () => void openTrustedExternalLink(REPOSITORY_URL),
+        },
+        {
+          label: "Report an Issue…",
+          click: () => void openTrustedExternalLink(ISSUES_URL),
+        },
+        ...(!isMac
+          ? [
+              { type: "separator" } satisfies MenuItemConstructorOptions,
+              {
+                label: "About HTML Writer",
+                click: () => void showAboutDialog(),
+              } satisfies MenuItemConstructorOptions,
+            ]
+          : []),
+      ],
+    },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
   syncApplicationChrome();
@@ -2582,29 +2662,38 @@ app.on("before-quit", (event) => {
   })();
 });
 
-void app.whenReady().then(async () => {
-  workspace = new WorkspaceService(path.join(app.getPath("userData"), "preferences.json"));
-  await workspace.initialize();
-  documents = new DocumentSessionService(workspace);
-  configureDocumentSession();
-  await registerHtmlWriterAppProtocol(
-    protocol,
-    path.resolve(__dirname, "..", "renderer"),
-  );
-  await registerDocumentProtocol();
-  initializeConversionServices();
-  registerIpc();
-  installApplicationMenu();
-  await ensureMainWindow();
-
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      allowWindowClose = false;
-      allowAppQuit = false;
-      void ensureMainWindow();
+if (!isSquirrelStartup) {
+  void app.whenReady().then(async () => {
+    if (isMac) {
+      app.setAboutPanelOptions({
+        applicationName: "HTML Writer",
+        applicationVersion: app.getVersion(),
+        copyright: "MIT License · HTML Writer contributors",
+      });
     }
+    workspace = new WorkspaceService(path.join(app.getPath("userData"), "preferences.json"));
+    await workspace.initialize();
+    documents = new DocumentSessionService(workspace);
+    configureDocumentSession();
+    await registerHtmlWriterAppProtocol(
+      protocol,
+      path.resolve(__dirname, "..", "renderer"),
+    );
+    await registerDocumentProtocol();
+    initializeConversionServices();
+    registerIpc();
+    installApplicationMenu();
+    await ensureMainWindow();
+
+    app.on("activate", () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        allowWindowClose = false;
+        allowAppQuit = false;
+        void ensureMainWindow();
+      }
+    });
   });
-});
+}
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") {

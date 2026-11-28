@@ -1,115 +1,122 @@
-# HTML Writer
+<p align="center">
+  <img src="assets/icon.png" alt="HTML Writer icon" width="96" height="96" />
+</p>
 
-HTML Writer is a macOS desktop editor for changing the words in existing HTML
-files without turning the whole document into a code editor. It renders each
-document in its own styles, unlocks only source-mapped text regions, and patches
-those ranges back into the original source.
+<h1 align="center">HTML Writer</h1>
 
-## What it does
+<p align="center">
+  <strong>Edit the words. Keep the document.</strong><br />
+  A free, open-source, privacy-first desktop editor for macOS and Windows that lets you edit copy inside styled HTML documents without touching the code.
+</p>
 
-- Opens one `.html`/`.htm` file directly, without adding sibling HTML files to
-  the document list.
-- Can also open a folder and recursively find all of its HTML documents.
-- Renders local passive assets inside that folder and credential-free HTTPS
-  images, styles, fonts, and media.
-- Keeps page scripts, forms, frames, popups, navigation, and permissions
-  disabled.
-- Edits paragraphs, headings, list-item text, table-cell text, blockquotes, and
-  visible text in safe custom elements.
-- Supports paragraph/H1–H6, bold, italic, underline, links, bulleted and
-  numbered lists, undo, redo, and sanitized paste.
-- Finds safely mapped visible text in Edit or Preview, with literal
-  case-sensitive search and plain-text Replace/Replace All in Edit.
-- Checks file revisions, saves atomically, and stores ten pre-save backups in
-  `.html-writer-backups`.
-- Exports PDF with the document’s print CSS and backgrounds.
-- Analyzes HTML-to-Markdown and Markdown-to-HTML conversions before writing.
-- Includes Foundry Document and Plain Document templates plus validated custom
-  template packs.
+<p align="center">
+  <a href="https://github.com/sicxz/html-writer/releases/latest"><img src="https://img.shields.io/github/v/release/sicxz/html-writer?label=Download&color=f16529" alt="Download latest release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
+  <a href="https://ko-fi.com/sicxz"><img src="https://img.shields.io/badge/Support-Ko--fi-ff5e5b?logo=ko-fi&logoColor=white" alt="Support on Ko-fi" /></a>
+  <a href="https://github.com/sponsors/sicxz"><img src="https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-ea4aaa?logo=githubsponsors&logoColor=white" alt="Sponsor on GitHub" /></a>
+</p>
 
-## Development
+<p align="center">
+  <img src="docs/assets/html-writer-preview.png" alt="HTML Writer editing a styled HTML document" width="100%" />
+</p>
 
-Requirements: macOS on Apple Silicon, Node.js 22 or newer, and npm.
+---
+
+## Why HTML Writer?
+
+HTML is great for slide decks, reports, memos, and shareable pages—especially now that AI agents can generate polished HTML files and document artifacts in seconds.
+
+The catch is editing them. Nobody wants to spend five minutes digging through markup—or re-prompting an agent and hoping it doesn’t break the layout—just to change “and” to “the.” Traditional WYSIWYG editors quietly rewrite your HTML, and code editors slow down simple copy edits.
+
+**HTML Writer takes a different approach:** it renders each document in its own styles, unlocks only safely source-mapped text regions, and patches your edits straight back into the exact byte ranges of the original file—leaving your layout, classes, styles, and scripts untouched.
+
+## Features
+
+- **Single file or folder workspace:** Open one `.html`/`.htm` file directly (keeping sibling files hidden) or open a folder to browse all HTML documents recursively.
+- **Source-preserving editing:** Edit paragraphs, headings (`H1`–`H6`), list items, table cells, blockquotes, and visible text in safe custom elements with bold, italic, underline, links, lists, undo/redo, and sanitized paste.
+- **Safe by default:** Page scripts, forms, frames, popups, navigations, and browser permissions stay disabled. Local assets are confined to the active workspace root, and remote HTTPS assets are loaded without cookies or credentials.
+- **Source-safe Find & Replace:** Search visible mapped text in Edit or Preview mode, and replace plain text strictly inside editable islands.
+- **Automatic backups & conflict detection:** Verifies file revisions before saving, writes atomically, and keeps the 10 most recent pre-save backups in `.html-writer-backups/`.
+- **PDF export:** Exports crisp PDFs respecting the document’s `@media print` CSS and backgrounds.
+- **HTML ↔ Markdown conversion:** Preflight analysis before writing—exports clean CommonMark + GFM with loss reports, or imports Markdown into built-in or custom CSS template packs.
+
+## Download & Install
+
+Grab the latest prebuilt binary from **[GitHub Releases](https://github.com/sicxz/html-writer/releases/latest)**:
+
+| Platform | Download | Notes |
+| :--- | :--- | :--- |
+| **macOS (Apple Silicon)** | `HTML Writer-<version>-arm64.dmg` | Drag **HTML Writer** to **Applications** |
+| **macOS (Intel)** | `HTML Writer-<version>-x64.dmg` | Drag **HTML Writer** to **Applications** |
+| **Windows (64-bit)** | `HTML-Writer-<version>-Setup.exe` or `.zip` | Standard installer or portable archive |
+
+> **First-launch note (unsigned builds):** If you download an unsigned build before code signing is enabled for that platform, macOS Gatekeeper or Windows Defender SmartScreen may show an unverified publisher warning. On Windows, click **More info → Run anyway**; on macOS, right-click the app → **Open** (or build from source below).
+
+## Keyboard Shortcuts
+
+| Action | macOS | Windows / Linux |
+| :--- | :--- | :--- |
+| Open File / Open Folder | `Cmd+O` / `Cmd+Shift+O` | `Ctrl+O` / `Ctrl+Shift+O` |
+| Save / Save As | `Cmd+S` / `Cmd+Shift+S` | `Ctrl+S` / `Ctrl+Shift+S` |
+| Toggle Edit / Preview | `Cmd+E` | `Ctrl+E` |
+| Find / Find & Replace | `Cmd+F` / `Cmd+Option+F` | `Ctrl+F` / `Ctrl+H` |
+| Find Next / Previous | `Cmd+G` / `Cmd+Shift+G` | `Ctrl+G` / `Ctrl+Shift+G` |
+| Bold / Italic / Underline / Link | `Cmd+B` / `I` / `U` / `K` | `Ctrl+B` / `I` / `U` / `K` |
+| Undo / Redo | `Cmd+Z` / `Cmd+Shift+Z` | `Ctrl+Z` / `Ctrl+Y` or `Ctrl+Shift+Z` |
+
+## Documentation
+
+- **[User Guide](docs/USER_GUIDE.md)** — Editing workflow, backups, conflict recovery, PDF export, and Markdown conversion
+- **[Template Packs](docs/TEMPLATE_PACKS.md)** — Creating custom `.htmlwriter-template` packs or generating templates from CSS
+- **[Security Policy](SECURITY.md)** — Sandboxing, CSP, protocol containment, and how to report vulnerabilities
+- **[Contributing](CONTRIBUTING.md)** — Local setup, tests, and architecture guidelines
+
+## Support HTML Writer
+
+HTML Writer is completely free and open source under the MIT License—no subscriptions, no telemetry, and no cloud accounts. If it saves you time, consider supporting its development:
+
+- **[Buy me a coffee on Ko-fi](https://ko-fi.com/sicxz)**
+- **[Sponsor on GitHub](https://github.com/sponsors/sicxz)**
+
+## Building from Source
+
+Requirements: macOS or Windows, **Node.js 22.12+**, and **npm**.
 
 ```sh
+git clone https://github.com/sicxz/html-writer.git
+cd html-writer
 npm install
 npm start
 ```
 
-Verification:
+Run checks and build local installers:
 
 ```sh
 npm run check
 npm run make
-hdiutil attach -readonly -nobrowse \
-  "out/make/HTML Writer-$(node -p "require('./package.json').version")-arm64.dmg"
-npm run smoke:packaged -- --app "/Volumes/HTML Writer/HTML Writer.app"
-hdiutil detach "/Volumes/HTML Writer"
 ```
 
-The packaged application is stored at
-`out/package/HTML Writer-<version>-arm64.zip`, and the DMG installer is written
-under `out/make/`. Keeping the `.app` archived prevents macOS File Provider
-metadata in a Documents-backed workspace from invalidating its signature. The
-package uses a local ad-hoc signature so an arm64 development build can launch;
-V1 deliberately does not add Developer ID distribution signing, notarization,
-auto-update, telemetry, or cloud storage.
+### Signed & Notarized macOS Releases
 
-`npm run smoke:packaged` launches the selected app with isolated user data,
-opens one sample HTML file, verifies that sibling documents stay hidden,
-exercises source-safe Find/Replace, Edit and Preview geometry, link validation,
-formatting, and saving through the real IPC path, confirms a pre-save backup,
-and checks that the fixture’s page-authored script remains inert. Smoke the app
-mounted from the DMG so the tested artifact is the one being handed off.
+Local `npm run make` builds on macOS default to an ad-hoc signature so development builds launch without certificates. To sign and notarize a release build with an Apple Developer ID:
 
-## Editing safety model
+```sh
+export APPLE_SIGNING_IDENTITY="Developer ID Application: Your Name (TEAMID)"
+# Use App Store Connect API key (recommended for CI):
+export APPLE_API_KEY="/path/to/AuthKey_XXXXXXXXXX.p8"
+export APPLE_API_KEY_ID="XXXXXXXXXX"
+export APPLE_API_ISSUER="00000000-0000-0000-0000-000000000000"
+# Or Apple ID + app-specific password:
+# export APPLE_ID="you@example.com"
+# export APPLE_APP_SPECIFIC_PASSWORD="xxxx-xxxx-xxxx-xxxx"
+# export APPLE_TEAM_ID="TEAMID"
 
-HTML Writer never gives an untrusted page Node.js access. The trusted
-application shell and the document view run with Electron sandboxing, context
-isolation, no Node integration, denied permissions, blocked navigation, and
-separate sessions. Documents are served through the root-confined
-`html-writer://` protocol with a restrictive CSP.
-
-The editor maps supported elements to exact source offsets. On save it
-sanitizes the submitted island, verifies the original revision and expected
-source slice, applies replacements back-to-front, writes a pre-save backup,
-and atomically replaces the file. If safe source mapping is unavailable, the
-document opens read-only.
-
-## Markdown conversion
-
-Conversion files are independent snapshots, not synchronized pairs.
-
-- **Export Markdown** selects a content root (`main`, `article`, then `body`),
-  emits clean CommonMark plus GFM, reports lossy constructs, and copies local
-  content assets beside the Markdown file.
-- **Import Markdown** parses CommonMark/GFM and portable front matter, escapes
-  raw HTML, sanitizes semantic HTML, applies a validated template, and stages
-  the HTML and assets before commit.
-
-Portable front matter is limited to `title`, `description`, `author`, `date`,
-and `lang`. CSS supplies appearance; it does not infer document structure.
-
-## Template packs
-
-An unpacked `.htmlwriter-template` directory contains:
-
-```text
-template-name/
-  html-writer-template.json
-  document.html
-  preview.png
-  styles/
-  assets/
+npm run make:mac:arm64
+npm run make:mac:x64
 ```
 
-`document.html` must contain exactly one `data-html-writer-content` element.
-Optional metadata targets use `data-html-writer-field="title"`,
-`description`, `author`, or `date`. Packs are declarative: scripts, executable
-helpers, forms, frames, event attributes, unsafe URLs, path traversal,
-symlinks, and CSS import cycles are rejected.
+Tagging a version (`git tag v0.2.0 && git push origin v0.2.0`) triggers [release.yml](.github/workflows/release.yml) to build macOS (`arm64` + `x64`) and Windows (`x64`) artifacts into a draft GitHub Release.
 
-Template CSS is handled by a deliberately strict, shared scanner so validation
-and output rewriting cannot disagree. CSS backslash escapes and `image-set()`
-are currently rejected; use literal selectors/characters and ordinary `url()`
-references in template packs.
+## License
+
+[MIT](LICENSE)

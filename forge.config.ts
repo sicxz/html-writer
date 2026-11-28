@@ -12,6 +12,8 @@ import { promisify } from 'node:util';
 
 import { FuseV1Options, FuseVersion } from '@electron/fuses';
 import { MakerDMG } from '@electron-forge/maker-dmg';
+import { MakerSquirrel } from '@electron-forge/maker-squirrel';
+import { MakerZIP } from '@electron-forge/maker-zip';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { WebpackPlugin } from '@electron-forge/plugin-webpack';
 import type { ForgeConfig } from '@electron-forge/shared-types';
@@ -31,6 +33,81 @@ const configuredForgeOutDir = process.env.HTML_WRITER_FORGE_OUT_DIR;
 const forgeOutDir = configuredForgeOutDir
   ? path.resolve(configuredForgeOutDir)
   : path.join(os.tmpdir(), `html-writer-forge-${process.pid}`);
+
+const macSigningIdentity = process.env.APPLE_SIGNING_IDENTITY?.trim();
+const useMacDeveloperId =
+  Boolean(macSigningIdentity) ||
+  process.env.HTML_WRITER_MAC_SIGN === 'developer-id';
+
+type ForgePackagerConfig = NonNullable<ForgeConfig['packagerConfig']>;
+
+function resolveMacSignConfig(): ForgePackagerConfig['osxSign'] {
+  if (!useMacDeveloperId) {
+    return {
+      identity: '-',
+      identityValidation: false,
+      preAutoEntitlements: false,
+      preEmbedProvisioningProfile: false,
+      optionsForFile: () => ({
+        hardenedRuntime: false,
+        timestamp: 'none',
+      }),
+    };
+  }
+
+  return {
+    ...(macSigningIdentity ? { identity: macSigningIdentity } : {}),
+    ...(process.env.APPLE_KEYCHAIN_PATH
+      ? { keychain: process.env.APPLE_KEYCHAIN_PATH }
+      : {}),
+    optionsForFile: () => ({
+      entitlements: path.resolve('build/entitlements.mac.plist'),
+      hardenedRuntime: true,
+    }),
+  };
+}
+
+function resolveMacNotarizeConfig(): ForgePackagerConfig['osxNotarize'] {
+  if (!useMacDeveloperId) {
+    return undefined;
+  }
+
+  const appleApiKey = process.env.APPLE_API_KEY?.trim();
+  const appleApiKeyId = process.env.APPLE_API_KEY_ID?.trim();
+  const appleApiIssuer = process.env.APPLE_API_ISSUER?.trim();
+  if (appleApiKey && appleApiKeyId && appleApiIssuer) {
+    return {
+      appleApiKey,
+      appleApiKeyId,
+      appleApiIssuer,
+    };
+  }
+
+  const appleId = process.env.APPLE_ID?.trim();
+  const appleIdPassword = process.env.APPLE_APP_SPECIFIC_PASSWORD?.trim();
+  const teamId = process.env.APPLE_TEAM_ID?.trim();
+  if (appleId && appleIdPassword && teamId) {
+    return {
+      appleId,
+      appleIdPassword,
+      teamId,
+    };
+  }
+
+  const keychainProfile = process.env.APPLE_NOTARY_KEYCHAIN_PROFILE?.trim();
+  if (keychainProfile) {
+    return {
+      keychainProfile,
+      ...(process.env.APPLE_NOTARY_KEYCHAIN
+        ? { keychain: process.env.APPLE_NOTARY_KEYCHAIN }
+        : {}),
+    };
+  }
+
+  return undefined;
+}
+
+const macNotarizeConfig = resolveMacNotarizeConfig();
 
 async function archiveApplication(source: string, destination: string) {
   const stagedDestination = `${destination}.staging-${process.pid}`;
@@ -67,21 +144,15 @@ const config: ForgeConfig = {
   packagerConfig: {
     asar: true,
     extraResource: ['src/templates'],
-    icon: 'assets/icon.icns',
+    // Omit extension so Electron Packager selects icon.icns on macOS and
+    // icon.ico on Windows automatically.
+    icon: 'assets/icon',
     name: 'HTML Writer',
     executableName: 'HTML Writer',
     appBundleId: 'com.htmlwriter.desktop',
     appCategoryType: 'public.app-category.productivity',
-    osxSign: {
-      identity: '-',
-      identityValidation: false,
-      preAutoEntitlements: false,
-      preEmbedProvisioningProfile: false,
-      optionsForFile: () => ({
-        hardenedRuntime: false,
-        timestamp: 'none',
-      }),
-    },
+    osxSign: resolveMacSignConfig(),
+    ...(macNotarizeConfig ? { osxNotarize: macNotarizeConfig } : {}),
   },
   rebuildConfig: {},
   hooks: {
@@ -133,7 +204,25 @@ const config: ForgeConfig = {
         makeResults.map(async (result) => ({
           ...result,
           artifacts: await Promise.all(
-            result.artifacts.map((artifact) => copyArtifact(artifact)),
+            result.artifacts.map(async (artifact) => {
+              const copied = await copyArtifact(artifact);
+              if (
+                result.platform === 'darwin' &&
+                useMacDeveloperId &&
+                copied.endsWith('.dmg')
+              ) {
+                const identity =
+                  macSigningIdentity ?? 'Developer ID Application';
+                await execFileAsync('/usr/bin/codesign', [
+                  '--force',
+                  '--timestamp',
+                  '--sign',
+                  identity,
+                  copied,
+                ]);
+              }
+              return copied;
+            }),
           ),
         })),
       );
@@ -161,6 +250,26 @@ const config: ForgeConfig = {
       },
       ['darwin'],
     ),
+    new MakerSquirrel(
+      {
+        name: 'html_writer',
+        authors: 'HTML Writer contributors',
+        description: packageJson.description,
+        setupExe: `HTML-Writer-${packageJson.version}-Setup.exe`,
+        setupIcon: path.resolve('assets/icon.ico'),
+        ...(process.env.WINDOWS_CERTIFICATE_FILE
+          ? {
+              certificateFile: process.env.WINDOWS_CERTIFICATE_FILE,
+              certificatePassword: process.env.WINDOWS_CERTIFICATE_PASSWORD,
+            }
+          : {}),
+        ...(process.env.WINDOWS_SIGN_PARAMS
+          ? { signWithParams: process.env.WINDOWS_SIGN_PARAMS }
+          : {}),
+      },
+      ['win32'],
+    ),
+    new MakerZIP({}, ['win32']),
   ],
   plugins: [
     new WebpackPlugin({

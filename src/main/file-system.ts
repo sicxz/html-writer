@@ -120,11 +120,39 @@ async function stageAtomicFile(
   }
 }
 
+const WINDOWS_RENAME_RETRY_DELAYS_MS = [25, 50, 100, 150];
+
+function isTransientWindowsLockError(error: unknown): boolean {
+  if (process.platform !== "win32") {
+    return false;
+  }
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === "EPERM" || code === "EBUSY" || code === "EACCES";
+}
+
+async function renameWithWindowsRetry(
+  temporaryPath: string,
+  filePath: string,
+): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await rename(temporaryPath, filePath);
+      return;
+    } catch (error) {
+      const delayMs = WINDOWS_RENAME_RETRY_DELAYS_MS[attempt];
+      if (!isTransientWindowsLockError(error) || delayMs === undefined) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+}
+
 async function publishStagedFile(
   temporaryPath: string,
   filePath: string,
 ): Promise<void> {
-  await rename(temporaryPath, filePath);
+  await renameWithWindowsRetry(temporaryPath, filePath);
   await syncDirectory(path.dirname(filePath));
 }
 

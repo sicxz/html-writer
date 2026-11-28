@@ -29,6 +29,7 @@
   --warning: #9a5b00;
   --danger: #d70015;
   --header-height: 56px;
+  --traffic-light-space: 92px;
   --toolbar-height: 40px;
   --status-height: 28px;
   --rail-width: 252px;
@@ -103,7 +104,7 @@ svg {
   -webkit-app-region: drag;
   display: grid;
   height: var(--header-height);
-  grid-template-columns: 72px 126px minmax(150px, 1fr) auto;
+  grid-template-columns: var(--traffic-light-space) 126px minmax(150px, 1fr) auto;
   align-items: center;
   padding: 0 10px 0 0;
   border-bottom: 1px solid var(--line);
@@ -118,7 +119,15 @@ svg {
 }
 
 .traffic-light-space {
-  width: 72px;
+  width: var(--traffic-light-space);
+}
+
+html[data-platform]:not([data-platform="darwin"]) {
+  --traffic-light-space: 12px;
+}
+
+html[data-platform]:not([data-platform="darwin"]) .app-header {
+  -webkit-app-region: no-drag;
 }
 
 .wordmark {
@@ -1473,7 +1482,7 @@ body[data-document="none"] #save-button {
 
 @media (max-width: 1120px) {
   .app-header {
-    grid-template-columns: 72px 126px minmax(0, 1fr);
+    grid-template-columns: var(--traffic-light-space) 126px minmax(0, 1fr);
   }
 
   .header-context {
@@ -1515,7 +1524,7 @@ body[data-document="none"] #save-button {
   }
 
   .app-header {
-    grid-template-columns: 72px 28px minmax(0, 1fr);
+    grid-template-columns: var(--traffic-light-space) 28px minmax(0, 1fr);
   }
 
   .header-actions {
