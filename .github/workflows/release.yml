@@ -35,12 +35,15 @@ jobs:
         run: npm run check
 
       - name: Import Apple Developer ID certificate (when configured)
-        if: ${{ secrets.APPLE_CERTIFICATE_BASE64 != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' }}
         env:
           APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           KEYCHAIN_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
         run: |
+          if [ -z "${APPLE_CERTIFICATE_BASE64:-}" ] || [ -z "${APPLE_CERTIFICATE_PASSWORD:-}" ]; then
+            echo "No Apple Developer ID certificate configured; continuing with local ad-hoc signing."
+            exit 0
+          fi
           KEYCHAIN_PATH="$RUNNER_TEMP/html-writer-signing.keychain-db"
           CERT_PATH="$RUNNER_TEMP/developer-id.p12"
           echo "$APPLE_CERTIFICATE_BASE64" | base64 --decode > "$CERT_PATH"
@@ -54,10 +57,12 @@ jobs:
           echo "APPLE_KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
 
       - name: Write App Store Connect API key (when configured)
-        if: ${{ secrets.APPLE_API_KEY_BASE64 != '' }}
         env:
           APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
         run: |
+          if [ -z "${APPLE_API_KEY_BASE64:-}" ]; then
+            exit 0
+          fi
           API_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
           echo "$APPLE_API_KEY_BASE64" | base64 --decode > "$API_KEY_PATH"
           chmod 600 "$API_KEY_PATH"
